@@ -18,6 +18,7 @@ macro_rules! print {
     ($($text:tt)*) => { $crate::say(&format!($($text)*)) };
 }
 
+mod answers;
 mod attacks;
 mod bench;
 mod board;

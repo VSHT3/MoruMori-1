@@ -4,6 +4,8 @@
 #![cfg_attr(target_vendor = "sony", no_main, feature(restricted_std, asm_experimental_arch))]
 #![allow(dead_code, unexpected_cfgs, unused_macros)]
 
+#[path = "../../src/answers.rs"]
+mod answers;
 #[path = "../../src/attacks.rs"]
 mod attacks;
 #[path = "../../src/bench.rs"]

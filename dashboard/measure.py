@@ -41,18 +41,20 @@ def network():
         # then the 8-bit threat rows if header word 13 says so, word 14 wide, and
         # as wide the pawn-pair rows if its bit 8 is set (bits 9-11: R, 0 for 5).
         # Bits 16-30: men from which another network of the same shape, behind
-        # this one, takes over; five for each.
+        # this one, takes over; five for each. Or bit 12: 64 bytes behind each
+        # header say who answers, the second of them how many networks there are.
         L1, outputs = outputs >> 16 or 16, outputs & 0xffff
         threats, width = struct.unpack_from('<2I', raw, 56)
-        networks += sum(threats >> bit & 31 > 0 for bit in (16, 21, 26))
-        threats &= 0xffff
+        table = 64 if threats >> 12 & 1 else 0
+        networks = raw[65] if table else 1 + sum(threats >> bit & 31 > 0 for bit in (16, 21, 26))
+        threats &= 0xfff
         features = THREATS if threats else 0
         if threats >> 8 & 1:
             features += PAWN_PAIRS[threats >> 9 & 7 or 5]
         rows = features * (width or hidden)
         head = L1 * hidden + L1 + L2 * 2 * L1 + L2 + L2 + 1
         head_bytes = L1 * hidden + 4 * L1 + L2 * 2 * L1 + 4 * L2 + 2 * L2 + 4
-        size = 64 + 768 * inputs * hidden + 2 * hidden + outputs * head_bytes + rows
+        size = 64 + table + 768 * inputs * hidden + 2 * hidden + outputs * head_bytes + rows
         parameters, layers = 768 * inputs * hidden + hidden + outputs * head + rows, [L1, L2]
     if len(raw) != size * networks:
         raise ValueError('Network size does not match its header')

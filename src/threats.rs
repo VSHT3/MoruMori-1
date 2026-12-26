@@ -674,6 +674,7 @@ pub struct Deltas {
 const GROUP: usize = if cfg!(avx512) { 16 } else { 2 };
 
 impl Deltas {
+    #[cfg(test)]
     pub const fn new() -> Deltas {
         Deltas { n: 0, list: [Delta(0); MAX_DELTAS + GROUP] }
     }

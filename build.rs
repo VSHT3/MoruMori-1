@@ -29,11 +29,17 @@
 // rows (default 5).
 use std::path::PathBuf;
 
+/// Which network of the file answers for which boards.
+#[allow(dead_code)]
+#[path = "src/answers.rs"]
+mod answers;
+
 const DEFAULT: &str = "nets/MoruMori-1.nnue";
 
 fn main() {
     println!("cargo::rerun-if-changed={DEFAULT}");
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=src/answers.rs");
     println!("cargo::rerun-if-env-changed=MORUMORI_BUNDLE");
     println!("cargo::rerun-if-env-changed=MORUMORI_THREAT_HIDDEN");
     println!("cargo::rerun-if-env-changed=MORUMORI_PAIR_RANKS");
@@ -54,8 +60,8 @@ fn main() {
         assert!(path.exists(), "MORUMORI_BUNDLE names {}, which does not exist", path.display());
     }
 
-    // (hidden, input buckets, output buckets, king bucket per queenside square)
-    let mut shape = (256usize, 1usize, 8usize, [0u8; 32]);
+    // (hidden, input buckets, output buckets)
+    let mut shape = (256usize, 1usize, 8usize);
     // File format: 2 is the single output layer, 3 the sparse multi-layer
     // network (src/nnue_sparse.rs). The bundled file decides which one this
     // binary is built for.
@@ -73,14 +79,19 @@ fn main() {
     // every file written before the word existed.
     let mut threat_hidden = 0;
     let mut l1 = 16;
-    let mut borders = Vec::new();
+    // How many networks of one shape stand in the file one behind the other,
+    // and which of them each board asks.
+    let (mut nets, mut who) = (1, [[0; 33]; 3]);
+    // Bytes of weights in each of them, and whether threat rows and pawn-pair
+    // rows are among these.
+    let mut weights = None;
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
         let word = |i: usize| u32::from_le_bytes(bytes[4 + 4 * i..8 + 4 * i].try_into().unwrap()) as usize;
         version = word(0);
         assert!(version == 2 || version == 3, "{} has format version {version}, this source reads versions 2 and 3", path.display());
-        shape = (word(1), word(2), word(3) & 0xffff, bytes[20..52].try_into().unwrap());
+        shape = (word(1), word(2), word(3) & 0xffff);
         l1 = match word(3) >> 16 {
             0 => 16,
             n => n,
@@ -91,33 +102,39 @@ fn main() {
         pair_ranks = word(13) >> 9 & 7;
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
         assert!(
-            word(13) >> 12 & 15 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
+            word(13) >> 13 & 7 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
             "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11",
             path.display(),
             word(13)
         );
-        // Bits 16 to 30 of word 13: where one network ends and the next begins
-        // when several of one shape stand one behind the other, in men.
-        for at in [16, 21, 26] {
-            match word(13) >> at & 31 {
-                0 => break,
-                men => borders.push(men),
-            }
-        }
-        let nets = borders.len() + 1;
+        // Bits 16 to 30 of word 13, or the tables behind the headers (bit 12).
+        (nets, who) = answers::networks(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let net = |i: usize| &bytes[bytes.len() / nets * i..][..bytes.len() / nets];
+        // Magic, format, shape, and what follows the layers with its width.
+        let alike = |a: &[u8], b: &[u8]| a[..20] == b[..20] && a[56..58] == b[56..58] && a[60..64] == b[60..64];
         assert!(
-            nets == 1 || threat_set == 2 && borders.is_sorted_by(|a, b| a < b) && bytes.len() % nets == 0
-                && (0..nets).all(|i| bytes[bytes.len() / nets * i..][..4] == *b"MGNA"),
-            "{} promises networks with borders at {borders:?} men, which are not there",
+            nets == 1 || threat_set == 2 && (1..nets).all(|i| alike(net(0), net(i))),
+            "{} promises {nets} networks of one shape, which are not there",
             path.display()
         );
         threat_hidden = word(14);
         assert!(threat_hidden == 0 || threat_set != 0, "{} has a threat row width but no threat rows", path.display());
-        let (hidden, inputs, outputs, king) = shape;
+        let (hidden, inputs, outputs) = shape;
         assert!(hidden >= 16 && hidden % 16 == 0 && hidden <= 4096, "hidden size {hidden} must be a multiple of 16");
         assert!(version == 2 || hidden % 64 == 0, "a version 3 network needs a hidden size that is a multiple of 64");
         assert!((1..=32).contains(&inputs) && (1..=64).contains(&outputs), "unreasonable bucket counts");
-        assert!(king.iter().all(|&b| (b as usize) < inputs), "king bucket map names a missing bucket");
+        // Which king bucket and which output layers a board has, each network
+        // of the file says for itself (`Maps` in src/nnue.rs, read with the
+        // weights and not built in). Here only that they exist.
+        assert!(
+            (0..nets).all(|i| net(i)[20..52].iter().all(|&b| (b as usize) < inputs)
+                && answers::heads(net(i), outputs).as_flattened().iter().all(|&b| (b as usize) < outputs)),
+            "the maps of {} name a king bucket or output layer that it does not have",
+            path.display()
+        );
+        // Whether that is a whole network, src/nnue.rs decides, which knows
+        // the sizes; the build fails there if it is not.
+        weights = Some((net(0).len() - answers::front(net(0)), threat_set == 2, pawn_pairs));
         if std::env::var_os("CARGO_FEATURE_NET_APART").is_none() {
             println!("cargo::rustc-cfg=embedded_net");
         }
@@ -134,7 +151,7 @@ fn main() {
         println!("cargo::rustc-cfg=pawn_pairs");
     }
 
-    let (hidden, inputs, outputs, king) = shape;
+    let (hidden, inputs, outputs) = shape;
     // A file without threat rows in a --features threats build gets made-up
     // rows (speed tests); MORUMORI_THREAT_HIDDEN sets their width.
     let asked = std::env::var("MORUMORI_THREAT_HIDDEN").ok().filter(|s| !s.is_empty()).map(|s| {
@@ -181,19 +198,21 @@ fn main() {
         println!("cargo::rustc-cfg=avx512");
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("arch.rs");
-    let more = borders.len();
     let text = format!(
         "/// Width of each side's accumulator.\n\
          pub const HIDDEN: usize = {hidden};\n\
          /// Number of king buckets, each with its own set of input weights.\n\
          pub const INPUT_BUCKETS: usize = {inputs};\n\
-         /// Number of output layers, chosen between by piece count.\n\
+         /// Number of output layers, chosen between by the men on the board.\n\
          pub const OUTPUT_BUCKETS: usize = {outputs};\n\
-         /// King bucket for each square of the queenside half (a1, b1, c1, d1, a2, ...).\n\
-         pub const KING_BUCKETS: [u8; 32] = {king:?};\n\
-         /// The least men on the board for the second network of the file, for the\n\
-         /// third and so on; none if it holds one.\n\
-         pub const BORDERS: [u32; {more}] = {borders:?};\n\
+         /// How many networks the file holds.\n\
+         pub const PARTS: usize = {nets};\n\
+         /// Which of them each board asks, by the men on it (0 to 32): without\n\
+         /// queen and rook, with a rook alone, with a queen.\n\
+         pub const ANSWERS: [[u8; 33]; 3] = {who:?};\n\
+         /// The file, if there is one: bytes of weights in each network, and\n\
+         /// whether threat rows and pawn-pair rows are among them.\n\
+         pub const BUNDLED: Option<(usize, bool, bool)> = {weights:?};\n\
          /// Width of the threat rows: they add to the first THREAT_HIDDEN numbers\n\
          /// of each side's accumulator (header word 14; 0 there means HIDDEN).\n\
          #[cfg_attr(not(threats), allow(dead_code))]\n\

@@ -43,6 +43,24 @@ const SMALL_MB: usize = if cfg!(single) { 1 } else { 64 };
 /// The alignment that asks `zeroed` for huge pages: their size.
 pub const HUGE: usize = 2 << 20;
 
+/// Mark `bytes` of memory at `p`, aligned to a huge page, for huge pages. What
+/// the allocator hands out may have been in use before: its small pages are
+/// given back first, because only a first touch brings a huge one. A refusal
+/// only costs the speed-up.
+///
+/// # Safety
+/// The memory is the caller's alone and holds nothing yet.
+#[cfg(target_os = "linux")]
+pub unsafe fn mark_huge(p: *mut u8, bytes: usize) {
+    const DONTNEED: i32 = 4;
+    const HUGEPAGE: i32 = 14;
+    unsafe {
+        // Whole pages only: a neighbour may begin on the last.
+        madvise(p.cast(), bytes / HUGE * HUGE, DONTNEED);
+        madvise(p.cast(), bytes, HUGEPAGE);
+    }
+}
+
 /// Memory full of zeros, or null if the system has no room for it. On Linux
 /// what is aligned to a huge page is marked for them before its first touch,
 /// which removes most of the processor's page-table misses.
@@ -55,8 +73,7 @@ pub unsafe fn zeroed(layout: std::alloc::Layout) -> *mut u8 {
         unsafe {
             let p = std::alloc::alloc(layout);
             if !p.is_null() {
-                // MADV_HUGEPAGE; a refusal only costs the speed-up.
-                madvise(p.cast(), layout.size(), 14);
+                mark_huge(p, layout.size());
                 std::ptr::write_bytes(p, 0, layout.size());
             }
             return p;
@@ -109,7 +126,7 @@ unsafe fn zeroed_by(crew: &Crew, layout: std::alloc::Layout) -> *mut u8 {
         if !p.is_null() {
             #[cfg(target_os = "linux")]
             if layout.align() >= HUGE {
-                madvise(p.cast(), bytes, 14);
+                mark_huge(p, bytes);
             }
             crew.interleave(p, bytes);
             let memory = std::sync::atomic::AtomicPtr::new(p);

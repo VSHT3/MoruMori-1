@@ -30,6 +30,7 @@ import torch
 import torch.nn.functional as F
 
 import grow
+import own_drawers as OD
 from sparse_rows import BH as SPARSE_BH, ClippedAdamW, add_rows, gather_sum
 import pawn_pairs as PP
 import threats as TH
@@ -93,10 +94,15 @@ class Net(torch.nn.Module):
     ft_clip = FT_CLIP
     qat_inputs = False  # --qat-inputs, SparseNet only
 
-    def __init__(self, hidden, king_buckets, shared=False):
+    def __init__(self, hidden, king_buckets, shared=False, heads=None):
         super().__init__()
         self.hidden = hidden
         self.king_buckets = king_buckets
+        # The output layers by men, without a queen on the board and with one
+        # (own_drawers.py). A network with maps of its own keeps them with its weights.
+        self.heads = heads or OD.OLD_HEADS
+        if heads:
+            self.register_buffer("maps", OD.to_tensor(king_buckets, heads))
         self.n_buckets = max(king_buckets) + 1
         self.n_inputs = self.n_buckets * 768
         # One extra row that padding indices point at; it is never used.
@@ -254,10 +260,9 @@ class Net(torch.nn.Module):
         header[4:20] = np.array(
             [VERSION, self.hidden, max(self.king_buckets) + 1, OUTPUT_BUCKETS], dtype="<u4"
         ).tobytes()
-        header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([qb], dtype="<u4").tobytes()
         with open(path, "wb") as f:
-            f.write(header)
+            f.write(OD.front(header, self.king_buckets, self.heads))
             for part in (ft_w, ft_b, out_w):
                 f.write(part.astype("<i2").tobytes())
             f.write(out_b.astype("<i4").tobytes())
@@ -277,10 +282,10 @@ class SparseNet(Net):
     """
     ft_clip = FT_CLIP_8
 
-    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0, l1=L1, pawn_pairs=0):
+    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0, l1=L1, pawn_pairs=0, heads=None):
         assert hidden % 64 == 0, "--arch sparse needs a hidden size that is a multiple of 64"
         assert l1 in (16, 32), "--l1 must be 16 or 32"
-        super().__init__(hidden, king_buckets, shared)
+        super().__init__(hidden, king_buckets, shared, heads)
         del self.out_w, self.out_b
         # --l1: the first layer's width after the products (header word 3, high half).
         self.n1 = l1
@@ -468,7 +473,6 @@ class SparseNet(Net):
             [SPARSE_VERSION, self.hidden, max(self.king_buckets) + 1,
              OUTPUT_BUCKETS | (0 if self.n1 == 16 else self.n1 << 16)], dtype="<u4"
         ).tobytes()
-        header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([p["scale"]], dtype="<u4").tobytes()
         if "th_w" in p:
             width = 0 if self.threat_hidden == self.hidden else self.threat_hidden
@@ -478,7 +482,7 @@ class SparseNet(Net):
                 word13 |= PAWN_PAIRS | (0 if ranks == PP.ALL_RANKS else ranks << 9)
             header[56:64] = np.array([word13, width], dtype="<u4").tobytes()
         with open(path, "wb") as f:
-            f.write(header)
+            f.write(OD.front(header, self.king_buckets, self.heads))
             f.write(p["ft_w"].astype("i1").tobytes())
             f.write(p["ft_b"].astype("<i2").tobytes())
             for k in range(OUTPUT_BUCKETS):
@@ -489,6 +493,11 @@ class SparseNet(Net):
                 f.write(p["th_w"].astype("i1").tobytes())
             if "pp_w" in p:
                 f.write(p["pp_w"].astype("i1").tobytes())
+
+
+def own_maps(saved, layout):
+    """(king buckets, output layers) of saved weights with maps of their own; else `layout` and None."""
+    return OD.from_tensor(saved["maps"]) if "maps" in saved else (layout, None)
 
 
 def top_sum(w, k):
@@ -511,15 +520,15 @@ def load_teacher(path, device):
     if isinstance(saved, dict) and saved.get("format") == CHECKPOINT:
         saved = saved["net"]
     hidden = saved["ft_w"].shape[1]
-    layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
+    layout, heads = own_maps(saved, king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768])
     if "l1_w" in saved:
         th_w = saved.get("th_w")
         teacher = SparseNet(hidden, layout, "ft_shared" in saved, th_w is not None,
                             th_w.shape[1] if th_w is not None else 0, saved["l1_w"].shape[0] // OUTPUT_BUCKETS,
                             PP.ranks_of(th_w.shape[0] - TH.FEATURES - 1) if th_w is not None and th_w.shape[0] > TH.FEATURES + 1
-                            else 0)
+                            else 0, heads)
     else:
-        teacher = Net(hidden, layout, "ft_shared" in saved)
+        teacher = Net(hidden, layout, "ft_shared" in saved, heads)
     if "score_w" in saved:
         # A labeller (--score-input): it also reads the record's score.
         teacher.score_w = torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS))
@@ -567,7 +576,9 @@ def fit_teacher_scale(evals, score, k):
 class Unpacker:
     """Turns raw records into feature indices and training targets, on the GPU."""
 
-    def __init__(self, king_buckets, device, threats=None):
+    def __init__(self, king_buckets, device, threats=None, heads=None):
+        # heads: the network's output layers by men, if it has maps of its own.
+        self.heads = torch.tensor(heads or OD.OLD_HEADS, device=device)
         # threats: a threats.Finder; then each side's inputs are (pieces, threats).
         self.threats = threats
         self.kb = torch.tensor(king_buckets, device=device)
@@ -614,7 +625,8 @@ class Unpacker:
         white_to_move = (stm == 0)[:, None]
         us = pick(white_to_move, white, black)
         them = pick(white_to_move, black, white)
-        bucket = ((valid.sum(1) - 2) // 4).clamp(0, OUTPUT_BUCKETS - 1)
+        queen = ((kind == 4) & valid).any(1).long()
+        bucket = self.heads[queen, valid.sum(1)]
         flip = stm == 1
         score = torch.where(flip, -score, score)
         result = torch.where(flip, 1 - result, result)
@@ -952,7 +964,7 @@ def trunc_div(a, b):
 
 
 def integer_accumulators(net, ft_w, ft_b, rec, th_w=None, pp_w=None):
-    """Both sides' accumulators as the engine has them, the side to move and the piece count."""
+    """Both sides' accumulators as the engine has them, the side to move and the output layers asked."""
     occ = int.from_bytes(bytes(rec[0:8]), "little")
     nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
     pieces = [(nibbles[i], sq) for i, sq in enumerate(s for s in range(64) if occ >> s & 1)]
@@ -976,7 +988,7 @@ def integer_accumulators(net, ft_w, ft_b, rec, th_w=None, pp_w=None):
                 a[: pp_w.shape[1]] += pp_w[f]
         assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
         acc.append(a)
-    return acc, stm, len(pieces)
+    return acc, stm, net.heads[any(code % 6 == 4 for code, _ in pieces)][len(pieces)]
 
 
 def integer_eval(net, quantised, rec):
@@ -984,9 +996,8 @@ def integer_eval(net, quantised, rec):
     if isinstance(net, SparseNet):
         return integer_eval_sparse(net, quantised, rec)
     ft_w, ft_b, out_w, out_b, qb = quantised
-    acc, stm, n = integer_accumulators(net, ft_w, ft_b, rec)
+    acc, stm, ob = integer_accumulators(net, ft_w, ft_b, rec)
     acc = [np.clip(a, 0, QA) for a in acc]
-    ob = min((n - 2) // 4, OUTPUT_BUCKETS - 1)
     h = net.hidden
     total = int((acc[stm] ** 2 * out_w[ob, :h]).sum() + (acc[stm ^ 1] ** 2 * out_w[ob, h:]).sum())
     return trunc_div((trunc_div(total, QA) + int(out_b[ob])) * SCALE, QA * qb)
@@ -994,14 +1005,13 @@ def integer_eval(net, quantised, rec):
 
 def integer_eval_sparse(net, p, rec):
     """src/nnue_sparse.rs for one record, in plain Python."""
-    acc, stm, n = integer_accumulators(net, p["ft_w"], p["ft_b"], rec, p.get("th_w"), p.get("pp_w"))
+    acc, stm, ob = integer_accumulators(net, p["ft_w"], p["ft_b"], rec, p.get("th_w"), p.get("pp_w"))
     h = net.hidden // 2
     x = []
     for a in (acc[stm], acc[stm ^ 1]):
         a = np.clip(a, 0, QA)
         x.append((a[:h] * a[h:] + 256) >> 9)
     x = np.concatenate(x)
-    ob = min((n - 2) // 4, OUTPUT_BUCKETS - 1)
     y1 = p["l1_w"][ob] @ x + p["l1_b"][ob]
     square = (np.clip(y1, -16383, 16383) ** 2 + (1 << 18)) >> 19
     x2 = np.concatenate((np.minimum(square, 127), np.clip((y1 + 32) >> 6, 0, 127)))
@@ -1468,7 +1478,9 @@ def main():
     print(f"{n:,} training positions, {n_val:,} held out ({extreme:,} dropped for extreme scores, "
           f"{noisy:,} with a capture pending, {sum(f.unusable for f in files):,} records of false draws" + (f", {skipped:,} before ply {args.min_ply}" if args.min_ply else "") + ")")
 
-    layout = king_bucket_layouts()[args.king_buckets]
+    layout, heads = own_maps((resumed["net"] if resumed else weights) or {}, king_bucket_layouts()[args.king_buckets])
+    if heads:
+        print(f"maps of its own, from {args.resume}: king buckets {layout}, output layers {OD.describe(heads)}")
     if args.threats and args.arch != "sparse":
         sys.exit("--threats needs --arch sparse")
     if args.threat_hidden and not (args.threats and 0 < args.threat_hidden <= args.hidden and args.threat_hidden % 64 == 0):
@@ -1483,8 +1495,8 @@ def main():
         sys.exit("--pawn-pairs needs --threats")
     # The pawn pairs' rank distance, 0 without them.
     pair_ranks = args.pair_ranks if args.pawn_pairs else 0
-    net = (SparseNet(args.hidden, layout, args.shared_inputs, args.threats, args.threat_hidden, args.l1, pair_ranks)
-           if args.arch == "sparse" else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
+    net = (SparseNet(args.hidden, layout, args.shared_inputs, args.threats, args.threat_hidden, args.l1, pair_ranks, heads)
+           if args.arch == "sparse" else ARCHS[args.arch](args.hidden, layout, args.shared_inputs, heads)).to(device)
     net.qat_inputs = args.qat_inputs
     if args.score_input:
         # sigmoid(score / 170) predicts results about best, so start near SCALE / 170.
@@ -1496,7 +1508,7 @@ def main():
     # Slots per side for the threats, and with --pawn-pairs for the pawn pairs after them.
     find_width = args.threat_width + (args.pair_width if args.pawn_pairs else 0)
     finder = TH.Finder(device, find_width, pair_ranks) if args.threats else None
-    unpack = Unpacker(layout, device, finder)
+    unpack = Unpacker(layout, device, finder, heads)
     if finder is not None and n_val:
         check_threats(finder, val[:2000], device)
         over = 0
@@ -1522,11 +1534,12 @@ def main():
         # none, or when their pawn pairs differ (one without, or another R).
         teacher_threats = getattr(teacher, "th_w", None) is not None
         teacher_pairs = teacher.pawn_pairs if teacher_threats else 0
-        if teacher.king_buckets != layout or (teacher_threats and (not args.threats or teacher_pairs != pair_ranks)):
+        if (teacher.king_buckets, teacher.heads) != (layout, net.heads) or (teacher_threats and (not args.threats or teacher_pairs != pair_ranks)):
             same = finder is not None and finder.pawn_pairs == teacher_pairs
             width = args.threat_width + (args.pair_width if teacher_pairs else 0)
             teacher_unpack = Unpacker(teacher.king_buckets, device,
-                                      (finder if same else TH.Finder(device, width, teacher_pairs)) if teacher_threats else None)
+                                      (finder if same else TH.Finder(device, width, teacher_pairs)) if teacher_threats else None,
+                                      teacher.heads)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
     if args.eager:
         # As before 2026-12-16: bucketed first layers by the bucket split.

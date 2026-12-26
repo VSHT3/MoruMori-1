@@ -385,22 +385,37 @@ pub fn add_rows<const FROM: usize, const TO: usize>(vals: &mut [i16; HIDDEN], ad
     }
 }
 
-/// Ask for the two cache lines of a row of 8-bit weights where the row
-/// passes (`apply_rows`, `update_transform_rows`) start reading it, one in
-/// each half; the hardware fetches on from there. A hint only: it can make
-/// the reads faster, never different. AVX2 only: on ARM (M2) it measured
-/// level, and on AVX-512, where the reads follow sooner, 2% slower.
-#[cfg(all(pawn_pairs, not(avx512)))]
+/// How many of the 64-byte lines of a piece row to ask for before a move's
+/// threat changes are worked out, which gives them time to arrive. All of them
+/// on ARM's own processors (four gave half as much), none on Apple's, which
+/// lose 1 to 2% by asking.
+#[cfg(threats)]
+pub const AHEAD: usize = if cfg!(all(target_arch = "aarch64", not(target_vendor = "apple"))) { HIDDEN / 64 } else { 0 };
+
+/// Ask for the first `LINES` lines of a row of 8-bit weights. A hint only: it
+/// can make the reads faster, never different.
+#[cfg(threats)]
 #[inline(always)]
-pub fn prefetch_row(r: *const i8) {
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-        _mm_prefetch::<_MM_HINT_T0>(r);
-        _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(THREAT_HIDDEN / 2));
+pub fn prefetch_lines<const LINES: usize>(r: *const i8) {
+    for line in 0..LINES {
+        crate::tt::prefetch(r.wrapping_add(64 * line));
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = r;
+}
+
+/// Ask for a threat or pawn-pair row as its place becomes known: where `AHEAD`
+/// says so for the whole of it. With AVX2 for the two lines, one in each half,
+/// where the row passes (`apply_rows`, `update_transform_rows`) start reading
+/// it; the hardware fetches on from there. With AVX-512, where the reads
+/// follow sooner, it measured 2% slower.
+#[cfg(threats)]
+#[inline(always)]
+pub fn prefetch_narrow(r: *const i8) {
+    if AHEAD > 0 {
+        prefetch_lines::<{ THREAT_HIDDEN / 64 }>(r);
+    } else if cfg!(all(target_feature = "avx2", not(avx512))) {
+        crate::tt::prefetch(r);
+        crate::tt::prefetch(r.wrapping_add(THREAT_HIDDEN / 2));
+    }
 }
 
 /// Row `k` of a list. `threats::rows` works out where its rows lie in vector
@@ -1665,7 +1680,7 @@ mod neon {
 /// testing the bookkeeping.
 #[cfg(test)]
 pub fn random_network(seed: u64) -> Box<super::Network> {
-    let bytes: Vec<u8> = (0..super::PARTS as u64).flat_map(|i| random_file(seed + i, if i == 0 { super::BORDER_WORD } else { 0 })).collect();
+    let bytes: Vec<u8> = (0..super::PARTS).flat_map(|i| random_file(seed + i as u64, Some(i))).collect();
     let mut net = Box::<super::Network>::new_uninit();
     // SAFETY: `write` fills it or fails.
     unsafe {
@@ -1674,10 +1689,12 @@ pub fn random_network(seed: u64) -> Box<super::Network> {
     }
 }
 
-/// The file of such a network, with these borders in its header.
+/// The file of such a network, which answers for the boards of that `part` of
+/// the build, or for all.
 #[cfg(test)]
-pub(super) fn random_file(mut seed: u64, borders: u32) -> Vec<u8> {
-    use super::{HEADER, KING_BUCKETS, MAGIC, VERSION};
+pub(super) fn random_file(mut seed: u64, part: Option<usize>) -> Vec<u8> {
+    use super::{HEADER, MAGIC, VERSION};
+    let start = seed;
     let mut next = move || {
         seed ^= seed << 13;
         seed ^= seed >> 7;
@@ -1691,12 +1708,12 @@ pub(super) fn random_file(mut seed: u64, borders: u32) -> Vec<u8> {
     for word in [VERSION, HIDDEN as u32, INPUT_BUCKETS as u32, OUTPUT_BUCKETS as u32 | l1] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
-    bytes.extend_from_slice(&KING_BUCKETS);
+    bytes.resize(52, 0);
     bytes.extend_from_slice(&(400u32 * 1024).to_le_bytes());
     #[cfg(threats)]
     {
         #[cfg(pawn_pairs)]
-        bytes.extend_from_slice(&(super::PAIR_WORD | borders).to_le_bytes());
+        bytes.extend_from_slice(&super::PAIR_WORD.to_le_bytes());
         #[cfg(not(pawn_pairs))]
         bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
         let width = if THREAT_HIDDEN == HIDDEN { 0 } else { THREAT_HIDDEN as u32 };
@@ -1725,7 +1742,7 @@ pub(super) fn random_file(mut seed: u64, borders: u32) -> Vec<u8> {
     for _ in 0..crate::pawn_pairs::FEATURES * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
     }
-    bytes
+    super::with_random_maps(bytes, start, part)
 }
 
 #[cfg(test)]

@@ -193,7 +193,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | Constants that were set to keep something, and whether they still do (2026-12-25) |  | measured |
-| A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-032`, `rules/null-own-w`, `rules/null-own-terms`, `f_null_check` | open |
+| A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-032`, `speed/four`, `rules/null-own-men`, `rules/null-own-w`, `rules/null-own-terms` | adopted |
 | A null-move cut that confirmed itself (`fix/pass-confirms-itself`) | `rules/null-own`, `speed/four`, `fix/hash-honest`, `rules/null-own-032` | adopted |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | The finished 0.3.1 against 0.3.0 (2026-12-25) |  | adopted |
@@ -312,6 +312,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The clock priced in Elo (2026-12-24) | `f_k_late`, `f_k_worth` | rejected |
 | 0.3.1 leaves a fifth of its clock, and two ways to spend it (`time/travel`, `f_k_even`, `f_k_plan`, 2026-12-25) | `time/plan` | superseded |
 | The clock planned over the moves to come: at 60+0.6, with moves to go and beside other clock rules (`f_k_plan`, 2026-12-25) | `time/plan` | adopted |
+| Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`, 2026-12-26) |  | inconclusive |
+| Time by how open the game is, counted on by the plan (`f_k_open`, 2026-12-26) |  | rejected |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock`, `fix/own-rules` | rejected |
 | `tm_mtg` 65: more of each `movestogo` period early | `search/tunables` | rejected |
@@ -460,6 +462,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
 | Two networks by number of men, one last stage each (2026-12-25) | `exp/two-nets`, `net/next`, `--piece-mix` | adopted |
+| Output layers of their own for the networks of a file (2026-12-26) | `train/own_drawers.py`, `src/answers.rs` | open: not trained yet |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | `exp/train-ideas`, `--inside`, `--fate` | adopted |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
 
@@ -602,6 +605,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
 | The same search tree once more, after 42 new rules (`speed/four`) | `speed/three`, `rules/four-work` | adopted |
+| What a second network costs, and the way back (`speed/two-nets`) |  | adopted |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
@@ -613,6 +617,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Hash table in 32-byte clusters (Stockfish layout), 2026-12-16 | `tt/cluster` | rejected |
 | A hash table store of our own: which result stays, which is lost (`tt/own-store`), 2026-12-25 |  | rejected |
 | A hash table store of our own, second form (`tt/own-store-two`), 2026-12-25 |  | inconclusive |
+| Who answers whom in the hash table (`fix/hash-honest`), 2026-12-26 | `rules/null-own` | adopted |
 | Generator fixed costs |  | adopted |
 | Trainer speed |  | adopted |
 | Trainer: king buckets as row sums |  | adopted |
@@ -1096,15 +1101,46 @@ marked *uncertain*.
   84 positions some plies earlier: 83 and 83, 1.03 [0.85, 1.24] times.
   Left alone: the ply that `calm_depth` takes off, also after a refused pass. Without
   it 280 wrong, the same nodes, the mate sooner (median 60,000), 55 of 57 puzzles.
-- What decides, and has not been played yet: a match of the rule against the check
-  it replaces, on the candidate for 0.3.2 (`rules/null-own-032` against `ac69f7b`,
-  bench 1138798 against 1170925), node clock 60+0.6, book v5, 2,000 games, bounds
-  -10 to 0. If it passes, the same for no check (`f_null_check` 0, tune build
-  only) against the rule; the switch goes with the answer.
-- Verdict: open.
+- **Its match,** against the check it replaces with that check's mend in
+  (`rules/null-own-032` `5d3a299` against `a63e2f6`, bench 1138798 against 1176235), node
+  clock 60+0.6, Hash 256, book v5, run 51873027574 in the fork
+  `damiankovac0-pixel/MoruMori-1`: **+1.0 +/- 6.6**, 2,000 games as planned, 412 wins, 406
+  losses, 1,182 draws, Ptnml [1, 181, 629, 189, 0], LLR 1.23 of [-10, 0], so no bound was
+  reached, no time losses, at 0.993 +/- 0.001 of the speed. The rule set before it: in, if
+  it is not worse. The match shows no gain in strength.
+- Why it goes in: form and numbers are our own, and in zugzwang it errs in 292 of 1,314
+  verdicts, where the mended check of 0.3.2 errs in 643.
+- With the six exact steps of `speed/four` in as well (`next/0.3.3`) it searches the same
+  tree: `scripts/prove.py` finds every line of 941 searches (68 million nodes) equal to
+  `5d3a299`, on ARM and with AVX2 (emulated), and the bench, 1138798.
+- With two networks by the number of men (`rules/null-own-men`, on `ef1d5d6`, 2026-12-26) and with
+  the interim values of the mega tune (`2a7cd3b`), counted as above. In brackets four more orders of
+  the same positions, as the count moves with what was searched before. No games:
+
+  | | wrong of 1,314 | at depth 20, of 73 | of 216 | mate, nodes at Hash 64 | bench |
+  |---|---|---|---|---|---|
+  | `ef1d5d6`, the mended check | 654 [637 to 662] | 17 | 76 | 9,221,529 | 1132896 |
+  | `2a7cd3b`, the same with 128 tuned values | 717 [711 to 730] | 19 | 104 | not in 60,000,000 | 1215112 |
+  | only its five `nmp_` values | 668 [654 to 664] | 17 | 77 | 4,892,676 | 1102141 |
+  | **`rules/null-own-men`** | **298** [305 to 308] | 8 | 37 | 6,134,700 | 1133516 |
+  | the same with the tuned values | 314 [293 to 314] | 7 | 34 | 7,941,454 | 1198454 |
+
+  So the tuned values weaken the old check, little of it by the values of the null move itself, and
+  leave this rule as it is. The mate of `8/8/p1p5/1p5p/1P5p/8/PPP2K1p/4R1rk w` comes later than before
+  with every one of them, and that is the network for few men, not the null move: with the network of
+  0.3.1 the same builds need 2,237,873, 3,521,079 and 916,215 nodes (first, second and fourth row).
+  At Hash 16 and 256 those three do not find it within 20,000,000.
+- Verdict: adopted for the version after 0.3.2. The old check, its mend and `nmp_min_ply` are gone.
+- To extend: no check at all (`f_null_check` 0, tune build only) against the rule, at the same
+  clock and bounds; the switch goes with the answer.
 - Code: `rules/null-own` (`39fc339`) on main, `rules/null-own-w` (`3d1c419`) on
   `next/0.3.1-w`, `rules/null-own-terms` on `next/0.3.1-w-terms`,
-  `rules/null-own-032` on `ac69f7b`.
+  `rules/null-own-032` (`5d3a299`) on `ac69f7b`, merged into `next/0.3.3`. Tests:
+  `passing_does_not_save_a_squeezed_side`, `a_pass_in_a_squeeze_leaves_no_score`,
+  `a_stop_leaves_no_trace_of_a_second_look`, and `a_pass_does_not_confirm_itself` from the
+  mend. That one also put a pass's bound into the table by hand and asked that the check refuse
+  it. The rule does not promise that: it believes the table and keeps the pass out of it. So the
+  test now asks, from depth 5 on instead of 15, that the table never says beta is beaten.
 
 ### A null-move cut that confirmed itself (`fix/pass-confirms-itself`)
 
@@ -1148,12 +1184,13 @@ marked *uncertain*.
   upper bounds of the other side's nodes, and those are still believed. Of the check's confirmations 8.8% are
   wrong in the 73 squeezes by a search four plies deeper with an empty table, 0.6% in the bench positions, and
   it says no only once in 2,000 to 3,000 times. `fix/hash-honest` gives the confirming search entries of its
-  own; its match is not finished and it is not in 0.3.2.
+  own; its match is not finished and it is not in 0.3.2. After 0.3.2 the check itself is replaced (the record
+  above), and that step falls away with it.
 - Verdict: adopted for 0.3.2. A repair at no cost in nodes.
 - Code: `fix/pass-confirms-itself` on `ac69f7b`; the test is
   `a_pass_does_not_confirm_itself`.
-- To extend: `rules/null-own-032` replaces this check and errs in 292 of 1,314. If
-  it is adopted, this mend goes with the check.
+- Since then `rules/null-own-032` has replaced this check after 0.3.2; it errs in 292 of
+  1,314, and this mend went with the check.
 
 ### The first candidate for 0.3.1 as a whole (2026-12-23)
 
@@ -4144,6 +4181,8 @@ none is left there under its old name.
 | How 0.3.1 spreads a period of 40 moves, and which switches starve its last moves (`rules/clock-period`) | 40 moves in 15 minutes: moves 1 to 20 get an even share, 21 to 39 0.7 to 0.8 of one, 9.8% is left at the control; `f_k_more` and `f_k_worth` starved the last five moves of up to 22% of the periods at 40 in 12 s, mended; `f_k_ending` shows no gain on paper; no games | open: the factorial on the real clock |
 | Telling early whether more thinking will change the root move | 32 hidden units of the network at the root add nothing to what the search knows; a learned rule closes 1.7% of the gap to perfect knowledge (dead under 10%) | rejected (offline) |
 | The clock planned over the moves to come (`f_k_plan`, `time/plan`) | **+8.3 +/- 6.3** at 60+0.6 (2,000 games, Ptnml [0, 147, 658, 195, 0]), +6.0 +/- 5.0 at 20+0.2 (3,360 games), +9.6 +/- 11.0 at 40 moves in 20 s (800 games), all on the real clock without time losses; -0.5 +/- 3.0 beside fifteen other clock rules at 10+0.1; with rules and reserve -12.5 +/- 15.5 at 20+0 (500 games) | adopted for 0.3.2 |
+| Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`) | **+0.46 +/- 5.51**, real clock 20+0.2 (3,040 games); in the factorial at 10+0.1 they had read +3.8 and +2.7 +/- 3.0, the best two of sixteen | not adopted |
+| Time by how open the game is, counted on by the plan (`f_k_open`) | on paper only: -5.5 +/- 1.4 at 60+0.6 by our judged logs, below zero at five clocks; never played | rejected (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -4737,8 +4776,50 @@ none is left there under its old name.
   `src/search.rs`; the reserve `1f6f7d9`, in `budget`. The plan's eleven numbers
   are `tm_*` parameters: a tune of the search has to name them in `--exclude`, since the
   default list has only three others.
-- To extend: `f_k_early` and `f_k_trouble` beside it. Its counts come from 0.3.1; count them again
-  from the games of 0.3.2.
+- To extend: `f_k_early` and `f_k_trouble` beside it (played, level: the next record). Its counts
+  come from 0.3.1; count them again from the games of 0.3.2.
+
+### Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`, 2026-12-26)
+
+- Date: 2026-12-26. Damián's agents.
+- What and why: beside the plan (the record before this one) two switches had read best of the sixteen
+  in the clock factorial at 10+0.1: `f_k_early` +3.8 and `f_k_trouble` +2.7, each +/- 3.0. The first takes
+  30% off a move with 31 or 32 men and 15% with 27 to 30; the second lets the hard stop wait half as
+  long again while no root move has reached the window.
+- Measured: `clock/plan-early-trouble` d0a6329 against 4c9e256, the same build with the plan and without
+  the two; real clock 20+0.2, Hash 128, book v5, 3,040 games, run 51878440277 in the fork
+  `damiankovac0-pixel/MoruMori-1`.
+- Result: **+0.46 +/- 5.51**, 661 wins, 657 losses, 1,722 draws, Ptnml [0, 299, 920, 299, 2], LLR -1.00 of
+  [0, 10], so no bound was reached. No losses on time.
+  - The first 20 moves took 14.7 s in place of 16.1. Less, in spite of the name: `f_k_early` is a cut
+    for early moves. It multiplies the target that `planned` sets, so the plan does not know of it and
+    only sees the fuller clock afterwards. In the plan's own match at this clock 14 of the first
+    20 moves had 27 men or more; the cut alone would bring their 16.0 s to 13.5. The rest came
+    back through the fuller clock or the later hard stop; the two were not told apart.
+  - Left at the end of drawn games: 2.18 s in place of 1.97.
+- Learned: the best of sixteen again. Sixteen switches that do nothing, read to +/- 3.0, would show
+  about +2.7 and +2.0 as their best two. A pick from a factorial is a candidate; its
+  figure there is no forecast.
+- Verdict: not adopted.
+- Code: `clock/plan-early-trouble` (`d0a6329`), two defaults changed on `4c9e256`.
+
+### Time by how open the game is, counted on by the plan (`f_k_open`, 2026-12-26)
+
+- Date: 2026-12-26. Damián's agents. On paper only, never played.
+- What and why: a second should be worth most while the game is open. The target went down to half as the
+  expected score of our last two searches neared a win or a loss, and an open game got back
+  most of what its later moves would probably leave. Replayed on 0.3.2's clock over 2,040 sides of
+  our own games, against the plan alone.
+- Result, by our judged logs: **-5.5 +/- 1.4 Elo at 60+0.6**, -3.6 +/- 1.7 at 10+0.1, -4.0 +/- 1.6 at 20+0.2,
+  -4.1 +/- 1.4 at 120+1, -4.5 +/- 1.2 at 40 moves in 15 minutes. By the prices of a doubling
+  it is between -0.2 and -1.5 if a decided move is taken to be worth next to nothing, and lower if not.
+- What the counts showed: the time is saved once the game is decided, too late to spend it. At 60+0.6
+  15.3 s were left at the end in the mean, 9.8 without the rule. And the stopping rule does the work
+  already: in the plan's games at 60+0.6 a decided move takes 0.45 of its target, an open one 1.1.
+- Where the paper is blind: the logs do not know a score that has just fallen, and they put decided and
+  nearly decided positions in one class.
+- Verdict: rejected (offline).
+- Code: none in the repository; the patch, against `ac69f7b`, is kept in the lab of Damián's agents.
 
 ### 40 moves in 15 minutes ran dry before the control (2026-12-22)
 
@@ -6016,6 +6097,7 @@ Recipe, loss, schedule.
 | Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es` | 1.2B rows, three passes: the later layers at 0.4 of 4e-3 **+13.9 +/- 10.3** and +3.4 +/- 5.1 (two seeds), half the rate everywhere **+8.4 +/- 6.9**, both together (`res-h7sum`) **+8.9 +/- 6.5**; full size: `pp1024g8es` **+14.7 +/- 5.0** over `pp1024g8s`, node clock 10+0.1 (4,000 games) | adopted: the network of 0.3.1 |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | against `res-h7sum`, node clock 10+0.1: a third of the rows from 0.3.0's games (`res-h7new`) **+13.3 +/- 9.7** (1,075 games, H1); loss scale 200 with late results (`res-h7pack`) -2.3 +/- 8.2 (1,395 games, H0); half the target from a council of the net's equals (`res-h7eqhalf`) **-12.1 +/- 5.0** (4,000 games); which men will be captured, asked while training (`res-h7fate`) **-95.2 +/- 11.4** (959 games, H0) | new rows adopted for the next full run; the other three rejected |
 | Two networks by number of men, one last stage each (`pp1024g8f-many`, `pp1024g8f-few`, 2026-12-25) | as one engine over `pp1024g8f`: **+12.2 +/- 4.8**, node clock 10+0.1, 4% of speed charged (4,000 games). Static error against our look-ahead scores, 2.91M rows no net had seen: **-2.9% +/- 0.3** with 22 to 32 men, **-1.0% +/- 0.2** with 2 to 21, the line was 1.5% on both; an ordinary net of equal strength reads -1.5% and -0.7%. Where the two change over, they differ twice as much as two ordinary stages, which does no visible harm. Over `pp1024g8es` in the search of 0.3.2: **+10.8 +/- 4.9**, node clock 10+0.1 (4,000 games), and at 60+0.6, real clock, **+22.1 +/- 6.7** (2,000 games) | adopted: the networks of 0.3.2; first rejected at its gate without a match, then won on the clock |
+| Output layers of their own for the networks of a file (2026-12-26) | eight sets at work in each network instead of three to five, as copies: bench 1111045 and 200,000 evaluations unchanged. On held-out rows only 5 men alone (+0.6% of the error there) and 6 alone (+0.4%) win. A third network costs 2.4 +/- 0.3% of speed on x86, a fourth 2.7% more | open: goes into stages that are trained anyway |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean). The set is Pawnocchio's idea, as Stockfish and others use it; the numbering is ours. | promising; a second seed is training, and the next large net has them |
 | **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over 6.72B positions (the files hold 7.75B records; the rest are captures and rows held out) and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | superseded: 0.3.1 has `pp1024g8es` (next row) |
@@ -7797,6 +7879,102 @@ Recipe, loss, schedule.
   each part was not tried. The control `pp1024g8f` reads weak on the ruler above.
 - Code: `--piece-mix` of `train/train.py` on `net/next`, for prepared rows; both nets
   and the readings are kept.
+
+### Output layers of their own for the networks of a file (2026-12-26)
+
+- Date: 2026-12-26. Idea and count of the unused layers: Damián's coordinator agent.
+  Maps, converter and proofs: DrawerBuilder. The form of the tables in the file:
+  Alexander's MiddleMind.
+- What and why: each of the two networks kept its parent's eight sets of output
+  layers, (men - 2) / 4. But `many` is asked only from 22 men on and used three of
+  them, `few` five. With a map of its own each puts all eight to work, in a file of
+  the same size at the same speed. Every new set starts as a copy of the one its
+  boards asked before, so the network says exactly what it said. One last stage of
+  training then lets the copies grow apart. The same for the halves of `few` where
+  queens and rooks choose the network.
+- What was counted: 42 million rows of our self-play, and the evaluations that
+  searches ask for (83 million from 996 roots at 200,000 nodes, 71 million from 78
+  roots at 2,000,000). The shares below are the mean of rows and searches.
+
+  | Map | sets by men, with their share in % |
+  |---|---|
+  | `few` | 2-4 (2), 5 (4), 6 (5), 7 (5), 8-9 (12), 10-13 (23), 14-17 (23), 18-21 (25) |
+  | `few-with` a queen | 2-4 (1), 5 (3), 6-7 (4), 8-9 (5), 10-11 (6), 12-13 (8), 14-17 (26), 18-21 (47) |
+  | `few-without` a queen | 2-4 (3), 5 (4), 6 (6), 7 (7), 8-9 (15), 10-13 (28), 14-17 (22), 18-21 (15) |
+  | `few-bare`, no queen and no rook | 2-3 (1), 4 (6), 5 (8), 6 (10), 7-9 (32), 10-13 (32), 14-17 (9), 18-21 (1) |
+  | `many` | without a queen 22-25 (7), 26-29 (2); with 22-23 (15), 24-25 (17), 26-27 (17), 28-29 (17); 30-31 (15), 32 (9) |
+
+- **What a cut is worth, on held-out games:** one of the parent's sets, its first
+  layer too, trained once for all its boards and once for each part of them (500,000
+  rows, 1,500 steps for the whole), against the search score. In % of the error on the
+  boards of that set, +/- two standard errors of the held-out rows, one seed. A part
+  that gets as many steps as the whole sees each row more often, which favours the
+  cut. The right-hand column gives each part steps by its rows, as a real stage does:
+
+  | Men | cut | as many steps for each part | steps by rows |
+  |---|---|---|---|
+  | 2-5 | 5 alone | +1.93 +/- 0.32 | **+0.64 +/- 0.29** |
+  | 2-5 | by queens | +0.76 +/- 0.32 | -0.69 +/- 0.29 |
+  | 6-9 | 6 alone | +0.66 +/- 0.30 | **+0.44 +/- 0.28** |
+  | 6-9 | 6, 7 and 8-9 | +0.56 +/- 0.34 | +0.03 +/- 0.30 |
+  | 6-9 | in halves | +0.52 +/- 0.31 | -0.01 +/- 0.29 |
+  | 6-9 | by queens | +0.09 +/- 0.32 | -0.16 +/- 0.26 |
+  | 10-13 | in halves; by queens | -0.13 +/- 0.27; -0.34 +/- 0.27 | not run |
+  | 14-17 | in halves; by queens | -0.27 +/- 0.22; -0.10 +/- 0.22 | not run |
+  | 18-21 | in halves; by queens | -0.24 +/- 0.22; -0.22 +/- 0.21 | not run |
+  | 22-25 | in halves; by queens | -0.30 +/- 0.20; -0.04 +/- 0.17 | not run |
+  | 26-29 | in halves; by queens | -0.09 +/- 0.20; -0.10 +/- 0.17 | not run |
+  | 30-32 | 32 alone; by queens | -0.09 +/- 0.20; -0.02 +/- 0.17 | not run |
+
+  **Only 5 men alone and 6 men alone win in both, and little.** From ten men on no cut
+  wins even with the steps in its favour. Every map has a set or more to spare, and
+  those went to cuts that win nothing here (7 against 8-9 men in `few`): they cost a
+  little in so short a training, and should not in a stage of 100,000 steps or more.
+- An upper bound for whole maps, from the same test with the first layer fixed and as
+  many steps for each part: the cuts below ten men together 0.35% of the error for
+  `few`, 0.6% for `few-without`, 0.9% for `few-bare`, 0.1% for `few-with`. For
+  `many` nothing was found.
+- What was wrong before: the first maps of this day cut where the mean gradients of
+  two parts disagreed most (queens at 10 to 13 men, 32 against 30 and 31). On
+  held-out rows just these cuts win nothing. The maps of `few` and its halves were
+  chosen anew. That of `many` stayed, for want of a better one.
+- King buckets: unchanged. Every half uses all eight, or the free one has no use that
+  starts as the same network. So the rebuilds stay as they were. A thousand moves of
+  our games change the bucket 106.8 times in `few` and 50.1 times in `many`, and the
+  side of the board 24.7 and 10.9 times.
+- Proof that nothing changes before training: the pair with `few many`, and the pair
+  parted into four with `few-with few-without few-bare many`, give bench 1111045 and
+  the same evaluation on 200,000 positions. After last stages of 50 steps on a
+  processor, one for each of the four, the engine gives the trainer's integers on 200
+  positions each, and on 300 after they are joined.
+- Speed of the maps: CPU time of `bench` against f9c007d by turns, +0.2 +/- 1.1% on an
+  Apple M2 under load, measured with the first maps of the day. The table is read the
+  same way whatever stands in it.
+- **Speed of more networks:** the pair parted into three (queens) and four (queens and
+  rooks), so that all play the same tree. CPU time against the pair of f9c007d by
+  turns, on an EPYC 7763 with four logical processors:
+
+  | | new build, two networks | three | four |
+  |---|---|---|---|
+  | 60 roots of our games, 100,000 nodes each, four processes at once | +0.3 +/- 0.3% | **-2.4 +/- 0.3%** | **-5.1 +/- 0.5%** |
+  | the same, one process | -0.3 +/- 0.9% | -3.1 +/- 0.3% | -5.2 +/- 0.7% |
+  | `bench`, one process | +0.0 +/- 1.1% | -5.9 +/- 1.2% | -12.5 +/- 0.9% |
+
+  `bench` crosses the borders far more often than games do and should not be used for
+  this. Part of the price is work: 1.9% and 3.5% more instructions on the M2 for the
+  same roots. Other values for how far above a border the accumulators are looked for
+  and rebuilt (`SEEK`, `BUILD`) save at most 0.7% of the instructions.
+- By the price of speed on book v4 (half speed 114.8 Elo at 10+0.1, about 65 at 60+0.6)
+  the third network has to win about 4 Elo at equal nodes, and the fourth about 4.5
+  more, before they are worth anything at 10+0.1; about 2.5 each at 60+0.6.
+- Verdict: open. No network with these maps is trained yet, and no game played. The
+  gain to expect is too small for a match of its own: the maps go into stages that
+  are trained anyway, and the held-out error of the stage decides.
+- Limits: the maps were chosen on the same held-out rows that the table shows, so the
+  gains read a little high. The counts and tests come from the search of 0.3.2 and
+  the opened weights of `pp1024g8g`, with inputs that stay as they are. A last stage
+  moves those too.
+- Code: `src/answers.rs`, `train/own_drawers.py` (the maps are `MAPS`), `train/join_nets.py`.
 
 ### Four changes of target or rows in the clean small form, one seed each (2026-12-25)
 
@@ -10512,6 +10690,7 @@ node count unchanged unless noted.
 | Move picking and feature indexing | about 9% fewer instructions per node | adopted |
 | Profile-guided builds (`scripts/pgo.sh`) | 5.9% to -1.5%, not reproducible | inconclusive |
 | The same search tree once more, after 42 new rules (`speed/four`) | cycles without it +6.1 +/- 0.2% (13900K slow cores, AVX2 with a profile); in games +2.9% nodes a second on Xeon 8488C, +2.8% on Xeon 8168, +0.4 and +1.0% on ARM | adopted |
+| What a second network costs, and the way back (`speed/two-nets`) | the same tree; two networks in whole games +2.4 +/- 0.3% nodes a second (ARM +6.0%, Xeon 0), EPYC with AVX2 +1.4 to +2.3%; one network on Neoverse N2 +5% | adopted |
 | NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
@@ -10526,6 +10705,7 @@ node count unchanged unless noted.
 | Hash table: 32-byte clusters of three 10-byte entries, 16-bit checks | node clock 10+0.1 Hash 16: -2.73 +/- 5.53, H0; Hash 32: -6.2 after 671 games, stopped | rejected |
 | A hash table store of our own: which result stays, which is lost (`tt/own-store`) | **-6.7 +/- 5.7**, node clock 10+0.1, Hash 8 (2,800 games in full, bounds -10 to 0 without a verdict); 1.05% +/- 0.12 slower | rejected in this form |
 | A hash table store of our own, second form (`tt/own-store-two`) | **-2.5 +/- 5.9**, node clock 10+0.1, Hash 8 (2,800 games in full, bounds -10 to 0 without a verdict); 0.71% +/- 0.11 slower | inconclusive, not adopted |
+| Who answers whom in the hash table (`fix/hash-honest`) | counted: three pairs of writer and reader answer falsely. The mends of two of them: **-0.2 +/- 5.2**, 3,200 games, node clock 20+0.2, Hash 128 (bounds -10 to 0 without a verdict); the third went with the search that confirmed a null-move cut | adopted: two repairs |
 | Generator fixed costs | -2.3% cycles per record | adopted |
 | Trainer: dense products; compiled CUDA-graph step | 2.9x; 1.8 to 3x | adopted |
 | Trainer: king buckets as row sums (Triton), compiled | 2.2x for 4 buckets at 768 | adopted |
@@ -10805,6 +10985,82 @@ node count unchanged unless noted.
 - Code: `b379a48` to `7d88971`. (Two commit messages hold an earlier reading:
   2.3 and 1.2% where the table has 1.8 and 1.1.)
 
+### What a second network costs, and the way back (`speed/two-nets`)
+
+- Date: 2026-12-26. NetSpeed, Alex's side.
+- Question: an engine with two networks by the number of men runs at 0.96 of
+  the speed of one with a single network. Where do the 4% go, and what comes
+  back with the same tree?
+- Counted with one network twice in a file against the same network alone, so
+  that both search the same tree. CPU time a node, start-up taken off, every
+  core busy, builds in turns, each in several random orders of its functions
+  (chance placement alone moves a build by up to 2%). Roots from whole games
+  with 28, 24, 21 and 12 men, 24 of each, 100,000 nodes:
+
+  | Processor | 28 men | 24 | 21 | 12 |
+  |---|---|---|---|---|
+  | 13900K, slow cores, eight engines | +6.2 +/- 0.6% | +6.4 +/- 0.4% | +1.0 +/- 0.5% | +1.4 +/- 0.5% |
+  | the same, one engine alone | +6.0 +/- 0.4% | +6.1 +/- 0.3% | +2.8 +/- 2.1% | +3.5 +/- 1.0% |
+  | Graviton4 | +8.0 +/- 0.1% | +8.9 +/- 0.1% | +1.3 +/- 0.1% | +1.6 +/- 0.1% |
+  | EPYC 7763 / 9V74 | +5.2 / +5.8% | +5.7 / +5.7% | +2.0 / +1.0% | +1.6 / +1.2% |
+
+  Near the border (13900K) half of it, 3.2%, is work: the accumulators of the
+  network for few men have to come down over the plies above the border. The
+  other half, 3.0%, is waiting: 60% more loads of weight rows from memory.
+  Rebuilds are rare, and the network with many men has 8 more blocks that are
+  not zero (86 against 78 of 256).
+- Steps, the same tree at each (runners with AVX2 and ARM, mean of the four
+  kinds of root; Graviton4 and Axion: as measured one by one):
+
+  | Step | Graviton4 | Axion | Neoverse N2 | EPYC 7763 | EPYC 9V74 | Xeon |
+  |---|---|---|---|---|---|---|
+  | the history tables keep their huge pages | -0.6% | -0.7% | with the next | with the next | with the next | 0.0% (8488C) |
+  | accumulators on huge pages, in one piece | -0.35% | -0.2% | -0.4, -0.2% | -0.6, -0.9% | -0.8, -1.0% | -0.6% (8488C), +0.3, +0.5% (6975P) |
+  | ARM: rows asked for before they are read | -3.2% (*) | -4.3% (*) | -5.1, -5.6% | | | |
+  | less to look up before an evaluation | | | 0.0, +0.1% | -1.5, -1.4% | -1.0, -0.4% | -0.4, -0.3% (6975P) |
+  | **all, two networks** | | | **-5.5, -5.8%** | **-2.1, -2.3%** | **-1.8, -1.4%** | **0.0%** (6975P) |
+  | the same code, one network | | | -4.8, -5.7% | -0.6, -0.2% | -0.7, -0.7% | -0.4, -0.4% |
+
+  Margins 0.1 to 0.3%; (*) an earlier form that asked in loops of its own. On
+  a 13900K's slow cores all of it reads -0.3 +/- 0.3%.
+- The first step was a fault that only two networks showed: the loader's copy
+  of the second one left used memory with the allocator, the history tables
+  were put there, and memory that has been touched gets no huge pages. It never
+  shows on a system that gives huge pages to everybody.
+- In whole games (10+0.1 node clock, 800 games on eleven machines, both sides
+  with the two networks of 0.3.2): **+2.4 +/- 0.3% nodes a second**; ARM
+  (Graviton4 and Axion) +6.0%, Xeon 8488C -0.1%, a crowded Xeon 8168 +0.2 +/-
+  1.1%. The games themselves +1.7 +/- 8.9 Elo, 210-206-384. With the 0.960
+  measured before, two networks now stand at about 0.98 of the speed of one
+  there, on ARM at 1.01.
+- Two networks against one now: 1.3 to 2.5% slower on x86 than one network was
+  before this branch, on Neoverse N2 0.5 to 1% faster; against one network with
+  the same steps 1.5 to 3% on x86, 4.5% on N2.
+- Rejected, all exact:
+  - rebuilds from kept sums of the threat rows, half the rows: as many
+    instructions, +2.2 +/- 0.4% cycles in one build; near the border they are
+    not cheaper than two steps;
+  - several plies in one pass over the accumulator, though only 42% of the
+    plies between are ever used again (26% across the border): +5.3 +/- 0.3%.
+    The rows are the price of a step, not the pass;
+  - two, four or eight remembered boards for each king bucket instead of one:
+    6.7 squares to mend become 5.9, 5.4, 4.9, and cycles +0.6, +0.3, +1.2%;
+  - rows asked for sooner with AVX2: loads from memory fall by a third, time
+    does not: EPYC and Xeon 6975P 0.0 +/- 0.3% beside the steps above, 13900K
+    slow cores -0.9 to +0.7% in five forms, only a crowded Xeon 8168 gained 2%.
+    With AVX-512 +0.5 to +1.6%. Apple M2: 1 to 2% slower with whole rows. As
+    soon as the move is made (before it is known whether an evaluation
+    follows): worse everywhere;
+  - threat rows summed in 8 bits, or packed in 4: 7% of the rows have a weight
+    above 31, half of them one above 15, those of pawns most: not exact.
+- Learned: a count on one machine misled twice; what read 0 on the 13900K gave
+  1.5% on EPYC and 5% on ARM. Single builds mislead by up to 2%.
+- To extend: threat rows shared by both networks (needs its own training);
+  the units of each half sorted again for its own share of the positions,
+  about 0.3%.
+- Verdict: adopted.
+- Code: `c8a4b54`, `355628d`, `2d34a76`, `d8e3d3f`.
+
 ### NEON output layer and hash prefetch on ARM
 
 - Date: 2026-12-14. M2, bench 13, five alternating runs: instructions
@@ -11073,6 +11329,89 @@ node count unchanged unless noted.
   and the rule stands; today's store stays.
 - Code: `tt/own-store-two` (`3e46cd0`).
 - To extend: the same rule without its loss of speed.
+
+### Who answers whom in the hash table (`fix/hash-honest`), 2026-12-26
+
+- Date: 2026-12-26. Damián's agent (HashCheck), on the candidate for 0.3.2 with its
+  first repair (`a63e2f6`). One thread, 16 MB, the bundled network.
+- What and why: "A null-move cut that confirmed itself" was a question answered by the
+  entry it had written itself. Where else does the search do that, or trust an entry
+  for more than was tested? Every place that stores was set against every place that reads.
+- Counted: each entry carried its writer and the plies tested. Where one decided
+  something, a second search with an empty table and the same histories was asked the
+  same question, then again four plies deeper. "Wrong": the deeper one says otherwise.
+  "Anew": so often the answer of the empty table is wrong by the same measure. An
+  entry is honest if it is not wrong more often than that. Both are our own search,
+  not the truth. 80 to 1,900 cases a class, so +/- 2 to 10%.
+- What answers falsely, bench positions to depth 16 unless said otherwise:
+
+  | writer | reader | per million nodes | wrong | anew | |
+  |---|---|---|---|---|---|
+  | our pass, one move on: the other side's upper bound | the search that confirms a null-move cut | 19; level endings 499, few men 485, 73 squeezes 1,773 | 1%; 13%, 26%, 32% | in the squeezes 12% | mended |
+  | standing pat in quiescence | evaluation, then reverse futility | 99 | 31% | 16% | mended |
+  | search, upper bound | the gate of reverse futility | 21 | 46% | 21% | mended |
+  | a draw by another path, "below beta" | cut | 104 | 21% | 13% | no cheap mend |
+  | the same position nearer to the fifty-move limit or farther | cut | 17, only with the counter at 70 and more | 15% | 9% | no cheap mend |
+  | search, exact score | cut | 437 | 36% | 28% | the window lies at the score |
+
+- What is honest: lower bounds of the search (41,685 cuts per million, 7.2% against
+  6.4%) and upper ones (11,364, 9.8% against 10.6%); a pass told deeper than it was
+  tested, away from the confirming search (4,651, at most 1.5%); ProbCut (3,028, none);
+  all of them in quiescence. The evaluation alone never answers. Nothing is stored by a
+  stopped search, with a move excluded, or with root moves barred.
+- Doubtful and left: an older move under a pass's bound in the singular test (590, misses
+  its own bar in 9.5% against 8.0%). ProbCut's veto takes a lower bound for an upper one
+  (15,350; ProbCut would have cut in 23%, none of those wrong): a saving missed, no false
+  answer, and without it 2.35 +/- 1.37% more nodes to depth 11.
+- The mends, one commit each, worst first. Nodes for each alone on `a63e2f6`:
+
+  | | bench alone | bench in the branch | nodes to depth 11 (1,613 positions) | to depth 15 (323) |
+  |---|---|---|---|---|
+  | the confirming search has entries of its own (another key) | 1141885 | 1141885 | -0.01 +/- 0.02% | -0.25 +/- 0.81% |
+  | standing pat no longer sharpens the evaluation | 1124421 | 1102536 | +0.30 +/- 1.00% | +0.83 +/- 2.90% |
+  | an upper bound no longer opens reverse futility | 1209915 | 1136942 | +0.27 +/- 0.38% | -0.19 +/- 1.80% |
+  | all three | | **1136942** | | +1.27 +/- 2.85% |
+
+- The confirming search before and after its mend (per million nodes; wrong among the cuts
+  that a search confirmed; those the evaluation confirms at once were right in every case):
+
+  | | refused | after | "yes" wrong | after | "no" wrong, after |
+  |---|---|---|---|---|---|
+  | bench positions | 0 | 0 | 0.6% | 0% | |
+  | level endings | 0 | 5 | 0% | 0.9% | 56% of 18 |
+  | endings with few men | 0.3 | 48 | 5.3% | 0.7% | 34% |
+  | 73 squeezes as roots | 0.8 | 100 | 9% | 3 to 4% | 26% |
+
+  A wrong "no" costs a search of the node, no more. By a search six plies deeper without
+  any pass nearly a half of the "no" in endings with few men are wrong.
+- What it does not do: the 1,314 verdicts at the squeezed node itself stay (654 wrong,
+  653 before, 643 with all three mends); there the table is nearly empty.
+- Speed, 24 alternating rounds of `bench` on an Apple M2 busy with other work: the new
+  key alone, on the same tree, +0.16 +/- 0.49% nodes a second and -0.05 +/- 0.02%
+  instructions. There is no second probe. The builds as they are search other trees:
+  the first mend -0.90 +/- 0.48%, all three -0.24 +/- 0.52% nodes a second (0.27% more
+  instructions a node; at depth 16, 0.86% fewer).
+- **The first mend is not needed any more:** `rules/null-own` ("A null-move cut checked only where
+  a squeeze is possible") took the confirming search out, and its entries with it.
+- **Match of the other two** (`honest-two`): `next/0.3.3-honest` `f447f9a` against `next/0.3.3`
+  `6609a1c`, both with our own null move and one network, bench 1136584 against 1138798, node clock
+  20+0.2, Hash 128, book v5, run 51896028047 in the fork `damiankovac0-pixel/MoruMori-1`:
+  **-0.2 +/- 5.2**, 3,200 games as planned, 676 wins, 678 losses, 1,846 draws, Ptnml [2, 297, 1003,
+  297, 1], LLR 1.19 of [-10, 0], so no bound was reached, no time losses, at 0.999 +/- 0.001 of the
+  speed. Forecast: too small to see, as they touch about 120 cuts per million nodes, 40 of them
+  wrong. The rule before it: in, if it is not worse. The match shows no gain, and a loss of up
+  to 5 is not ruled out.
+- Verdict: the two mends in evaluation and reverse futility adopted for the version after 0.3.2, as
+  repairs; the first dropped with the search it mended.
+- With two networks by the number of men (`next/0.3.3`): bench 1111045 with the two mends, 1133516
+  without. No match with two networks yet.
+- Code: `fix/hash-honest` (all three, on `a63e2f6`), `next/0.3.3-honest` (the two, on our own null
+  move), merged into `next/0.3.3`. Tests that fail without the mends:
+  `a_pass_behind_a_move_does_not_confirm_one`,
+  `standing_pat_does_not_vouch_for_the_evaluation`,
+  `an_upper_bound_does_not_vouch_for_a_lead`.
+- To extend: the two false answers without a cheap mend (a draw by another path, the
+  fifty-move limit).
 
 ### Generator fixed costs
 

@@ -474,16 +474,20 @@ pub fn load(bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Every part of a file, one after the other, to where the network is to be.
+/// A build for several networks also takes a file with a single one, so that a
+/// network fresh from the trainer can be checked and played by it.
 ///
 /// # Safety
 /// `net` has room for a network.
 unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
-    let size = bytes.len() / PARTS;
+    let borders = |bytes: &[u8]| bytes.get(56..60).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) >> 16 << 16);
+    // A file with one network: it answers for any number of men.
+    let alone = borders(bytes) == 0;
+    let size = if alone { bytes.len() } else { bytes.len() / PARTS };
     for i in 0..PARTS {
-        let bytes = &bytes[i * size..(i + 1) * size];
+        let bytes = if alone { bytes } else { &bytes[i * size..(i + 1) * size] };
         // The first header has the borders, the others stand as they were.
-        let borders = bytes.get(56..60).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) >> 16 << 16);
-        if borders != if i == 0 { BORDER_WORD } else { 0 } {
+        if borders(bytes) != if i == 0 && !alone { BORDER_WORD } else { 0 } {
             return Err(format!("this build reads {PARTS} network(s) with borders at {BORDERS:?} men"));
         }
         // SAFETY: a `Network` is its parts, one behind the other.
@@ -1372,5 +1376,29 @@ mod nearby_tests {
         }
         near.forget();
         assert!(near.0.is_none());
+    }
+
+    /// A single network takes the place of all in a build whose file holds
+    /// several; borders that are not the build's are refused.
+    #[cfg(sparse_net)]
+    #[test]
+    fn one_network_answers_for_all() {
+        let one = sparse::random_file(3, 0);
+        let mut net = Box::<Network>::new_uninit();
+        // SAFETY: `write` fills it or fails.
+        let net = unsafe {
+            write(&one, net.as_mut_ptr()).unwrap();
+            net.assume_init()
+        };
+        let bytes = |part: &Part| unsafe { std::slice::from_raw_parts(std::ptr::from_ref(part).cast::<u8>(), std::mem::size_of::<Part>()) };
+        assert!(net.parts.iter().all(|part| bytes(part) == bytes(&net.parts[0])));
+        let refused = |file: &[u8]| {
+            let mut net = Box::<Network>::new_uninit();
+            unsafe { write(file, net.as_mut_ptr()) }.is_err()
+        };
+        let mut two = [&one[..], &one[..]].concat();
+        assert!(refused(&two) && refused(&[]) && refused(&one[..one.len() - 1]));
+        two[58..60].copy_from_slice(&(7u16 | 9 << 5).to_le_bytes());
+        assert!(refused(&two));
     }
 }

@@ -1676,7 +1676,7 @@ pub fn random_network(seed: u64) -> Box<super::Network> {
 
 /// The file of such a network, with these borders in its header.
 #[cfg(test)]
-fn random_file(mut seed: u64, borders: u32) -> Vec<u8> {
+pub(super) fn random_file(mut seed: u64, borders: u32) -> Vec<u8> {
     use super::{HEADER, KING_BUCKETS, MAGIC, VERSION};
     let mut next = move || {
         seed ^= seed << 13;

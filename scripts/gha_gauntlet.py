@@ -49,6 +49,11 @@ says anything about a place on a list, and `combine` says so.
 The PGNs carry the nodes and the speed of every move, and `combine` prints how
 fast the engines were on the same runners.
 
+An engine that ends more than 2% of its games by an illegal move, a disconnect
+or a stall is named by `combine`, before and after everything else, and left
+out of the rating: Stormphrax 8.0.0 answers 0000 to its first position at
+40/600, and its 90 lost games looked like 90 wins (run 51932078270).
+
 The opponents are the authors' official linux x86-64 release binaries
 (the AVX2 / x86-64-v3 asset), or, where a release has none, a build at the
 tag from the authors' source with their official network; each one's
@@ -325,10 +330,17 @@ def speeds(game, fen, white_is_ours):
     return (ours, theirs) if ours[2] and theirs[2] else None
 
 
-def summarize(a):
-    """Per (build, opponent) results, terminations and speeds from the shard's PGNs."""
+# How a game ends that both engines played by the rules, in fastchess's words. The
+# others are an illegal move and "abandoned", its word for a disconnect and a stall.
+PLAYED = ("", "normal", "adjudication", "time forfeit")
+# An engine that breaks more of its games than this share gets no rating.
+BROKEN_LIMIT = 0.02
+
+
+def results_in(folder):
+    """Per (build, opponent) results, terminations and speeds from the PGNs in a folder."""
     stats = {}
-    for pgn in sorted(glob.glob(os.path.join(a.dir, "*.pgn"))):
+    for pgn in sorted(glob.glob(os.path.join(folder, "*.pgn"))):
         for game in re.split(r"\n(?=\[Event )", open(pgn, encoding="utf-8", errors="replace").read()):
             tag = dict(re.findall(r'^\[(\w+) "([^"]*)"\]', game, re.M))
             white, black, result = tag.get("White"), tag.get("Black"), tag.get("Result")
@@ -337,7 +349,8 @@ def summarize(a):
             build = white if white in ("cand", "ctrl") else black
             opp = black if build == white else white
             s = stats.setdefault(build, {}).setdefault(opp, {"w": 0, "l": 0, "d": 0, "time_losses": 0,
-                                                              "opp_time_losses": 0, "terminations": {}, "openings": {}})
+                                                              "opp_time_losses": 0, "broken": 0, "opp_broken": 0,
+                                                              "terminations": {}, "openings": {}})
             fen = tag.get("FEN", "")
             points = 0.5 if result == "1/2-1/2" else float((result == "1-0") == (white == build))
             s["openings"][fen] = s["openings"].get(fen, 0) + points
@@ -353,11 +366,18 @@ def summarize(a):
                 s["l"] += 1
             term = tag.get("Termination", "")
             s["terminations"][term] = s["terminations"].get(term, 0) + 1
-            if term == "time forfeit":
-                loser = white if result == "0-1" else black
+            loser = {"1-0": black, "0-1": white}.get(result)
+            if loser and term == "time forfeit":
                 s["time_losses" if loser == build else "opp_time_losses"] += 1
+            elif loser and term not in PLAYED:
+                s["broken" if loser == build else "opp_broken"] += 1
+    return stats
+
+
+def summarize(a):
+    """One shard's settings, results and engines in one file."""
     out = json.load(open(a.meta))
-    out["results"] = stats
+    out["results"] = results_in(a.dir)
     out["engines"] = {}
     for path in sorted(glob.glob(os.path.join(a.engines, "*", "engine.json"))):
         info = json.load(open(path))
@@ -437,13 +457,25 @@ def spread(rows, column):
     return T95[df] * math.sqrt(sum((x - mean) ** 2 for x in each) / df / len(each)), min(each), max(each)
 
 
-def paired_margin(shards):
+def broken_games(shards):
+    """{engine: (games it broke, its games)}, for the opponents and for our builds."""
+    counts = {}
+    for s in shards:
+        for build, opponents in s["results"].items():
+            for opp, r in opponents.items():
+                for engine, key in ((build, "broken"), (opp, "opp_broken")):
+                    broken, games = counts.get(engine, (0, 0))
+                    counts[engine] = broken + r.get(key, 0), games + r["w"] + r["l"] + r["d"]
+    return counts
+
+
+def paired_margin(shards, left_out=()):
     """Margin of cand - ctrl in Elo. Both met the same opponents on the same
     openings, so an opening, over all opponents, is one observation."""
     diffs, points = {}, []
     for s in shards:
         cand, ctrl = s["results"].get("cand", {}), s["results"].get("ctrl", {})
-        for opp in cand.keys() & ctrl.keys():
+        for opp in (cand.keys() & ctrl.keys()).difference(left_out):
             c, k = cand[opp].get("openings", {}), ctrl[opp].get("openings", {})
             for fen in c.keys() & k.keys():
                 diffs.setdefault((s["run_id"], fen), []).append((c[fen] - k[fen]) / 2)
@@ -540,7 +572,14 @@ def combine(a):
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["gh", "run", "download", str(run), "--pattern", "shard-*", "--dir", tmp], check=True)
             for path in sorted(glob.glob(os.path.join(tmp, "shard-*", "summary.json"))):
-                shards.append(json.load(open(path)))
+                s = json.load(open(path))
+                kept = [r for opponents in s["results"].values() for r in opponents.values()]
+                if any("broken" not in r and set(r["terminations"]).difference(PLAYED) for r in kept):
+                    # From before who broke a game was noted: its PGNs know.
+                    for build, opponents in results_in(os.path.dirname(path)).items():
+                        for opp, r in opponents.items():
+                            s["results"][build][opp].update(broken=r["broken"], opp_broken=r["opp_broken"])
+                shards.append(s)
     if not shards:
         sys.exit("no shard summaries found")
     engines_info = {}
@@ -582,6 +621,19 @@ def combine(a):
             info = engines_info[name]
             print(f"  {name}: {info['how']}, bench {info['bench']} {'ok' if info['bench_ok'] else 'MISMATCH'}" +
                   (f", {info['cores_used']} processors busy" if "cores_used" in info else ""))
+    faults = {who: x for who, x in broken_games(shards).items() if x[0]}
+    left_out = {who for who, (broken, games) in faults.items() if broken > BROKEN_LIMIT * games}
+
+    def alarm():
+        for who in sorted(left_out):
+            broken, games = faults[who]
+            print(f"\n{'!' * 78}\n!!! {who} BROKE {broken} OF ITS {games} GAMES ({100 * broken / games:.1f}%) AND IS LEFT OUT OF THE RATING\n"
+                  f"!!! An illegal move, a disconnect or a stall ended them. They say nothing about\n"
+                  f"!!! strength: read the PGNs and logs of the shards first.\n{'!' * 78}")
+
+    alarm()
+    for who in sorted(faults.keys() - left_out):
+        print(f"{who} broke {faults[who][0]} of its {faults[who][1]} games (illegal move, disconnect or stall); they count as lost")
     ratings = {}
     if nodes or cand_tc != "-":
         print("NOT a rating: " + ("no clock, equal nodes" if nodes else "cand has a clock of its own")
@@ -600,8 +652,13 @@ def combine(a):
             rows.append((name, blitz, long, w, l, d))
         print(f"\n{build} ({first[build]['ref']}): time losses {tl}, opponents' time losses {otl}")
         for name, _, _, w, l, d in rows:
-            print(f"  against {name}: {w} wins, {l} losses, {d} draws")
+            print(f"  against {name}: {w} wins, {l} losses, {d} draws" + (", NOT COUNTED" if left_out & {name, build} else ""))
         print()
+        rows = [r for r in rows if not left_out & {r[0], build}]
+        if not rows:
+            print(f"NO RATING for {build}: " + ("it broke its games itself" if build in left_out else "no opponent is left"))
+            ratings[build] = {"Blitz": None, "40/15": None}
+            continue
         print_table(rows)
         apart = [(label, spread(rows, column)) for label, column in (("Blitz", 1), ("40/15", 2))]
         if all(s for _, s in apart):
@@ -614,6 +671,7 @@ def combine(a):
         print_speeds(shards, build, SETS[first["set"]])
         ratings[build] = {label: estimate(rows, column) for label, column in (("Blitz", 1), ("40/15", 2))}
     if len(builds) == 1:
+        alarm()
         return
     print()
     for label in ("Blitz", "40/15"):
@@ -621,12 +679,13 @@ def combine(a):
         if c and k:
             diff = c[0] - k[0]
             # Without the openings only each margin alone: 35 to 50% too wide.
-            margin = paired_margin(shards)
+            margin = paired_margin(shards, left_out)
             print(f"cand - ctrl on the {label} scale: {diff:+.0f} +/- "
                   + (f"{margin:.0f} (by opening)" if margin else f"{math.hypot(c[1], k[1]):.0f} (unpaired margin)"))
-            if label == "Blitz" and first["set"] in ANCHOR and not nodes and cand_tc == "-":
+            if label == "Blitz" and first["set"] in ANCHOR and not nodes and cand_tc == "-" and not left_out:
                 print(f"anchored: {ANCHOR[first['set']]} + ({diff:+.0f}) = {ANCHOR[first['set']] + diff:.0f} "
                       f"on the Blitz scale (0.2.7 measured {ANCHOR[first['set']]} against set a)")
+    alarm()
 
 
 def main():

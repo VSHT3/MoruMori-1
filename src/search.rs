@@ -2817,6 +2817,7 @@ impl Worker {
                     long::facts(&[
                         ply as i32, cut_node as i32, former_pv as i32, pv_node as i32, seen as i32, quiet as i32, hist, d, new_depth, spared,
                         kind, gap, late, times, work, works, worked, own.0, own.1, own.2, n_quiets as i32, tt_move.is_none() as i32,
+                        if in_check { -9999 } else { static_eval - alpha }, tried as i32,
                     ]);
                     for (who, look, full) in [('J', new_depth + long::more() - 1, 0), ('R', d, new_depth), ('M', (d - 1).max(1), new_depth), ('P', d + 1, new_depth)] {
                         if long::copy() {

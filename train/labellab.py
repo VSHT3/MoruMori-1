@@ -38,8 +38,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from train import (EXPLORED_FLAG, NOISY_FLAG, RECORD, SCALE, SCAN, SIBLING_FLAG,  # noqa: E402
-                   look_ahead, plies, read_records)
+from train import (EXPLORED_FLAG, NOISY_FLAG, RECORD, SCALE, SCAN,  # noqa: E402
+                   beside_game, leaf_start, look_ahead, plies, read_records)
 
 K = SCALE           # the trainer's --sigmoid-scale default
 MAX_SCORE = 4000    # the trainer's --max-score default
@@ -54,10 +54,10 @@ def scores(data):
 
 def game_starts(data):
     """Where games start, by the trainer's rule (src/relabel.rs uses the same)."""
-    ply, side = plies(data), (data[:, 27] & SIBLING_FLAG) != 0
+    ply, side = plies(data), beside_game(data)
     start = np.zeros(len(data), dtype=bool)
     start[0] = True
-    start[1:] = ~side[1:] & (side[:-1] | (ply[1:] <= ply[:-1]))
+    start[1:] = ~side[1:] & (side[:-1] | (ply[1:] <= ply[:-1])) | leaf_start(data)[1:]
     return np.flatnonzero(start)
 
 
@@ -77,7 +77,7 @@ def cmd_sample(args):
         taken += ends[0] - a
     sample = np.concatenate(out)
     sample.tofile(args.out)
-    side = (sample[:, 27] & SIBLING_FLAG) != 0
+    side = beside_game(sample)
     print(f"{len(sample):,} records ({(~side).sum():,} game positions, {side.sum():,} beside), "
           f"{len(game_starts(sample)):,} games, {len(out)} slices of {args.data} ({rows:,} records)")
 
@@ -135,7 +135,7 @@ class Lab:
         flags = d[:, 27]
         self.stm_sign = np.where((flags & 1) == 0, 1, -1)
         self.explored = (flags & EXPLORED_FLAG) != 0
-        self.side = (flags & SIBLING_FLAG) != 0
+        self.side, self.leaf = beside_game(d), leaf_start(d)
         self.quiet = (flags & NOISY_FLAG) == 0
         self.pieces = np.unpackbits(d[:, 0:8], axis=1).sum(1)
         res = d[:, 26].astype(np.float64) / 2
@@ -187,7 +187,7 @@ class Lab:
         """The trainer's target for each record (winning chance, side to move)."""
         if decay:
             label = look_ahead(label.astype("<i2"), self.ply, self.explored, decay, K,
-                               beside=self.side).astype(np.int32)
+                               beside=self.side, leaf=self.leaf).astype(np.int32)
         p = sig(label * self.stm_sign)
         w = wdl * (~self.explored)
         return (1 - w) * p + w * self.result
@@ -493,7 +493,7 @@ def cmd_calibrate(args):
         for first in range(0, rows, SCAN):
             d = read_records(args.data, first, min(first + SCAN, rows)).copy()
             sign = np.where((d[:, 27] & 1) == 0, 1, -1)
-            side = (d[:, 27] & SIBLING_FLAG) != 0
+            side = beside_game(d)
             stm = scores(d) * sign
             new = np.where(side, calibrate(stm, curves[True]), calibrate(stm, curves[False])) * sign
             d[:, 24:26] = new.astype("<i2").view(np.uint8).reshape(-1, 2)

@@ -480,6 +480,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The labeller on one row in eight of every game, and on what a labeller says 16 plies later |  | rejected |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) |  | open |
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games |  | measured |
+| The search that checks an opening, used again for the game's first move |  | rejected |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against |  | rejected |
 | More nodes, more rows, results or exact tables for the endings (`datagen ... spend`) |  | rejected |
 | Depth pilot: 5,000 against 1,250 nodes at equal positions |  | adopted |
@@ -505,6 +506,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Autopsy of the self-play data (2026-12-22) | `data/tree-nodes` | measured |
 | What the search evaluates beside what we train on (2026-12-24) |  | measured |
 | Side positions by the men on the board, and games won at 600 (v030c) |  | open |
+| Games that begin at a leaf of our own search (`datagen ... leafstart N`) |  | open |
+| A first look before the search of a side position (`datagen ... siblook N`) |  | open |
 | Nodes, rows and results for endings: the labels are not what is missing (2026-12-24) | `experiment/node-shares` | rejected |
 | Does the result still depend on structure once the score is known? (2026-12-22) |  | measured |
 | Rejected breaks in locked positions, played on (2026-12-24) |  | rejected |
@@ -8013,6 +8016,9 @@ volume.
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) | 1,816 records/s against 926 with today's side positions, same machine and load; 40.8% have a capture best | open: no net trained on them |
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games | the search has 21 to 32 men in 55% of its evaluations by clock time, the rows in 38%; variety, labels and v030b itself sound | a diagnosis |
 | Side positions by the men on the board, games won at 600 (`datagen ... sibmen 250 600 1000 win 600`, generation v030c) | rows with 21 to 32 men 38% -> 52%, labels level, rows a CPU second 0.99 (x86) and 0.95 (ARM) of v030b's; the mixture in training +6.8 +/- 5.1 and -6.4 +/- 11.0 in two seeds | the generator since 2026-12-24; its worth in Elo is open |
+| A first look before the search of a side position (`datagen ... siblook N`), an eighth of the nodes | 12.0 +/- 0.6% more rows for the same nodes, 13.9 +/- 1.4% for the same CPU time (ARM); label error on side rows +5 +/- 10%; men, scores and spread level, 1.8 points more of them three plies away | open: no net trained on them |
+| Games that begin at a leaf of our own search (`datagen ... leafstart N`, `data/leaf-start`) | one in 7 costs nothing (1.00 of the records for the same CPU time); men of the starts spread as real games ask; 357,000 results a day of positions nobody chose | open |
+| The search that checks an opening, used again for the game's first move | would save 1 of 109 searches of a game without side positions; the second search, with the table filled, gives another score in 98% of 163 games and another move in 13%, so nearly every game would change | not worth it, not built |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against `hl-midA`, two seeds, 2026-12-24) | -12.2 +/- 7.4 and -12.3 +/- 7.3 (25,000 nodes, 4,000 games each), at equal rows, small form | rejected |
 | More nodes, more rows, results or exact tables for the endings (`datagen ... spend`) | ten times the nodes below 15 men costs 3.7 times the time; the best sharing-out by men and score takes 2% off the label error; what a net can learn from the labels hardly changes | rejected by count, no match |
 
@@ -8606,6 +8612,115 @@ volume.
   then the same bytes as v0.3.0; bench 1493920).
 - To extend: `h7summ`. Not tested alone:
   `win 600`, and the generator's milder mixture (52%).
+
+### Games that begin at a leaf of our own search (`datagen ... leafstart N`)
+
+- Date: 2026-12-25. Alex's agent (AdvantageLab), on the generator of Damián's
+  side (`data/one-generator`).
+- What and why: a position of a game was let through by two searches, and what
+  results teach about such positions misleads where the search asks the network
+  ("Leaves of our search trees played out"). Of positions nobody chose we own
+  200,000 results. With `leafstart N` a thread starts every Nth game from one.
+- **The draw.** A reservoir of 12 over all evaluations of the thread's searches of
+  game positions since the last such start, each with the same chance; searches of
+  positions with up to 13 and with 14 to 20 men count 0.33 and 0.50, because our
+  games at 10+0.1 spend that much less on a move there (14,856 games). Games that
+  began at a leaf draw none. No files, no position from outside.
+- **Skipped:** a position in check, one whose search of the full budget answers
+  with a capture or promotion, and one whose score would end a game as won (`win`).
+- **The record.** Byte 27 had no bit left (the castling rights took 4 to 7), so the
+  mark is a pair no file has: bit 3 without bit 2, on the first record of the
+  game. A trainer that does not know it parts the games rightly and gives that one
+  record its own score with the result; every other target is the same (701,370
+  records compared). `train.py`, `labellab.py`, `relabel` and `volunteer.sh check`
+  know it. Without the mark a game from a leaf would run into the one before it in
+  the file, for its plies can go on above those.
+- The game knows only what its record tells (no en passant square, a fresh
+  fifty-move counter), so `relabel` gives its scores back. Its ply counter starts
+  at 60 at most: no draw is called before 30 plies were played.
+- **Off, nothing changes:** bench 1213486; 0.98 MB of records and their moves the
+  same byte for byte over two seeds; +0.015% instructions in `bench`.
+- **On, one in 7,** the settings of v032 (3,600 nodes, `sibmen 250 600 1000 sibnodes 1800
+  siblook 8 win 600`), 249,000 records against 248,000:
+
+  | | without | with |
+  |---|---|---|
+  | records for the same CPU time | 1 | 1.00 (1.0% more nodes a record) |
+  | records a game | 164.9 | 153.2; from a leaf 83 |
+  | men of the trained rows: 2-7, 8-13, 14-20, 21-26, 27-32, % | 8.9, 16.8, 21.5, 23.0, 29.9 | 9.3, 18.2, 22.4, 22.1, 28.0 |
+  | share of the records from such games | | 7.7% |
+
+  The starts themselves (492): 6.9, 14.6, 21.1, 32.1, 25.2%, mean 20.5 men; leaves
+  weighed by the nodes of real games 7.0, 15.6, 19.4, 24.8, 33.2. Median ply 50, half of the
+  scores within 137 centipawns, 3% with a capture as best move after all.
+  383 million records a day (16 million an hour, the four machines that run now)
+  make 357,000 such starts at N = 7, 1.5 million at N = 2, which is the most.
+- Not `hl-midB` again: there 77% of the rows had 13 men or fewer, and the starts
+  were positions games had gone to.
+- **Whether the results can be used shows on 40,000 quiet starts,** some hours of the
+  fleet: on ordinary rows of the same files the net `council-arm3` leads
+  `council-arm4` (+67 +/- 9 units), on leaves it must not. Tried on a set known to be
+  right (-21 +/- 25: pass) and on game rows marked as starts (+76 +/- 21: fail).
+- Verdict: open. Not rolled out.
+- Code: `data/leaf-start`.
+
+### A first look before the search of a side position (`datagen ... siblook N`)
+
+- Date: 2026-12-25. Damián's agent (DataEyes2). Counts only, no training, no
+  match.
+- What and why: `sibling` searched a position with all of `sibnodes` before it
+  saw that it was in check or that the reply was a capture. Such a position
+  gives no record; the generator goes one ply on, three at most. The attempts
+  that had none after three took a fifth of the nodes of all side searches. With
+  `siblook N` the reply is looked for with one part in N of `sibnodes`, and only
+  a position that is not in check and has a quiet reply gets the whole.
+- Measured: eight pairs of runs of 40,000 rows, v031d's settings (`nodes 3600
+  sibmen 250 600 1000 sibnodes 1800 win 600 moves`) and its network
+  (`pp1024g8ds`), code of `data/one-generator`, with and without `siblook 8`,
+  each pair with one seed and side by side on a MacBook under other load. One
+  thread each, not v031d's eight: games do not depend on the number. Margins
+  here are over the pairs.
+
+  | | Without | With | |
+  |---|---|---|---|
+  | Nodes a row | 6,553 | 5,852 | rows per node x1.120 +/- 0.006 (1.107 to 1.128) |
+  | Rows a CPU second | 170 | 194 | x1.139 +/- 0.014; per instruction x1.143 +/- 0.020 (5 pairs, the counter failed in 3) |
+  | Side rows, share of all | 38.9% | 38.4% | -0.5 +/- 0.6 points |
+
+- The kind of the side positions, 125,440 and 123,523 of them:
+
+  | | Without | With | Difference |
+  |---|---|---|---|
+  | Men 2-7 / 8-13 / 14-20 / 21-26 / 27-32, % | 4.9 / 10.0 / 22.0 / 28.5 / 34.6 | 4.3 / 10.3 / 22.4 / 28.3 / 34.8 | none beyond its margin (0.8 to 1.2) |
+  | Score 0-24 / 25-99 / 100-299 / 300-599 / 600+, % | 13.1 / 24.7 / 31.8 / 19.5 / 10.9 | 12.7 / 24.4 / 32.5 / 19.8 / 10.7 | none beyond its margin (0.3 to 1.0) |
+  | Spread of the score, winning chance | 0.343 | 0.345 | +0.002 +/- 0.005 |
+  | 1 / 2 / 3 plies from the game, % | 65.0 / 22.9 / 12.2 | 62.7 / 23.3 / 13.9 | -2.3 +/- 0.6, +0.5 +/- 0.5, +1.8 +/- 0.3 |
+  | Nothing taken on the way, % | 64.2 | 62.1 | -2.2 +/- 0.5 |
+  | Given away against the game's move, winning chance | 0.201 | 0.197 | -0.004 +/- 0.002 |
+  | Best move at 50,000 nodes is a capture, % | 5.4 | 3.7 | -1.7 +/- 0.4 |
+  | Static evaluation against the label, squared, x1e-5 | 1,218 | 1,225 | +7 +/- 31 |
+
+  So a few more positions lie behind a capture, and the rows are quieter: two
+  searches had to call the reply quiet, not one. The games gave 4 +/- 3% fewer
+  rows each. About thirty such numbers were read, so one or two pass their
+  margin by chance.
+- Label error, squared, in winning chances, x1e-5, against 50,000 nodes from
+  empty tables, 95% by game: 20,000 side rows a kind 293 +/- 20 without, 308 +/-
+  20 with (+15 +/- 28; at the same men and score +16 +/- 28); 6,400 quiet rows of
+  the games themselves 180 +/- 17 and 203 +/- 22 (+24 +/- 28). An earlier test
+  searched the same 16,205 side positions both ways: 317 and +10 +/- 19. Each
+  leans to a little more error, none separates from zero.
+- A quarter instead of an eighth, on 12,091 side positions: -9 +/- 26; its speed
+  was not measured.
+- Verdict: open. 12 to 14% more rows, for a label error on side rows that may be
+  about 5% larger; no network was trained on them, and the gate on x86 has not
+  been run.
+- Code: `data/one-generator` 70a83cb (on `data/frc`; off by default, then the
+  same bytes; bench 1389273). The same branch cuts off half a record before
+  writing on in a file without `moves` (db28518) and lets `relabel` replay the
+  searches that wrote no record (f3ef4ff: 81.6% of the scores of a file without
+  side positions come back, before 7.2%; as labels they are no better).
+- To extend: the 5M gate of a new generation on AVX2 and AVX-512.
 
 ### Nodes, rows and results for endings: the labels are not what is missing (2026-12-24)
 

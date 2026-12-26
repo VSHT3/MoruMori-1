@@ -190,6 +190,22 @@ fn time_for(best: Move, helpers: impl ExactSizeIterator<Item = Move>) -> f64 {
     (VOICES_AGREE + VOICES_DIFFER * others / all) / 100.0
 }
 
+/// The correction tables of all threads together (`f_t4_common`).
+struct Common {
+    /// As in `Histories`, with this many bits of the hash instead of 16.
+    corr: Vec<AtomicI16>,
+    bits: u32,
+    threads: i32,
+}
+
+impl Common {
+    /// So many threads fill more slots, so there are more; at the most 24 MB.
+    fn new(threads: usize) -> Common {
+        let bits = CORR_SIZE.ilog2() + threads.next_power_of_two().ilog2().min(4);
+        Common { corr: (0..CORR_TABLES * 2 << bits).map(|_| AtomicI16::new(0)).collect(), bits, threads: threads as i32 }
+    }
+}
+
 /// State shared by all search threads.
 pub struct Shared {
     pub tt: TT,
@@ -211,6 +227,8 @@ pub struct Shared {
     /// depth of the look, in one number, so that no answer is ever half one thread's and half another's.
     /// Empty for one thread.
     told: Vec<AtomicU64>,
+    /// None for one thread.
+    common: Option<Common>,
 }
 
 impl Shared {
@@ -230,6 +248,7 @@ impl Shared {
             } else {
                 Vec::new()
             },
+            common: (crew.threads() > 1 && (cfg!(feature = "tune") || f_t4_common() != 0)).then(|| Common::new(crew.threads())),
             crew,
         })
     }
@@ -1361,15 +1380,22 @@ impl Worker {
         self.learn_cont(pt, &at.rows, bonus);
     }
 
+    /// The correction tables to use, if not the thread's own.
+    #[inline(always)]
+    fn common(&self) -> Option<&Common> {
+        if f_t4_common() == 0 { None } else { self.sh.common.as_ref() }
+    }
+
     /// Slots of the correction tables for `pos`, the position at `ply`.
     #[inline(always)]
     fn corr_slots(&self, pos: &Position, ply: usize) -> [usize; CORR_TABLES] {
+        let (size, bits) = self.common().map_or((CORR_SIZE, corr_bits()), |c| (1 << c.bits, c.bits as i32));
         let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);
         let pair = |n: usize| {
             let moves = (last + self.stack[ply + SS - n].cont) as u64;
-            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - corr_bits())) as usize
+            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - bits)) as usize
         };
-        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + (key & ((1 << corr_bits()) - 1));
+        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * size + (key & ((1 << bits) - 1));
         [
             slot(0, pos.pawn_hash as usize),
             slot(1, pos.nonpawn_hash[WHITE] as usize),
@@ -1383,8 +1409,9 @@ impl Worker {
     /// Ask for the correction-history entries `correction` will read at `pos`.
     #[inline(always)]
     fn prefetch_corr(&self, pos: &Position, ply: usize) {
+        let table = self.common().map_or(self.hist.corr.as_ptr(), |c| c.corr.as_ptr().cast());
         for slot in self.corr_slots(pos, ply) {
-            prefetch(self.hist.corr.as_ptr().wrapping_add(slot));
+            prefetch(table.wrapping_add(slot));
         }
     }
 
@@ -1393,7 +1420,10 @@ impl Worker {
     /// size also says how little the evaluation is to be trusted here.
     #[inline(always)]
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
-        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.hist.corr, i));
+        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| match self.common() {
+            Some(c) => c.corr[i].load(Relaxed) as i32,
+            None => hist_entry(&self.hist.corr, i),
+        });
         (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
     }
 
@@ -1414,9 +1444,18 @@ impl Worker {
         let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
         let step = diff.clamp(-corr_clip(), corr_clip()) * CORR_GRAIN * share / 256;
         let limit = corr_limit() * CORR_GRAIN;
+        let taught = |e: i16, step: i32| (e as i32 + step - e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
         for slot in self.corr_slots(pos, ply) {
-            let e = &mut self.hist.corr[slot];
-            *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
+            if let Some(c) = self.common() {
+                // The threads mostly meet the same positions, and each teaches
+                // the error it met: together they go one thread's step. (Of two
+                // that write at once the slower one's step may be lost.)
+                let e = &c.corr[slot];
+                e.store(taught(e.load(Relaxed), step / c.threads), Relaxed);
+            } else {
+                let e = &mut self.hist.corr[slot];
+                *e = taught(*e, step);
+            }
         }
     }
 
@@ -3141,6 +3180,9 @@ pub fn clear(workers: &mut [Box<Worker>]) {
     for answer in &sh.told {
         answer.store(0, Relaxed);
     }
+    for entry in sh.common.iter().flat_map(|c| &c.corr) {
+        entry.store(0, Relaxed);
+    }
     let workers: Vec<_> = workers.iter_mut().map(Mutex::new).collect();
     sh.crew.share(workers.len(), |id| workers[id].lock().unwrap().clear());
 }
@@ -3665,7 +3707,10 @@ mod count_tests {
 mod shared_tests {
     use super::*;
 
-    /// Run `test` with the three rules on, with the stack a search needs. Where the
+    #[cfg(feature = "tune")]
+    const RULES: [&str; 4] = ["f_t4_told", "f_t4_vouch", "f_t4_voices", "f_t4_common"];
+
+    /// Run `test` with the rules on, with the stack a search needs. Where the
     /// build has them off for good there is nothing to test.
     fn with_rules(test: impl FnOnce() + Send + 'static) {
         static ONE: Mutex<()> = Mutex::new(());
@@ -3673,12 +3718,12 @@ mod shared_tests {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let set = |_on: i32| {
             #[cfg(feature = "tune")]
-            for rule in ["f_t4_told", "f_t4_vouch", "f_t4_voices"] {
+            for rule in RULES {
                 assert!(crate::params::set(rule, _on));
             }
         };
         set(1);
-        let on = f_t4_told() != 0 && f_t4_vouch() != 0 && f_t4_voices() != 0;
+        let on = f_t4_told() != 0 && f_t4_vouch() != 0 && f_t4_voices() != 0 && f_t4_common() != 0;
         let end = std::thread::Builder::new().stack_size(32 << 20).spawn(move || on.then(test)).unwrap().join();
         set(0);
         assert!(end.is_ok());
@@ -3845,6 +3890,39 @@ mod shared_tests {
         });
     }
 
+    /// What one thread learns of the evaluation's error every thread knows, for
+    /// that side to move alone; all of them together go the step of one thread,
+    /// their own tables learn nothing, and a new game starts from nothing.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn threads_correct_together() {
+        with_rules(|| {
+            let sh = Shared::new(1, 4);
+            let mut all: Vec<Box<Worker>> = (0..4).map(|id| Box::new(Worker::new(id, sh.clone()))).collect();
+            let white = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1").unwrap();
+            let black = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 b - - 0 1").unwrap();
+            let teach = |w: &mut Worker| (0..8).for_each(|_| w.learn_correction(&white, 6, 100, 12));
+            teach(&mut all[1]);
+            let heard = all.iter().map(|w| w.correction(&white, 6)).collect::<Vec<_>>();
+            assert!(heard[0] > 0 && heard.iter().all(|&c| c == heard[0]), "{heard:?}");
+            assert_eq!(all[2].correction(&black, 6), 0);
+            for id in [0, 2, 3] {
+                teach(&mut all[id]);
+            }
+            crate::params::set("f_t4_common", 0);
+            assert!(all.iter().all(|w| w.correction(&white, 6) == 0));
+            teach(&mut all[0]);
+            let alone = all[0].correction(&white, 6);
+            all[0].clear();
+            crate::params::set("f_t4_common", 1);
+            let together = all[0].correction(&white, 6);
+            assert!((together - alone).abs() * 16 <= alone && alone > 32, "{together} together, {alone} alone");
+            clear(&mut all);
+            assert_eq!(all[3].correction(&white, 6), 0);
+            assert_eq!(sh.common.as_ref().unwrap().corr.len(), 4 * CORR_TABLES * 2 * CORR_SIZE);
+        });
+    }
+
     /// The rules are for several threads: one alone searches as without them.
     #[cfg(feature = "tune")]
     #[test]
@@ -3861,11 +3939,11 @@ mod shared_tests {
                     let r = w.iterate(&pos, &limits);
                     told.push((r.nodes, r.score, r.best.0));
                 }
-                assert!(w.borrowed == 0 && w.sh.told.is_empty() && w.sh.voices.is_empty());
+                assert!(w.borrowed == 0 && w.sh.told.is_empty() && w.sh.voices.is_empty() && w.sh.common.is_none());
                 told
             };
             let on = run();
-            for rule in ["f_t4_told", "f_t4_vouch", "f_t4_voices"] {
+            for rule in RULES {
                 crate::params::set(rule, 0);
             }
             assert_eq!(on, run());

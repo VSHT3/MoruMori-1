@@ -491,6 +491,15 @@ params! {
     // sooner, and the time goes where the threads differ.
     // (Like idea: Stockfish, Coda, Gaia, Triumviratus, Pawnocchio.)
     f_t4_voices = 0, 0, 1, 1.0;
+    // How wrong the network lately was for a structure or for the last moves is
+    // true for whichever thread meets them, so the threads learn it together, in
+    // tables that grow with their number. What moves are worth stays with each.
+    // As the threads mostly search the same positions, each error is taught
+    // several times: at full steps the common tables cost four threads about 4%
+    // more nodes to the same depth. So they share the step as well, and then
+    // save 1.3 +/- 1.3% of the nodes.
+    // (Like idea: Igel.)
+    f_t4_common = 0, 0, 1, 1.0;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

@@ -903,6 +903,22 @@ fn table_weights(pos: &Position) -> [i32; 5] {
     [hist_w_main(), hist_w_pawn(), hist_w_one(), hist_w_two(), hist_w_four()]
 }
 
+/// `f_t5_quiet_fade`: what is left of the evaluation `raw` where nothing has been taken
+/// and no pawn moved for a while, in thousandths a half-move. It comes off the first 300
+/// centipawns of a lead alone, so that a won game stays won, and never leaves more than
+/// `faded`, the plain line of `fade`, does: the two meet at half-move 21 with few men and
+/// at 14 with more, and nothing jumps.
+#[inline(always)]
+fn shuffled(pos: &Position, raw: i32, faded: i32) -> i32 {
+    let run = (pos.halfmove as i32).min(100);
+    if run < 14 {
+        return faded;
+    }
+    let part = if pos.occ().count_ones() < 14 { 6 * (run - 12) } else { 8 * (run - 10) };
+    let left = raw - raw.clamp(-300, 300) * part / 1000;
+    if raw > 0 { left.min(faded) } else { left.max(faded) }
+}
+
 /// What a result of this depth teaches: linear, then slowly growing, and
 /// never the opposite of what happened.
 #[inline(always)]
@@ -2400,6 +2416,7 @@ impl Worker {
     #[inline(always)]
     fn adjusted(&self, pos: &Position, raw: i32, correction: i32) -> i32 {
         let faded = raw - raw * (pos.halfmove as i32).min(100) / 100 * fade() / 2048;
+        let faded = if f_t5_quiet_fade() != 0 { shuffled(pos, raw, faded) } else { faded };
         (faded + correction).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
     }
 
@@ -7023,6 +7040,29 @@ mod slow_tests {
                 assert_eq!(taught(table), [false, false]);
             }
         });
+    }
+
+    /// Under `f_t5_quiet_fade` a lead only shrinks, without a jump from one half-move to
+    /// the next, never turns over, and a greater one stays the greater.
+    #[test]
+    fn a_lead_shrinks_as_nothing_happens() {
+        crate::tests::init();
+        for fen in ["4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1", "r3k3/pp3ppp/2n5/8/8/2N5/PP3PPP/R3K3 w - - 0 1"] {
+            let mut pos = Position::from_fen(fen).unwrap();
+            let left = |pos: &Position, raw: i32| shuffled(pos, raw, raw - raw * pos.halfmove as i32 / 400);
+            for run in 0..100 {
+                pos.halfmove = run;
+                for raw in [-2000, -301, -80, 0, 80, 300, 2000] {
+                    let now = left(&pos, raw);
+                    assert!(now * raw >= 0 && now.abs() <= raw.abs() && now == -left(&pos, -raw), "{fen} {run} {raw}");
+                    assert!(now.abs() * 100 >= raw.abs() * 20 && left(&pos, raw + 9) >= now, "{fen} {run} {raw}");
+                    pos.halfmove = run + 1;
+                    let then = left(&pos, raw);
+                    assert!((then - now).abs() <= 6 && then.abs() <= now.abs(), "{fen} {run} {raw}");
+                    pos.halfmove = run;
+                }
+            }
+        }
     }
 
     /// What was learned of the evaluation's error moves it the right way, for

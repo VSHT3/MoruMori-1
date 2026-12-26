@@ -1709,6 +1709,17 @@ params! {
     // below it a third more. A free weight above zero comes out at -0.1 +/- 0.1, below
     // at 0.9. -1.5%, -1.3%; beside the rule before another -0.6%, -0.4%.
     f_t5_from_to_worst = 0, 0, 1;
+    // Where nothing was taken and no pawn moved for 14 half-moves (21 with 13 men or fewer),
+    // the first 300 centipawns of a lead fade faster than by `fade`: 0.8% a half-move from
+    // the tenth on, 0.6% from the twelfth with few men. By the results of 83,000 of our
+    // own games (6.3 million rows) a lead of the network after 20 to 29
+    // quiet half-moves is worth 0.75 of itself with 22 men and more, 0.83 with 14 to 21,
+    // 0.9 with fewer; `fade` leaves 0.94. Right after a pawn move or capture that ends such
+    // a run it is worth all of itself again. This goes about half of the way, since boards
+    // on which nothing happens are also those where nobody found a way. Leads above 400
+    // keep their worth for longer. (That the evaluation fades with the counter at all is
+    // old and common.)
+    f_t5_quiet_fade = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

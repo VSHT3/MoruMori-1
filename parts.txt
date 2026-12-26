@@ -1,0 +1,7 @@
+eff_quiet_base=89,eff_noisy_base=18 # late looks 0.4 ply shallower
+d_tall=512 # late looks half a ply shallower from 13 plies on
+hist_spare=4500 # quiets out by history sooner
+d_hist_deep=1 # history half as much again in depth from 10 plies on
+d_stride=140 # iterations two plies apart
+d_second=7 # second look in full from 7 plies on
+se_known=5 # test of the hash move for older entries

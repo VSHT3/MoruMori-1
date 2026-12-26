@@ -34,10 +34,11 @@ jobs:
       - name: Play
         run: |
           read -r machines minutes turns seed rounds < run.txt
+          if [ -s parts.txt ]; then export D_PARTS=$(cut -d'#' -f1 parts.txt | tr -d ' ' | paste -sd';' -) D_OFF=0.5; fi
           for i in $(seq "$(nproc)"); do
             target/release/MoruMori-1 duel books/MoruMori-v5.epd "games-${{ matrix.shard }}-$i.txt" "$turns" $((seed * 100000 + ${{ matrix.shard }} * 100 + i)) "$minutes" &
           done
-          while sleep 300; do cat games-*.txt | awk '{n[$1]++} END {for (k in n) printf "%s: %d games  ", k, n[k]; print ""}'; [ -n "$(jobs -r)" ] || break; done
+          while sleep 60; do cat games-*.txt | awk '{n[$1]++} END {for (k in n) printf "%s: %d games  ", k, n[k]; print ""}'; [ -n "$(jobs -r)" ] || break; done
           wait
       - uses: actions/upload-artifact@v7
         if: always()

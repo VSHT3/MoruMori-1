@@ -2410,6 +2410,8 @@ impl Worker {
                     }
                 }
                 return beta + (score - beta) * se_multi() / 100;
+            } else if depth >= d_neg() {
+                // It keeps the plain depth.
             } else if e.score >= beta {
                 extension = -se_neg_beta();
             } else if cut_node {
@@ -2536,6 +2538,10 @@ impl Worker {
             if quiet {
                 hist = self.quiet_history(pos, mv, at);
                 own -= hist * PLY / eff_hist_quiet();
+                if d_hist_deep() != 0 && depth >= 10 {
+                    // Half as much again, from the middle of the readings there.
+                    own -= (hist + 7000) * PLY / eff_hist_quiet() / 2;
+                }
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
                 own += eff_tt_noisy() * tt_noisy as i32;
@@ -2674,6 +2680,7 @@ impl Worker {
                 // The evaluation after the move, if it was asked for.
                 let mut stands = -INF;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
+                spared += d_tall() * (depth >= 13) as i32;
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.

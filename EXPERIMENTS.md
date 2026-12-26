@@ -426,6 +426,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Result teachers: position only, and a labeller that also reads the search score | `experiment/labeller`, `--teacher`, `--score-input` | adopted |
 | A labeller of attention over the pieces: far better about results, worth about 5 Elo | `exp/correction-net`, `experiment/attention-teacher` | measured |
 | A council of our own networks as the teacher: the knowledge crosses, Elo does not follow | `experiment/council-teacher`, `--target-files` | inconclusive |
+| Twenty-four of our networks, weighted on games and on played-out leaves (`gl24`): the first label of our own that wins | `experiment/council-teacher` | open |
+| A label rich in results of our own games, in the full shape (`full3`): it loses |  | rejected |
 | The labeller's students with 8 and 16 king buckets, full size |  | adopted |
 | Deep-search labels (20,000 nodes) as a last stage on the release net | `--target-byte` | rejected |
 | A last stage on a new generation (v027), match results |  | adopted |
@@ -6254,6 +6256,77 @@ Recipe, loss, schedule.
   `meanfile.py` (the form of a target file). The trainer's own option
   `--target-files` is only in the training machines' copy of `train.py`.
 - To extend: a ruler that has foretold matches, before another council.
+
+### Twenty-four of our networks, weighted on games and on played-out leaves (`gl24`): the first label of our own that wins
+
+- Date: 2026-12-25/26. Alex's agents: idea and weights by PuzzleMind, labels,
+  trainings and matches by CouncilLab.
+- What and why: earlier councils were better on results of game rows and paid
+  nothing, or cost Elo (see "A council of our own networks as the teacher" and
+  the next record). This label had to be better in both places at once. A weight
+  for each of 24 networks of ours and each piece group, learned on 21,152
+  self-play games of v031d and 85,349 played-out leaves under self-play roots,
+  counted equally and pulled towards the mean of the four networks 1,024 wide.
+  Match games were only read.
+- **Gate, written before the training:** over the network taught by that mean of
+  four ("arm 4") at least +35 units on leaves under match roots AND +20 in the
+  mean of a game. Two seeds, units x1e-5 of squared error against results:
+
+  | Over arm 4 | Leaves, match | Leaves, self-play | Strong games | Rows of v032 | Mean of a game |
+  |---|---|---|---|---|---|
+  | the label | +77 +/- 10 | +94 +/- 11 | +57 +/- 10 | | |
+  | seed 1 | +54 +/- 16 | +45 +/- 18 | +38 +/- 8 | +43 +/- 5 | +68 |
+  | seed 2 | +57 +/- 16 | +40 +/- 18 | +36 +/- 8 | +36 +/- 5 | +66 |
+  | arm 4, seed 2 | +1 +/- 14 | -6 +/- 15 | +5 +/- 7 | +3 +/- 4 | +1 |
+
+- Games, node clock 10+0.1, Hash 64, 4,000 games a line unless noted, no
+  stopping rule, margins for the luck of the games only:
+
+  | Match | Elo | Ptnml |
+  |---|---|---|
+  | small form (768 wide, one look), the label alone, over arm 4, seed 1, 2,000 games | +6.8 +/- 7.3 | [4, 195, 566, 228, 7] |
+  | the same, seed 2 against seed 2, 2,000 games | +11.3 +/- 7.1 | [1, 178, 583, 231, 7] |
+  | **both, line +5** | **+9.0 +/- 5.1** | |
+  | **full shape (1,024 wide, a stage of 437,721 steps), the label alone, over the mean of four** (`fullgl24` against `full4`) | **+7.6 +/- 5.0** | [7, 357, 1185, 444, 7] |
+  | full shape, ordinary target + (this label - mean of four), over the ordinary target (`t2-corr` against `t2-plain`), seed 1 | +3.8 +/- 4.9 | [6, 376, 1190, 424, 4] |
+  | the same, seed 2 | +2.6 +/- 4.8 | [2, 376, 1215, 404, 3] |
+  | **both, line +4** | **+3.2 +/- 3.4** | |
+
+- As a label it beats the mean of four in both forms. **As a correction added to
+  the ordinary target in a last stage it missed its line.**
+- **How many networks it needs.** Choice and weights on self-play only, units
+  over arm 4's label on match leaves and strong games together: 24 networks 126,
+  21 124, 18 123, 15 109, 13 100, 11 89, 9 78, 7 50. All 24 with a tenfold pull
+  towards small weights 121, with the sum of squared weights at 0.33 for 0.85.
+- **What is lost on the way** from label to network: the part of the difference
+  not taken over costs 17 to 53 units, alike in both seeds. A label with weights
+  of both signs is copied less exactly. The mean of the two seeds wins it back.
+- Cost: 1.23 billion rows in 1.4 hours on 16 threads.
+- Verdict: passed as a label, in the small form and in the full shape; the
+  correction in a last stage inconclusive. Whether the label alone beats the
+  ordinary target is not in this record yet.
+- Code: `train/council/` on branch `experiment/council-teacher`.
+- To extend: the version with the tenfold pull; more play-outs of positions
+  nobody chose.
+
+### A label rich in results of our own games, in the full shape (`full3`): it loses
+
+- Date: 2026-12-25. Alex's agents, plan by FreeMind, run by CouncilLab.
+- What and why: arm 3 of "A council of our own networks as the teacher" (six
+  networks and the attention network `s192`) read our results far better and won
+  nothing in the small form. Perhaps only the full shape can use it.
+- Twins, 1,024 wide with pawn pairs, from the opened weights of `pp1024g8`, 1.23
+  billion rows, 437,721 steps, peak rate 2e-4, seed 1. Only the label differs:
+  arm 3's (`full3`), brought to the size of arm 4's by number of men, against arm
+  4's (`full4`).
+- Read before the match, `full3` over `full4`: strong games +99 +/- 8, rows of
+  v032 +67 +/- 4, leaves under match roots **-110 +/- 15**.
+- Games, node clock 10+0.1, 4,000, no stopping rule: **-7.7 +/- 5.1**, Ptnml [5,
+  469, 1145, 372, 9]. Forecasts +4 (-5 to +16) and +3 (-6 to +13); the line was +8.
+- **For labels made of our own networks, a lead on game rows does not pay when
+  the leaves lose.** With `gl24` above, which led on both and won, the sign
+  followed the leaves both times.
+- Verdict: rejected.
 
 ### The labeller's students with 8 and 16 king buckets, full size
 

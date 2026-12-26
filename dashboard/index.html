@@ -1034,6 +1034,7 @@ async function hardware() {
   stat('speed','CPU time',b.cpu_seconds+' s')
   stat('speed','Process power',b.watts==null?'Not measured':b.watts+' W')
   if(n) {
+    if(n.networks>1) stat('net','Networks, by men on the board',n.networks)
     stat('net','Parameters',number(n.parameters))
     stat('net','Inputs per view',number(n.inputs))
     stat('net','Hidden units',`2 × ${n.hidden}`+(n.layers?.length?` → ${n.layers.join(' → ')} → 1`:''))

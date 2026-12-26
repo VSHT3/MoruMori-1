@@ -5347,7 +5347,10 @@ decide, and what it cannot", the first record below this table.
     the small form (four pairs), +1.0 +/- 5.0 there, with other rows too. Undecided.
 - A test of the rule, written down before its games: a correction that adds knowledge
   and no quiet should read the same small as full (+3.2 +/- 3.4 there). Forecast for
-  eight small pairs +4 (-1 to +9); above +9 the rule is in trouble.
+  eight small pairs +4 (-1 to +9); above +9 the rule is in trouble. **Played: +5.0
+  +/- 3.7** (8,000 games, `t2s-corr` in "Twenty-four of our networks, weighted on games"). The
+  rule holds, but this was a mild test: a correction worth nothing at full size, or
+  worth 8, would have passed it too.
 - Verdict: a measurement. A rule for planning until a case breaks it.
 
 ### Threat inputs v2, pilot and full size
@@ -7045,10 +7048,15 @@ Recipe, loss, schedule.
   | full shape, ordinary target + (this label - mean of four), over the ordinary target (`t2-corr` against `t2-plain`), seed 1 | +3.8 +/- 4.9 | [6, 376, 1190, 424, 4] |
   | the same, seed 2 | +2.6 +/- 4.8 | [2, 376, 1215, 404, 3] |
   | **both, line +4** | **+3.2 +/- 3.4** | |
+  | small form from scratch, the same correction from the first step (`t2s-corr` against `t2s-plain`), eight pairs of 1,000 games: +8.0, +2.8, +3.5, -1.0, +1.7, +3.5, +15.3, +6.2 | **+5.0 +/- 3.7** | [14, 812, 2238, 917, 19] |
   | full shape, the label alone, over the ordinary target (`t2-label` against `t2-plain`), seed 1 | +0.8 +/- 4.9 | [2, 400, 1191, 401, 6] |
 
 - As a label it beats the mean of four in both forms. **As a correction added to
   the ordinary target in a last stage it missed its line.**
+- **From the first step, in the small form, the correction wins** (last but one line;
+  +/- 4.2 with 2 Elo of luck a network). All eight pairs count, none was stopped. The
+  margin does not hold what the small form may misjudge, so it is a reason to have the
+  correction in a full run from its first step, no proof that it pays there.
 - **The label alone is level with the ordinary target,** although it reads better on
   every ruler (leaves under match roots +56 +/- 16, strong games +27 +/- 8). The
   line was +5 for two seeds together. The second seeds were stopped before their
@@ -7062,7 +7070,7 @@ Recipe, loss, schedule.
   of both signs is copied less exactly. The mean of the two seeds wins it back.
 - Cost: 1.23 billion rows in 1.4 hours on 16 threads.
 - Verdict: passed as a label against other labels of our own; the correction in a
-  last stage inconclusive; the label alone rejected as the whole target.
+  last stage inconclusive, from the first step a gain in the small form; the label alone rejected as the whole target.
 - Followed by PuzzleMind's next label (36 networks and plain facts), which took its
   place on 2026-12-26.
 - Code: `train/council/` on branch `experiment/council-teacher`.
@@ -7100,6 +7108,7 @@ Recipe, loss, schedule.
   | `vpf` | **`gl24`** | small, two seeds | 2,000 | +15.5 +/- 6.9 |
   | **`vqf` and `vpf` together, line +4** | **`gl24`** | small, two seeds | 4,000 | **+13.9 +/- 4.9** |
   | ordinary target + (`gl24` - mean of four) | **ordinary target** | full, two seeds | 8,000 | **+3.2 +/- 3.4** |
+  | the same, from the first step | **ordinary target** | small, eight seeds | 8,000 | **+5.0 +/- 3.7** |
   | `gl24` alone | **ordinary target** | full, one seed | 4,000 | **+0.8 +/- 4.9** |
 
 - The four matches over `gl24`: `vqf`
@@ -7112,7 +7121,8 @@ Recipe, loss, schedule.
   in any form yet.
 - In the small form a static label starts with an advantage over the ordinary
   target, because one pass does not average the luck out of search scores. So no
-  small match against the ordinary target stands in this table.
+  small match of a static label against the ordinary target stands in this table. The
+  correction is no such label: the ordinary target stays in full.
 - As a correction a network took over 0.49 of the label's step, as the whole
   target 0.71 (PuzzleMind). Hence his proposal to add the correction at 1.45
   times its size; not played when this was written.

@@ -454,7 +454,7 @@ params! {
     f_c3_bad_history = 0, 0, 1;
     f_h3_answers = 0, 0, 1;
     f_h3_strikes = 0, 0, 1;
-    f_h3_out = 0, 0, 1;
+    f_h3_out = 1, 0, 1;
     f_h3_count = 0, 0, 1;
     f_h3_lead_hung = 0, 0, 1;
     f_h3_capture = 0, 0, 1;
@@ -469,7 +469,7 @@ params! {
     f_r3_by_effort = 0, 0, 1;
     f_r3_stands = 0, 0, 1;
     f_r3_low_shallow = 0, 0, 1;
-    f_r3_stop_high = 0, 0, 1;
+    f_r3_stop_high = 1, 0, 1;
     f_o4_tide_proof = 0, 0, 1;
     f_o4_band_count = 0, 0, 1;
     f_o4_noise_lead = 0, 0, 1;
@@ -480,13 +480,13 @@ params! {
     f_g3_quiet_two = 0, 0, 1;
     f_c4_late_rising = 0, 0, 1;
     f_c4_near_line = 0, 0, 1;
-    f_c4_good_late = 0, 0, 1;
+    f_c4_good_late = 1, 0, 1;
     f_c4_late_praised = 0, 0, 1;
     f_h4_broken_word = 0, 0, 1;
     f_v4_again = 0, 0, 1;
     f_v4_riser = 0, 0, 1;
     f_h4_whole_deep = 0, 0, 1;
-    f_w4_null_short = 0, 0, 1;
+    f_w4_null_short = 1, 0, 1;
     f_w4_prob_short = 0, 0, 1;
     f_w4_sure_alone = 0, 0, 1;
     f_w4_calm_near = 0, 0, 1;
@@ -511,7 +511,7 @@ params! {
     f_q4_confirm_less = 0, 0, 1;
     f_q4_shown = 0, 0, 1;
     f_q4_spare_table = 0, 0, 1;
-    f_u4_last_word = 0, 0, 1;
+    f_u4_last_word = 1, 0, 1;
     f_u4_class = 0, 0, 1;
     f_u4_line = 0, 0, 1;
     f_u4_later_cut = 0, 0, 1;
@@ -525,7 +525,7 @@ params! {
     f_i4_older_proof = 0, 0, 1;
     f_i4_thin_proof = 0, 0, 1;
     f_i4_slim_lead = 0, 0, 1;
-    f_i4_close_call = 0, 0, 1;
+    f_i4_close_call = 1, 0, 1;
     f_i4_first_check = 0, 0, 1;
 }
 

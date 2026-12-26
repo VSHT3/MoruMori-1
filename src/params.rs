@@ -500,6 +500,12 @@ params! {
     // million nodes with 10 to 12 plies left, 203 with 13 to 15 (a ply more for first moves:
     // 152 and 82). With 4 to 6 left it is worth nothing.
     f_d5_second = 0, 0, 1;
+    // Past the sixteenth iteration the number of quiets a node tries grows by a sixteenth
+    // of itself for each one. In games of this search without some of its parts, leaving
+    // quiets out by their number is worth 53 +/- 9 Elo at 20,000 nodes a move, 34 +/- 8 at
+    // 100,000 and 18 +/- 12 at 500,000 (iterations 11, 15 and 21), the only one of 20 parts
+    // that fades; it was tuned at some 200,000 to 600,000.
+    f_d5_count = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

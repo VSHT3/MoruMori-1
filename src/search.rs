@@ -2277,6 +2277,9 @@ impl Worker {
         // Fewer again; those the histories praise are tried all the same.
         // (Quanticade and Reckless have this idea too.)
         let few = few * lmp_few() / 128;
+        // The longer the search has run, the more: what the count leaves out stays out in
+        // every iteration.
+        let few = if f_d5_count() != 0 { few * (self.root_depth.clamp(16, 40)) / 16 } else { few };
         let few = few * (128 + lmp_trend() * slope / 128) / 128;
         // What an exchange may lose, by how far the evaluation is below alpha.
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };

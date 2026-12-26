@@ -29,6 +29,8 @@ struct Zobrist {
     castle: [u64; 16],
     ep: [u64; 8],
     side: u64,
+    /// By right and file: the rook of a right in Chess960.
+    rook: [[u64; 8]; 4],
 }
 
 const fn splitmix(state: &mut u64) -> u64 {
@@ -41,7 +43,7 @@ const fn splitmix(state: &mut u64) -> u64 {
 
 static ZOBRIST: Zobrist = {
     let mut s = 0x4D6F_7267_616E_6121u64;
-    let mut z = Zobrist { piece: [[0; 64]; 12], castle: [0; 16], ep: [0; 8], side: 0 };
+    let mut z = Zobrist { piece: [[0; 64]; 12], castle: [0; 16], ep: [0; 8], side: 0, rook: [[0; 8]; 4] };
     let mut p = 0;
     while p < 12 {
         let mut sq = 0;
@@ -62,6 +64,11 @@ static ZOBRIST: Zobrist = {
         i += 1;
     }
     z.side = splitmix(&mut s);
+    i = 0;
+    while i < 32 {
+        z.rook[i / 8][i % 8] = splitmix(&mut s);
+        i += 1;
+    }
     z
 };
 
@@ -338,7 +345,7 @@ impl Position {
         if p.stm == BLACK {
             p.hash ^= ZOBRIST.side;
         }
-        p.hash ^= ZOBRIST.castle[p.castling as usize];
+        p.hash ^= p.castling_key();
         p.update_check_info();
         p.settle_en_passant();
         if p.attacked_by(p.king_sq(p.stm ^ 1), p.stm, p.occ()) {
@@ -385,6 +392,18 @@ impl Position {
             file_of(self.king_sq(r / 2)) == 4 && self.apart >> (3 * r) & 7 == AT_HOME >> (3 * r) & 7
         });
         self.apart = if at_home { 0 } else { self.apart | APART };
+    }
+
+    /// What the castling rights are in `hash`: in Chess960 also which rooks
+    /// they speak of, or two boards that differ in that alone would pass for one.
+    fn castling_key(&self) -> u64 {
+        let mut key = ZOBRIST.castle[self.castling as usize];
+        if self.apart != 0 {
+            for r in (0..4).filter(|r| self.castling >> r & 1 != 0) {
+                key ^= ZOBRIST.rook[r][file_of(self.rook_of_right(r))];
+            }
+        }
+        key
     }
 
     /// The square of the rook that castling right `right` (0 to 3: white's
@@ -717,13 +736,15 @@ impl Position {
 
         // Without rights `apart` is 0 and nothing can change.
         if self.castling != 0 {
-            let had = self.castling;
             if self.apart == 0 {
+                let had = self.castling;
                 self.castling &= CASTLE_MASK[from] & CASTLE_MASK[to];
+                self.hash ^= ZOBRIST.castle[had as usize] ^ ZOBRIST.castle[self.castling as usize];
             } else {
+                self.hash ^= self.castling_key();
                 self.settle_castling(self.rights_after(pt, from, to));
+                self.hash ^= self.castling_key();
             }
-            self.hash ^= ZOBRIST.castle[had as usize] ^ ZOBRIST.castle[self.castling as usize];
         }
 
         self.stm = them;

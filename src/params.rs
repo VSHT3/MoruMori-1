@@ -501,6 +501,31 @@ params! {
     // (Like idea: Igel.)
     f_t4_common = 0, 0, 1, 1.0;
 
+    // Five more rules for several threads, thought out from counts of our own
+    // (four threads, 100,000 nodes each): 41% of the nodes from depth 4 on are
+    // searched as deep by two of them, and in a sixth of the tree a result that
+    // is deep enough misses the bar by at most 8 centipawns. One thread alone
+    // searches with them as without.
+    // Common bars: on its main line a thread asks the later moves whether they
+    // beat the next multiple of 8 centipawns, not whether they beat its own
+    // score, so that threads whose scores differ a little ask the same
+    // question and answer it for each other.
+    f_t6_bar = 0, 0, 1, 1.0;
+    // A null-window node from depth 6 on is left with everything below it as
+    // soon as the hash table holds another thread's answer to it.
+    f_t6_drop = 0, 0, 1, 1.0;
+    // Helpers begin at the depth that the last search left in the hash table
+    // for this root, not at 1: they work ahead while the first thread repeats
+    // the shallow iterations.
+    f_t6_dive = 0, 0, 1, 1.0;
+    // Once its time is up the first thread stops in the middle of an iteration
+    // if the best move has been searched at this depth and every helper has the
+    // same one. (Without it only the hard limit stops an iteration.)
+    f_t6_enough = 0, 0, 1, 1.0;
+    // The clock reads the best move's share of the effort from the root nodes of
+    // all threads, not of the first alone.
+    f_t6_joint = 0, 0, 1, 1.0;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.

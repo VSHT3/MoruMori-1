@@ -68,6 +68,22 @@ const VOICES_DIFFER: f64 = 180.0;
 const BORROWS: i32 = 8;
 /// Answers of `Worker::singular` that several threads keep in common.
 const TOLD: usize = 1 << 18;
+/// Least depth of a node that is dropped for another thread's answer, and how
+/// many nodes lie between two looks for one (`f_t6_drop`).
+const DROPS: i32 = 6;
+const LISTENS: u64 = 128;
+/// Keeps the average time of a move with `f_t6_joint` what it is without: the
+/// helpers have spent a little less on the best move (1,328 iterations).
+const JOINT: f64 = 0.95;
+
+/// The bars at which several threads ask lie so many centipawns apart
+/// (`f_t6_bar`).
+const BARS: i32 = 8;
+
+/// The bar on or above `score` at which all threads ask.
+fn common_bar(score: i32) -> i32 {
+    if score.abs() < MATE_IN_MAX - 1024 { (score + BARS - 1).div_euclid(BARS) * BARS } else { score }
+}
 
 /// A pawn of `side` that arrives on `to` is past the middle, and from there
 /// to promotion no square is occupied or, now, in `attacked`.
@@ -222,6 +238,9 @@ pub struct Shared {
     /// `f_t4_voices`: the root move each thread holds for the best, 0 before it
     /// has one. Empty for one thread.
     voices: Vec<AtomicU16>,
+    /// `f_t6_joint`: what each root move (`Move::from_to`) has cost all threads
+    /// in this search. Empty for one thread.
+    effort: Vec<AtomicU64>,
     /// `f_t4_told`: 32 bits of the position and the hash move, the thread that
     /// asked, whether the move stood alone, the score of the others and the
     /// depth of the look, in one number, so that no answer is ever half one thread's and half another's.
@@ -232,6 +251,12 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Several threads search together.
+    #[inline(always)]
+    fn crewed(&self) -> bool {
+        self.nodes.len() > 1
+    }
+
     pub fn new(hash_mb: usize, threads: usize) -> Arc<Shared> {
         Shared::with(hash_mb, Crew::new(threads))
     }
@@ -243,6 +268,7 @@ impl Shared {
             hit: Mutex::new(None),
             networks: (0..crew.places()).map(|_| Mutex::default()).collect(),
             voices: (0..if crew.threads() > 1 { crew.threads() } else { 0 }).map(|_| AtomicU16::new(0)).collect(),
+            effort: (0..if crew.threads() > 1 { 4096 } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
             told: if crew.threads() > 1 && (cfg!(feature = "tune") || f_t4_told() != 0) {
                 (0..TOLD).map(|_| AtomicU64::new(0)).collect()
             } else {
@@ -599,6 +625,28 @@ pub struct Worker {
     /// How often the first thread has borrowed a ply (`f_t4_vouch`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
+    /// `f_t6_drop`: what the nodes on the path to this one were asked, by ply,
+    /// the node that another thread has answered since (0: none), its score, and
+    /// how many `keys` lie before the root.
+    asked: Vec<Asked>,
+    dropped: u64,
+    answer: i32,
+    root_keys: usize,
+    /// `f_t6_enough`: milliseconds this search was to take when it was last asked.
+    target_ms: f64,
+    /// `f_t6_dive`, a helper: what the last search left in the table for the root.
+    left: Option<TTEntry>,
+}
+
+/// A node on the path of a search (`f_t6_drop`): its hash and key in the table,
+/// the number that is its own, and what it was asked.
+#[derive(Clone, Copy, Default)]
+struct Asked {
+    hash: u64,
+    key: u64,
+    id: u64,
+    beta: i32,
+    depth: i32,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1255,6 +1303,7 @@ impl Picker {
 
 impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
+        let several = sh.crewed();
         Worker {
             id,
             net: sh.network(id),
@@ -1288,6 +1337,12 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             borrowed: 0,
+            asked: vec![Asked::default(); if several { MAX_PLY + 1 } else { 0 }],
+            dropped: 0,
+            answer: 0,
+            root_keys: 0,
+            target_ms: f64::MAX,
+            left: None,
         }
     }
 
@@ -1478,6 +1533,27 @@ impl Worker {
         {
             self.sh.stop.store(true, Relaxed);
             self.stopped = true;
+        }
+    }
+
+    /// Whether another thread has answered a node on the path to this one since
+    /// it was entered. Then everything below it is dropped, by the way a stop
+    /// takes, and the first such node goes on with that answer.
+    fn answered_since(&mut self) {
+        let on_path = self.keys.len().saturating_sub(self.root_keys);
+        for ply in 1..on_path.min(MAX_PLY) {
+            let node = self.asked[ply];
+            if node.id == 0 || node.hash != self.keys[self.root_keys + ply] {
+                continue;
+            }
+            if let Some(e) = self.sh.tt.probe(node.key, ply)
+                && e.depth >= node.depth
+                && e.score.abs() < MATE_IN_MAX
+                && e.settles(node.beta - 1, node.beta)
+            {
+                (self.dropped, self.answer, self.stopped) = (node.id, e.score, true);
+                return;
+            }
         }
     }
 
@@ -1951,9 +2027,48 @@ impl Worker {
     /// some moves barred it is only the best of the rest.
     #[inline(always)]
     fn speak(&self, mv: Move) {
-        if f_t4_voices() != 0 && self.barred.is_empty() && self.id < self.sh.voices.len() {
+        if (f_t4_voices() != 0 || f_t6_enough() != 0) && self.barred.is_empty() && self.id < self.sh.voices.len() {
             self.sh.voices[self.id].store(mv.0, Relaxed);
         }
+    }
+
+    /// `f_t6_enough`: the first thread has used up its time in the middle of an
+    /// iteration, has seen its best move through at this depth, and every helper
+    /// holds that move: the rest of the iteration would change nothing.
+    fn enough(&self) -> bool {
+        f_t6_enough() != 0
+            && self.id == 0
+            && self.sh.crewed()
+            && self.held.is_none()
+            && self.barred.is_empty()
+            && self.spent_ms() as f64 >= self.target_ms
+            && self.sh.voices[1..].iter().all(|v| v.load(Relaxed) == self.root_best.0)
+    }
+
+    /// The share of the search that went into this root move: of this thread's
+    /// nodes or, under `f_t6_joint`, of what all threads have spent on moves
+    /// they are done with.
+    fn share_of(&self, best: Move) -> f64 {
+        if f_t6_joint() != 0 && self.sh.crewed() {
+            let all: u64 = self.sh.effort.iter().map(|e| e.load(Relaxed)).sum();
+            return self.sh.effort[best.from_to()].load(Relaxed) as f64 / all.max(1) as f64;
+        }
+        self.root_nodes[best.from_to()] as f64 / self.nodes.max(1) as f64
+    }
+
+    /// `f_t6_dive`: what the hash table knew of the root before this search, if
+    /// a helper may begin at that depth.
+    fn known_already(&mut self, legal: &[Move], lines: usize) -> Option<TTEntry> {
+        let known = self.left.take();
+        known.filter(|e| {
+            f_t6_dive() != 0
+                && self.barred.is_empty()
+                && lines <= 1
+                && e.bound != BOUND_NONE
+                && e.depth > 1
+                && e.score.abs() < MATE_IN_MAX
+                && legal.contains(&e.mv)
+        })
     }
 
     /// `time_for` the moves the helpers hold now; 1 without this rule.
@@ -1986,8 +2101,36 @@ impl Worker {
         if self.id != 0 || self.borrowed != owed { honest | LENT } else { honest }
     }
 
+    /// The score of `pos`, the position at `ply`, in the window (alpha, beta).
+    #[inline(always)]
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        if f_t6_drop() != 0 && depth >= DROPS && beta - alpha == 1 && ply > 0 && self.sh.crewed() {
+            return self.search_or_hear(pos, alpha, beta, depth, ply, cut_node);
+        }
+        self.search_node(pos, alpha, beta, depth, ply, cut_node)
+    }
+
+    /// `search` of a node that is left as soon as another thread has answered it
+    /// (`f_t6_drop`).
+    fn search_or_hear(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        let here = self.stack[ply + SS];
+        if !here.excluded.is_none() || here.must_move || pos.halfmove >= 90 {
+            return self.search_node(pos, alpha, beta, depth, ply, cut_node);
+        }
+        // A look at the same ply within this one puts its own question there.
+        let (id, outer) = (self.nodes + 1, self.asked[ply]);
+        self.asked[ply] = Asked { hash: pos.hash, key: pos.table_key(), id, beta, depth };
+        let score = self.search_node(pos, alpha, beta, depth, ply, cut_node);
+        self.asked[ply] = outer;
+        if self.dropped == id {
+            (self.dropped, self.stopped) = (0, false);
+            return self.answer;
+        }
+        score
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    fn search_node(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -2003,6 +2146,9 @@ impl Worker {
         self.nodes += 1;
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
+        }
+        if f_t6_drop() != 0 && self.nodes % LISTENS == 0 && self.sh.crewed() && !self.stopped {
+            self.answered_since();
         }
         if self.stopped {
             return 0;
@@ -2707,6 +2853,10 @@ impl Worker {
             if pv_node && (seen == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
             }
+            if f_t6_bar() != 0 && pv_node && score <= alpha && !best_move.is_none() && self.sh.crewed() {
+                // Between the best score and the common bar nothing was asked.
+                score = score.min(best_score);
+            }
             if self.stopped {
                 self.keys.pop();
                 return 0;
@@ -2718,6 +2868,9 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
+                if f_t6_joint() != 0 && self.sh.crewed() {
+                    self.sh.effort[mv.from_to()].fetch_add(self.nodes - nodes_before, Relaxed);
+                }
             }
 
             if score > best_score {
@@ -2740,6 +2893,10 @@ impl Worker {
                         cut_cost = self.nodes - nodes_before;
                         break;
                     }
+                    // The later moves have to beat the common bar.
+                    if f_t6_bar() != 0 && pv_node && self.sh.crewed() {
+                        alpha = common_bar(score).min(beta - 1);
+                    }
                 }
             }
             if mv != best_move {
@@ -2761,6 +2918,12 @@ impl Worker {
                     noisies[n_noisies].write(mv);
                     n_noisies += 1;
                 }
+            }
+            if root && !best_move.is_none() && self.enough() {
+                self.sh.stop.store(true, Relaxed);
+                self.stopped = true;
+                self.keys.pop();
+                return 0;
             }
         }
         self.keys.pop();
@@ -2884,6 +3047,9 @@ impl Worker {
             delta += guess * guess / asp_score();
             alpha = (guess - delta).max(-INF);
             beta = (guess + delta).min(INF);
+            if f_t6_bar() != 0 && self.sh.crewed() {
+                (alpha, beta) = (-common_bar(-alpha), common_bar(beta));
+            }
         }
         let mut reduction = 0;
         loop {
@@ -2959,6 +3125,11 @@ impl Worker {
             self.nnue.reset(net, pos);
         }
         let game_len = self.keys.len();
+        self.root_keys = game_len;
+        (self.dropped, self.target_ms) = (0, f64::MAX);
+        for node in &mut self.asked {
+            node.id = 0;
+        }
 
         let legal = pos.legal_moves();
         // Only the root moves' entries are ever written or read.
@@ -3013,7 +3184,15 @@ impl Worker {
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
-        for depth in 1..=max_depth {
+        let first = match self.known_already(legal.as_slice(), limits.multi_pv) {
+            Some(e) => {
+                (self.root_best, result.best, result.score) = (e.mv, e.mv, e.score);
+                prev_best = e.mv;
+                e.depth.min(max_depth)
+            }
+            None => 1,
+        };
+        for depth in first..=max_depth {
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
             let score = self.aspire(pos, depth, result.score, result.best);
@@ -3075,7 +3254,7 @@ impl Worker {
                     break;
                 }
                 if managed {
-                    let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
+                    let frac = self.share_of(result.best);
                     // More search wins the more, the less of the effort the best
                     // move already has and the further the expected score still
                     // travels. One that stands wins next to nothing: 3 is a
@@ -3092,10 +3271,12 @@ impl Worker {
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(3.0).sqrt()
-                        * self.heard(result.best);
+                        * self.heard(result.best)
+                        * if f_t6_joint() != 0 && self.sh.crewed() { JOINT } else { 1.0 };
                     if self.time_is_up(soft_ms as f64 * scale) {
                         break;
                     }
+                    self.target_ms = soft_ms as f64 * scale;
                 }
                 if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
                     break;
@@ -3216,10 +3397,16 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
     for v in &sh.voices {
         v.store(0, Relaxed);
     }
+    for e in &sh.effort {
+        e.store(0, Relaxed);
+    }
     let (main, helpers) = workers.split_first_mut().unwrap();
     sh.crew.settle(0);
+    // Before the first thread writes over it.
+    let left = if f_t6_dive() != 0 && !helpers.is_empty() { main.probe(pos, 0) } else { None };
     for h in helpers.iter_mut() {
         h.keys.clone_from(&main.keys);
+        h.left = left;
     }
     let sh = &sh;
     let result = std::thread::scope(|scope| {
@@ -3710,10 +3897,16 @@ mod shared_tests {
     #[cfg(feature = "tune")]
     const RULES: [&str; 4] = ["f_t4_told", "f_t4_vouch", "f_t4_voices", "f_t4_common"];
 
+    /// The second family, and the values at which it is tested.
+    #[cfg(feature = "tune")]
+    const MORE: [(&str, i32); 5] = [("f_t6_bar", 1), ("f_t6_drop", 1), ("f_t6_dive", 1), ("f_t6_enough", 1), ("f_t6_joint", 1)];
+
+    /// Tests that change the rules wait for each other.
+    static ONE: Mutex<()> = Mutex::new(());
+
     /// Run `test` with the rules on, with the stack a search needs. Where the
     /// build has them off for good there is nothing to test.
     fn with_rules(test: impl FnOnce() + Send + 'static) {
-        static ONE: Mutex<()> = Mutex::new(());
         crate::tests::init();
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let set = |_on: i32| {
@@ -3726,6 +3919,22 @@ mod shared_tests {
         let on = f_t4_told() != 0 && f_t4_vouch() != 0 && f_t4_voices() != 0 && f_t4_common() != 0;
         let end = std::thread::Builder::new().stack_size(32 << 20).spawn(move || on.then(test)).unwrap().join();
         set(0);
+        assert!(end.is_ok());
+    }
+
+    /// The same with these rules of the second family.
+    #[cfg(feature = "tune")]
+    fn with_more(rules: &[&str], test: impl FnOnce() + Send + 'static) {
+        crate::tests::init();
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let set = |on: bool| {
+            for (rule, value) in MORE.iter().filter(|r| rules.contains(&r.0)) {
+                assert!(crate::params::set(rule, if on { *value } else { 0 }));
+            }
+        };
+        set(true);
+        let end = std::thread::Builder::new().stack_size(32 << 20).spawn(test).unwrap().join();
+        set(false);
         assert!(end.is_ok());
     }
 
@@ -3923,11 +4132,170 @@ mod shared_tests {
         });
     }
 
+    /// The common bar lies on the score or above it, by less than a step, for
+    /// every score but those near a mate; and a crew still finds what is there.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn all_threads_ask_at_common_bars() {
+        with_more(&["f_t6_bar"], || {
+            for score in -3000..3000 {
+                let bar = common_bar(score);
+                assert!(bar % 8 == 0 && (score..score + 8).contains(&bar), "{score}: {bar}");
+            }
+            for score in [MATE - 5, -MATE + 5, MATE_IN_MAX, -MATE_IN_MAX, INF, -INF] {
+                assert_eq!(common_bar(score), score);
+            }
+            let mut all = workers(&Shared::new(4, 2));
+            for (fen, best) in [
+                ("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "d1d8"),
+                ("r3k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1", "e4d5"),
+            ] {
+                let pos = Position::from_fen(fen).unwrap();
+                all[0].sh.stop.store(false, Relaxed);
+                let limits = Limits { depth: Some(9), silent: true, ..Limits::default() };
+                assert_eq!(go(&mut all, &pos, &limits, |_| ()).best.to_uci(), best);
+            }
+        });
+    }
+
+    /// A node that another thread answers while it is searched ends with that
+    /// answer, and the search goes on as if it had found it itself.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn an_answered_node_is_left() {
+        with_more(&["f_t6_drop"], || {
+            let mut root = Position::startpos();
+            let sh = Shared::new(4, 2);
+            let mut w = Worker::new(0, sh.clone());
+            w.keys.push(root.hash);
+            root.make(root.parse_move("e2e4").unwrap());
+            for (told, bound, beta, left) in [(40, BOUND_LOWER, 35, true), (40, BOUND_EXACT, 35, true), (40, BOUND_LOWER, 45, false), (39, BOUND_LOWER, 35, false)] {
+                sh.tt.clear();
+                sh.stop.store(false, Relaxed);
+                (w.nodes, w.root_keys, w.root_depth, w.stopped) = (0, 0, 40, false);
+                w.node_limit = if left { 40_000_000 } else { 60_000 };
+                sh.nodes[0].store(0, Relaxed);
+                let score = std::thread::scope(|scope| {
+                    scope.spawn(|| {
+                        // Once the first thread is well inside the node.
+                        while sh.nodes[0].load(Relaxed) < 10_000 {
+                            std::thread::yield_now();
+                        }
+                        sh.tt.store(root.table_key(), Move::NONE, 40, 0, told, bound, false, 1);
+                    });
+                    w.search(&root, beta - 1, beta, 40, 1, true)
+                });
+                assert_eq!(!w.stopped && score == 40, left, "told {told}, beta {beta}: {score} after {} nodes", w.nodes);
+                assert!(w.dropped == 0 && w.asked.iter().all(|a| a.id == 0) && w.keys.len() == 1 && w.null_floor == 0);
+                assert!(w.stack.iter().all(|s| !s.must_move && s.excluded.is_none()));
+            }
+        });
+    }
+
+    /// A helper begins at the depth the last search reached here, once, if the
+    /// table knows a move that can be played and no mate; the first thread
+    /// begins at the beginning.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn a_helper_begins_where_the_last_search_ended() {
+        with_more(&["f_t6_dive"], || {
+            let pos = Position::startpos();
+            let legal = pos.legal_moves();
+            let mv = pos.parse_move("d2d4").unwrap();
+            let entry = TTEntry { mv, score: 30, eval: 20, depth: 11, bound: BOUND_EXACT, pv: true, lent: false };
+            let mut w = one_of_two(1);
+            for (left, lines, begins) in [
+                (Some(entry), 1, true),
+                (None, 1, false),
+                (Some(entry), 2, false),
+                (Some(TTEntry { mv: Move::NONE, ..entry }), 1, false),
+                (Some(TTEntry { mv: Move::new(12, 45, 0), ..entry }), 1, false),
+                (Some(TTEntry { score: MATE - 9, ..entry }), 1, false),
+                (Some(TTEntry { bound: BOUND_NONE, ..entry }), 1, false),
+            ] {
+                w.left = left;
+                assert_eq!(w.known_already(legal.as_slice(), lines).is_some(), begins);
+                assert!(w.left.is_none());
+            }
+            // Two searches in a row: the second finds what the first left.
+            let sh = Shared::new(4, 2);
+            let mut all = workers(&sh);
+            let limits = Limits { depth: Some(8), silent: true, ..Limits::default() };
+            for _ in 0..2 {
+                sh.stop.store(false, Relaxed);
+                let r = go(&mut all, &pos, &limits, |_| ());
+                assert!(r.depth == 8 && legal.as_slice().contains(&r.best));
+                assert!(all.iter().all(|w| w.left.is_none()));
+            }
+            // Alone at the root, a helper told of depth 6 is done after one.
+            let mut w = one_of_two(1);
+            w.left = Some(TTEntry { depth: 6, ..entry });
+            let r = w.iterate(&pos, &Limits { depth: Some(6), silent: true, ..Limits::default() });
+            assert!(r.depth == 6 && w.settled == 0 | (r.best == mv) as i32, "depth {}, settled {}", r.depth, w.settled);
+        });
+    }
+
+    /// The first thread stops in the middle of an iteration only when its time
+    /// is up and every helper has the same move.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn enough_is_when_all_agree_and_the_time_is_up() {
+        with_more(&["f_t6_enough"], || {
+            let (a, b) = (Move(77), Move(88));
+            for (id, threads, helpers, target, barred, enough) in [
+                (0, 3, [a, a], 0.0, false, true),
+                (0, 3, [a, b], 0.0, false, false),
+                (0, 3, [a, Move::NONE], 0.0, false, false),
+                (0, 3, [a, a], 1e9, false, false),
+                (0, 3, [a, a], 0.0, true, false),
+                (1, 3, [a, a], 0.0, false, false),
+                (0, 1, [a, a], 0.0, false, false),
+            ] {
+                let mut w = Worker::new(id, Shared::new(1, threads));
+                (w.root_best, w.target_ms) = (a, target);
+                if barred {
+                    w.barred.push(b);
+                }
+                for (voice, mv) in w.sh.voices.iter().skip(1).zip(helpers) {
+                    voice.store(mv.0, Relaxed);
+                }
+                assert_eq!(w.enough(), enough, "thread {id} of {threads}, {:?}, {target}, {barred}", helpers.map(|m| m.0));
+            }
+        });
+    }
+
+    /// The share of a move is that of all threads, counted anew in each search.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn the_effort_of_all_threads_is_one() {
+        with_more(&["f_t6_joint"], || {
+            let sh = Shared::new(4, 3);
+            let mut all = workers(&sh);
+            for mv in ["d2d4", "e2e4"] {
+                let mut pos = Position::startpos();
+                pos.make(pos.parse_move(mv).unwrap());
+                sh.stop.store(false, Relaxed);
+                let r = go(&mut all, &pos, &Limits { depth: Some(9), silent: true, ..Limits::default() }, |_| ());
+                let counted: u64 = sh.effort.iter().map(|e| e.load(Relaxed)).sum();
+                let own: u64 = pos.legal_moves().as_slice().iter().map(|m| all[0].root_nodes[m.from_to()]).sum();
+                assert!(own <= counted && counted <= r.nodes, "{own} {counted} {}", r.nodes);
+                let share = |w: &Worker| pos.legal_moves().as_slice().iter().map(|&m| w.share_of(m)).sum::<f64>();
+                assert!((share(&all[0]) - 1.0).abs() < 1e-9);
+            }
+            let some = Position::startpos().parse_move("a2a3").unwrap();
+            sh.effort[some.from_to()].fetch_add(1 << 40, Relaxed);
+            assert!(all[2].share_of(some) > 0.99);
+        });
+    }
+
     /// The rules are for several threads: one alone searches as without them.
     #[cfg(feature = "tune")]
     #[test]
     fn a_lone_thread_notices_nothing() {
         with_rules(|| {
+            for (rule, value) in MORE {
+                assert!(crate::params::set(rule, value));
+            }
             let run = || {
                 let mut w = Worker::new(0, Shared::new(4, 1));
                 let mut pos = Position::startpos();
@@ -3940,10 +4308,11 @@ mod shared_tests {
                     told.push((r.nodes, r.score, r.best.0));
                 }
                 assert!(w.borrowed == 0 && w.sh.told.is_empty() && w.sh.voices.is_empty() && w.sh.common.is_none());
+                assert!(w.sh.effort.is_empty() && w.asked.is_empty());
                 told
             };
             let on = run();
-            for rule in RULES {
+            for rule in RULES.into_iter().chain(MORE.map(|r| r.0)) {
                 crate::params::set(rule, 0);
             }
             assert_eq!(on, run());

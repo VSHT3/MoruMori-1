@@ -831,12 +831,42 @@ fn last_word(v: i32) -> i32 {
     (v & 3 == PRAISED) as i32 - (v & 3 == BLAMED) as i32
 }
 
-/// What the entry `v` of a quiet move's table says with its last lesson heard
-/// once more (`f_u4_last_word`). An empty entry had none, nor has one that knows
-/// swings of the evaluation alone.
+/// `f_u4_last_word`: the entries of the quiets' tables stand there with their last lesson
+/// heard once more, so that whoever reads one has nothing to work out; only a lesson
+/// takes it off and puts the new one on. (`LAST_WORD` is a multiple of four: the two
+/// bits stay.) An entry without a lesson has none, nor has one that knows swings of the
+/// evaluation alone.
 #[inline(always)]
-fn with_last_word(v: i32) -> i32 {
-    if f_u4_last_word() == 0 { v } else { v + LAST_WORD * last_word(v) }
+fn aloud(v: i16) -> i16 {
+    if f_u4_last_word() == 0 { v } else { v + SAID[(v & 3) as usize] }
+}
+
+/// Such an entry without that: the sum of its lessons.
+#[inline(always)]
+fn silent(v: i16) -> i16 {
+    if f_u4_last_word() == 0 { v } else { v - SAID[(v & 3) as usize] }
+}
+
+/// What the two lowest bits of an entry add to it.
+static SAID: [i16; 4] = {
+    const { assert!(LAST_WORD % 4 == 0) };
+    [0, -LAST_WORD as i16, 0, LAST_WORD as i16]
+};
+
+/// `learn` for the quiets' tables.
+#[inline(always)]
+fn learn_aloud(entry: &mut i16, bonus: i32) {
+    let mut sum = silent(*entry);
+    learn(&mut sum, bonus);
+    *entry = aloud(sum);
+}
+
+/// `hint` for the quiets' tables.
+#[inline(always)]
+fn hint_aloud(entry: &mut i16, bonus: i32) {
+    let mut sum = silent(*entry);
+    hint(&mut sum, bonus, f_u4_last_word() != 0);
+    *entry = aloud(sum);
 }
 
 /// The same of the captures' table (`f_u4_capture_word`).
@@ -849,13 +879,13 @@ fn capture_said(v: i32) -> i32 {
 /// nothing else is left of it.
 #[inline(always)]
 fn wane(entry: &mut i16, part: i32, whole: i32) {
-    let left = (*entry as i32 * part / whole) as i16;
+    let left = (silent(*entry) as i32 * part / whole) as i16;
     *entry = if f_u4_last_word() == 0 {
         left
     } else if left.abs() < 8 {
         0
     } else {
-        left & !3 | *entry & 3
+        aloud(left & !3 | *entry & 3)
     };
 }
 
@@ -892,11 +922,7 @@ fn hist_entry(table: &[i16], i: usize) -> i32 {
     unsafe { *table.get_unchecked(i) as i32 }
 }
 
-/// A quiet move's entry, or a capture's, as the order and the depth of moves hear it.
-#[inline(always)]
-fn quiet_entry(table: &[i16], i: usize) -> i32 {
-    with_last_word(hist_entry(table, i))
-}
+/// A capture's entry as the order and the depth of moves hear it.
 #[inline(always)]
 fn capture_entry(table: &[i16], i: usize) -> i32 {
     capture_said(hist_entry(table, i))
@@ -1604,7 +1630,7 @@ impl Picker {
         let four = four.as_mut_ptr().cast::<[i16; 4]>();
         let last = last.as_mut_ptr().cast::<[i16; 2]>();
         unsafe {
-            let entry = |table: &[i16], i: usize| quiet_entry(table, i) as i16;
+            let entry = |table: &[i16], i: usize| hist_entry(table, i) as i16;
             for i in start..len {
                 // Says nothing and does nothing, but keeps the compiler from
                 // making eight steps of this loop into one, with the numbers
@@ -2149,11 +2175,11 @@ impl Worker {
     fn quiet_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         let [main, pawn, one, two, four] = table_weights(pos);
-        (quiet_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * main
-            + quiet_entry(&self.hist.pawn, at.pawns + pt) * pawn
-            + quiet_entry(&self.hist.cont, at.rows[0] + pt) * one
-            + quiet_entry(&self.hist.cont, at.rows[1] + pt) * two
-            + quiet_entry(&self.hist.cont, at.rows[2] + pt) * four)
+        (hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * main
+            + hist_entry(&self.hist.pawn, at.pawns + pt) * pawn
+            + hist_entry(&self.hist.cont, at.rows[0] + pt) * one
+            + hist_entry(&self.hist.cont, at.rows[1] + pt) * two
+            + hist_entry(&self.hist.cont, at.rows[2] + pt) * four)
             / 128
     }
 
@@ -2212,15 +2238,15 @@ impl Worker {
         let bonus = bonus * cont_rate() / 128;
         for &row in rows {
             if row != CONT_NONE * 768 {
-                learn(&mut self.hist.cont[row + pt], bonus);
+                learn_aloud(&mut self.hist.cont[row + pt], bonus);
             }
         }
     }
 
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        learn(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
-        learn(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
+        learn_aloud(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
+        learn_aloud(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
         if let Some(low) = at.low {
             learn(&mut self.hist.low[low + mv.from_to()], bonus);
         }
@@ -2656,7 +2682,8 @@ impl Worker {
                 while goals != 0 {
                     let to = pop_lsb(&mut goals);
                     let i = pos.piece_on(from) * 64 + to;
-                    let said = hist_entry(&self.hist.cont, one + i) + hist_entry(&self.hist.cont, two + i);
+                    let sum = |i: usize| silent(hist_entry(&self.hist.cont, i) as i16) as i32;
+                    let said = sum(one + i) + sum(two + i);
                     if said > most {
                         most = said;
                         best = Some(Move::new(from, to, QUIET));
@@ -3645,7 +3672,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                 } else {
                     (-hist_swing() * swing).clamp(-swing_most(), swing_most())
                 };
-                hint(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus, f_u4_last_word() != 0);
+                hint_aloud(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
                 // As an answer to the move before it is known by its swing too. (Here from
                 // the middling swing: from zero every answer would sink a little.)
                 if f_u4_swing_reply() != 0 {
@@ -3653,7 +3680,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                     if row != CONT_NONE * 768 {
                         let bonus = (hist_swing() * (SWING_MIDDLE - swing)).clamp(-swing_most(), swing_most());
                         let slot = row + pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
-                        hint(&mut self.hist.cont[slot], bonus, f_u4_last_word() != 0);
+                        hint_aloud(&mut self.hist.cont[slot], bonus);
                     }
                 }
             }
@@ -5372,8 +5399,8 @@ entry.map_or(Move::NONE, |e| e.mv)
         {
             let bonus = (previous.number * upset_step()).min(upset_max());
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
-            learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
-            learn(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
+            learn_aloud(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+            learn_aloud(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
         }
@@ -5681,7 +5708,7 @@ entry.map_or(Move::NONE, |e| e.mv)
             // What the tables say of moves after moves was learned of positions that
             // are mostly behind us: a quarter of it goes on to the next search.
             for e in &mut self.hist.cont {
-                *e /= 4;
+                *e = aloud(silent(*e) / 4);
             }
         }
         let first_search = self.last_root == 0;
@@ -5695,7 +5722,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                 let part = (worked as f64 / usual as f64).min(2.0);
                 let keep = 1024 - ((100 - hist_keep()) as f64 * 10.24 * part) as i32;
                 for e in &mut self.hist.main {
-                    *e = (*e as i32 * keep / 1024) as i16;
+                    *e = aloud((silent(*e) as i32 * keep / 1024) as i16);
                 }
                 self.usual_nodes = (3 * usual + worked) / 4;
             }
@@ -6364,6 +6391,12 @@ mod count_tests {
     fn an_entry_without_a_lesson_has_no_last_word() {
         for v in (-16384..16384).step_by(4) {
             assert_eq!([v, v | BLAMED, v | PRAISED].map(last_word), [0, -1, 1], "{v}");
+        }
+        // What stands in the quiets' tables is such an entry and its last word, both to be had back.
+        for v in -16384..16384i32 {
+            let word = if f_u4_last_word() != 0 { LAST_WORD * last_word(v) } else { 0 };
+            assert_eq!(aloud(v as i16) as i32, v + word);
+            assert_eq!(silent(aloud(v as i16)) as i32, v);
         }
     }
 

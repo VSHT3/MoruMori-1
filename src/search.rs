@@ -2510,8 +2510,7 @@ impl Worker {
                 };
                 // A lead that only the correction makes does not cut: the
                 // network itself must reach beta, or the hash table say so.
-                // (Or something is there to be won, `f_g4_lead`.)
-                if (eval != static_eval || raw_eval >= beta || lead > eval - beta)
+                if (eval != static_eval || raw_eval >= beta)
                     && (beats(most.max(0))
                         || most != 0
                             && beats(most.min(0))

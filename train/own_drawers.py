@@ -3,6 +3,7 @@
 
     train/own_drawers.py IN.nnue OUT.nnue few many     # a file with two networks, a name for each
     train/own_drawers.py IN.pt OUT.pt few [--open]     # weights for a last stage, train.py --resume OUT.pt
+    train/own_drawers.py IN.pt OUT.pt many --rights bucket|rows   # the same, and it learns to see the castling rights
 
 A network that is asked about part of the game only never uses some of its
 output layers. Maps of its own give all of them work. Every new set of output
@@ -15,6 +16,12 @@ output layers stand in the table behind it with the boards that the network
 answers for (docs/netformat.md, "Who answers"; src/answers.rs). In a .pt both
 are the tensor "maps": train.py takes them from the weights it starts from, and
 an older trainer refuses such weights.
+
+--rights: a side that may still castle asks a king bucket of its own, which
+`many` has free, since its kings never stand on the ranks of the last one
+(those go to the bucket before it); or each right has a row of input weights.
+The bucket starts as a copy of the one for d1 and e1 and the rows at zero. In
+a file bytes 6 and 7 of the table say so, in a .pt the tensor "sees".
 """
 import argparse
 import struct
@@ -81,14 +88,16 @@ def describe(heads):
     return "; ".join(f"{layers}: {', '.join(f'{a}-{b}' for a, b in spans)}{queens}" for (layers, queens), spans in sorted(out.items()))
 
 
-def front(header, king, heads, answers=None):
+def front(header, king, heads, answers=None, rights=(0, 0)):
     """What stands before the weights: the 64 bytes of `header` with these king
     buckets and, if the output layers are not the old ones or `answers` = (networks in
-    the file, least men, most men, number in `KINDS`) is given, the table behind it."""
+    the file, least men, most men, number in `KINDS`) is given, the table behind it.
+    `rights`: 1 + the king bucket of a side that may still castle, or 0; and 1 if
+    rows of weights for the castling rights follow all others."""
     header = bytearray(header[:HEADER])
     header[20:52] = bytes(king)
     word = struct.unpack("<I", header[56:60])[0] & 0xFFFF & ~HAS_TABLE
-    if answers is None and heads == OLD_HEADS:
+    if answers is None and heads == OLD_HEADS and not any(rights):
         header[56:60] = struct.pack("<I", word)
         return bytes(header)
     header[56:60] = struct.pack("<I", word | HAS_TABLE)
@@ -97,21 +106,21 @@ def front(header, king, heads, answers=None):
     by_queens = heads[0] != heads[1]
     both = [a | b << 4 for a, b in zip(*heads)] if by_queens else heads[0]
     count, least, most, kinds = answers or (1, 2, 32, 0)
-    return bytes(header) + bytes([1 + by_queens, count, least, most, kinds, 0, 0, 0, *both]).ljust(TABLE, b"\0")
+    return bytes(header) + bytes([1 + by_queens, count, least, most, kinds, 0, *rights, *both]).ljust(TABLE, b"\0")
 
 
 def read_front(net):
     """What the front of a network in a file says: size (bytes before the weights),
-    king, heads, and with a table answers as in `front`, else None."""
+    king, heads, rights, and with a table answers as in `front`, else None."""
     word = struct.unpack("<I", net[56:60])[0]
     if not word & HAS_TABLE:
-        return SimpleNamespace(size=HEADER, king=list(net[20:52]), heads=OLD_HEADS, answers=None)
+        return SimpleNamespace(size=HEADER, king=list(net[20:52]), heads=OLD_HEADS, answers=None, rights=(0, 0))
     table = net[HEADER: HEADER + TABLE]
-    if len(table) != TABLE or table[0] not in (1, 2) or table[4] >= len(KINDS) or any(table[5:8]) or any(table[8 + MEN:]):
+    if len(table) != TABLE or table[0] not in (1, 2) or table[4] >= len(KINDS) or table[5] or table[7] > 1 or any(table[8 + MEN:]):
         sys.exit("a table behind the header that cannot be read")
     both = list(table[8: 8 + MEN])
     heads = [both, both] if table[0] == 1 else [[b & 15 for b in both], [b >> 4 for b in both]]
-    return SimpleNamespace(size=HEADER + TABLE, king=list(net[20:52]), heads=heads, answers=tuple(table[1:5]))
+    return SimpleNamespace(size=HEADER + TABLE, king=list(net[20:52]), heads=heads, answers=tuple(table[1:5]), rights=tuple(table[6:8]))
 
 
 def networks(data):
@@ -205,7 +214,7 @@ def convert_file(data, names, forced):
         size = n1 * hidden + 4 * n1 + 32 * 2 * n1 + 4 * 32 + 2 * 32 + 4  # HEAD_BYTES in src/nnue_sparse.rs
         a = own.size + inputs * bucket
         b = a + 2 * hidden
-        out += [front(net, *MAPS[name], own.answers), *(net[own.size + k * bucket: own.size + (k + 1) * bucket] for k in king), net[a:b],
+        out += [front(net, *MAPS[name], own.answers, own.rights), *(net[own.size + k * bucket: own.size + (k + 1) * bucket] for k in king), net[a:b],
                 *(net[b + h * size: b + (h + 1) * size] for h in head), net[b + layers * size:]]
     return b"".join(out)
 
@@ -232,6 +241,23 @@ def convert_weights(state, name, asked, forced):
     return out
 
 
+def see_rights(state, form):
+    """The weights of a network with maps of its own that from now on sees the castling rights, and says the same."""
+    import torch
+    king, heads = from_tensor(state["maps"])
+    out, home = dict(state), king[3]  # d1 and, mirrored, e1
+    if form == "rows":
+        out["rt_w"], rights = torch.zeros(4, state["ft_w"].shape[1]), (0, 1)
+    else:
+        free = max(king)
+        king = [min(b, free - 1) for b in king]
+        rows = state["ft_w"][:-1].reshape(free + 1, 768, -1).clone()
+        rows[free] = rows[home]
+        out["ft_w"], rights = torch.cat((rows.reshape(-1, rows.shape[2]), state["ft_w"][-1:])), (free + 1, 0)
+    out["maps"], out["sees"] = to_tensor(king, heads), torch.tensor(rights, dtype=torch.uint8)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", help=".nnue, .pt or .ckpt")
@@ -241,6 +267,7 @@ def main():
     ap.add_argument("--men", type=int, nargs=2, metavar=("LEAST", "MOST"),
                     help="with weights: the men the network will be asked about (few: 2 21, many: 22 32)")
     ap.add_argument("--not-same", action="store_true", help="allow a map that makes one bucket of several")
+    ap.add_argument("--rights", choices=("bucket", "rows"), help="with weights: from now on it sees the castling rights")
     args = ap.parse_args()
     if Path(args.source).suffix == ".nnue":
         Path(args.out).write_bytes(convert_file(Path(args.source).read_bytes(), args.maps, args.not_same))
@@ -252,6 +279,8 @@ def main():
         # Of a checkpoint only the network: the last stage has an optimizer of its own.
         state = convert_weights(state["net"] if "net" in state else state, args.maps[0], (*(args.men or ASKED[args.maps[0]][:2]), ASKED[args.maps[0]][2]),
                                 args.not_same)
+        if args.rights:
+            state = see_rights(state, args.rights)
         if args.open:
             state["factor"] = torch.ones_like(state["factor"])
         torch.save(state, args.out)

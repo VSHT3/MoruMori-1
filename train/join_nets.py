@@ -55,8 +55,10 @@ def read(data):
     p["th_w"] = take("i1", TH.FEATURES, k)
     if ranks:
         p["pp_w"] = take("i1", PP.features_count(ranks), k)
+    if front.rights[1]:
+        p["rt_w"] = take("i1", 4, hidden)
     assert at == len(data), f"{len(data)} bytes, {at} expected"
-    return SimpleNamespace(hidden=hidden, king_buckets=front.king, heads=front.heads, pawn_pairs=ranks), p
+    return SimpleNamespace(hidden=hidden, king_buckets=front.king, heads=front.heads, pawn_pairs=ranks, rights=front.rights), p
 
 
 def spans(args):
@@ -104,6 +106,12 @@ def main():
         sys.exit("--scale needs a number for each network")
     data = [bytearray(open(f, "rb").read()) for f in files]
     fronts = [OD.read_front(b) for b in data]
+    if any(f.rights[1] for f in fronts):
+        # All networks of a file have rows for the castling rights, or none: zeros say nothing.
+        for b, f in zip(data, fronts):
+            if not f.rights[1]:
+                b += bytes(4 * struct.unpack("<I", b[8:12])[0])
+                f.rights = (f.rights[0], 1)
     # Word 13 without the tables' bit, and the size without the tables.
     shape = lambda b, f: (bytes(b[:20]), struct.unpack("<2I", b[56:64])[0] & ~OD.HAS_TABLE, bytes(b[60:64]), len(b) - f.size)
     if any(shape(b, f) != shape(data[0], fronts[0]) for b, f in zip(data, fronts)) or any(f.answers and f.answers[0] != 1 for f in fronts) \
@@ -112,13 +120,13 @@ def main():
     for b, f in zip(data, scales):
         b[52:56] = struct.pack("<I", round(struct.unpack("<I", b[52:56])[0] * f))
     nets = [read(bytes(b)) for b in data]
-    if borders is not None and all(f.heads == OD.OLD_HEADS for f in fronts):
+    if borders is not None and all(f.heads == OD.OLD_HEADS and not any(f.rights) for f in fronts):
         # As before there were tables: the borders in the first header.
         data = [OD.front(b, f.king, f.heads) + b[f.size:] for b, f in zip(data, fronts)]
         word = struct.unpack("<I", data[0][56:60])[0] | sum(b << (16 + 5 * i) for i, b in enumerate(borders))
         data[0] = data[0][:56] + struct.pack("<I", word) + data[0][60:]
     else:
-        data = [OD.front(b, f.king, f.heads, a) + b[f.size:] for b, f, a in zip(data, fronts, answers)]
+        data = [OD.front(b, f.king, f.heads, a, f.rights) + b[f.size:] for b, f, a in zip(data, fronts, answers)]
     with open(args.out, "wb") as f:
         f.write(b"".join(data))
     print(f"wrote {args.out}, {sum(map(len, data)):,} bytes")

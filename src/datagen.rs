@@ -4,7 +4,7 @@
 //!                      [random N] [explore N] [opening N] [win N]
 //!                      [frc N] [frcplies N] [dfrc N]
 //!                      [siblings N] [sibmen A B C] [sibnodes N] [sibtemp N]
-//!                      [siblook N] [leafstart N]
+//!                      [siblook N] [leafstart N] [thin N M]
 //!                      [adaptive MIN K T] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
@@ -37,7 +37,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 pub const RECORD_SIZE: usize = 32;
-/// Set in byte 27 of a record whose best move was a capture or promotion.
+/// Set in byte 27 of a record whose best move was a capture or promotion, or
+/// whose search was a small one that only played on (`thin`): not a target.
 pub const NOISY_FLAG: u8 = 2;
 /// Set in byte 27 of every record of a game in which a random move was
 /// played after the opening (`explore`): its result says little about any
@@ -317,6 +318,15 @@ struct Config {
     sibling_look: u64,
     /// One game in this many starts from a leaf (`leaf_start`). 0: none.
     leaf_start: usize,
+    /// One position of a game in this many, by lot, is searched with `nodes`
+    /// and trained on; the other moves are played with `thin_nodes`. 0 or 1:
+    /// every one. Neighbours in a game are nearly one position: what our
+    /// network gets wrong in one it gets wrong in the next (correlation 0.63,
+    /// 0.35 four moves on), so more games teach more than more of each game.
+    /// The others are written with NOISY_FLAG: the trainer skips them as
+    /// targets and still looks ahead through them.
+    thin: usize,
+    thin_nodes: u64,
     /// `adaptive`: searches past their minimum end as soon as the root is
     /// settled (see `Settle`), for the game's searches and, with the
     /// minimum scaled to their budget, for the side positions'.
@@ -353,6 +363,8 @@ impl Default for Config {
             sibling_temp: 100,
             sibling_look: 0,
             leaf_start: 0,
+            thin: 0,
+            thin_nodes: 0,
             settle: None,
             sibling_settle: None,
             win_score: 1200,
@@ -730,13 +742,17 @@ fn play_game(
             break 1;
         }
 
+        // The first record of a game from a leaf says so, and is always a target.
+        let full = cfg.thin < 2 || from_leaf && records.is_empty() || rng.below(cfg.thin) == 0;
+        let nodes = if full { cfg.nodes } else { cfg.thin_nodes };
         let draws = cfg.leaf_start > 0
+            && full
             && !from_leaf
             && rng.below(1000) < LEAF_CHANCE[men_group(pos.occ().count_ones())];
         if draws {
             worker.lot.resume();
         }
-        let (best, score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
+        let (best, score) = search(worker, &pos, &history, nodes, cfg.settle, Some(&mut spent.game));
         if draws {
             worker.lot.pause();
         }
@@ -766,7 +782,7 @@ fn play_game(
         // kept too, marked, for studying where the evaluation is unreliable.
         if !pos.in_check() {
             let mut record = pack(&pos, white_score, ply);
-            if best.is_noisy() {
+            if best.is_noisy() || !full {
                 record[27] |= NOISY_FLAG;
             }
             records.extend_from_slice(&record);
@@ -872,6 +888,8 @@ pub fn run(args: &[String]) {
              \x20                   the whole only where a record can come of it (default 0: no look)\n\
              \x20      [leafstart N] one game in N starts from a position our own search looked at\n\
              \x20                   and no game went to, marked in its first record (default 0: none)\n\
+             \x20      [thin N M]   search one position of a game in N with nodes and train on it;\n\
+             \x20                   play the other moves with M nodes (default: search them all)\n\
              \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
@@ -911,6 +929,16 @@ pub fn run(args: &[String]) {
             };
             cfg.siblings = [few, some, many].map(|v| v.min(1000));
             i += 4;
+            continue;
+        }
+        if args[i] == "thin" {
+            let values: Vec<u64> = args[i + 1..].iter().take(2).map_while(|a| a.parse().ok()).collect();
+            let &[n, nodes] = values.as_slice() else {
+                eprintln!("usage: thin N M (one position in N is searched in full, the others with M nodes)");
+                return;
+            };
+            (cfg.thin, cfg.thin_nodes) = (n as usize, nodes.max(1));
+            i += 3;
             continue;
         }
         let Some(value) = args.get(i + 1) else {
@@ -998,6 +1026,12 @@ pub fn run(args: &[String]) {
     }
     if cfg.leaf_start > 0 {
         println!("datagen: one game in {} starts from a leaf of our own search", cfg.leaf_start);
+    }
+    if cfg.thin > 1 {
+        println!(
+            "datagen: one position of a game in {} is searched in full, the others with {} nodes and not trained on",
+            cfg.thin, cfg.thin_nodes
+        );
     }
     if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {
         println!(
@@ -1150,6 +1184,31 @@ mod tests {
             price[k] = spent.side.nodes as f64 / rows as f64;
         }
         assert!(price[1] < 0.9 * price[0], "{price:?}");
+    }
+
+    /// With `thin` about one quiet position in N is left for the trainer, a
+    /// game costs far fewer nodes, and N = 1 changes nothing.
+    #[test]
+    fn thin_games_keep_one_position_in_a_few() {
+        let cfg = |thin, thin_nodes| Config { nodes: 600, thin, thin_nodes, siblings: [200; 3], sibling_nodes: 200, ..Config::default() };
+        let (all, dear) = games(8, 3, cfg(0, 0));
+        assert!(all == games(8, 3, cfg(1, 50)).0, "one in one is not every one");
+        let (thin, cheap) = games(8, 3, cfg(4, 100));
+        let (mut kept, mut quiet) = (0, 0);
+        for (records, moves) in &thin {
+            assert_eq!(records.len() / RECORD_SIZE, moves.len() / 2);
+            for (r, m) in records.chunks_exact(RECORD_SIZE).zip(moves.chunks_exact(2)) {
+                let noisy = Move(u16::from_le_bytes([m[0], m[1]])).is_noisy();
+                assert!(!noisy || r[27] & NOISY_FLAG != 0, "a capture as a target");
+                if !noisy && !is_beside(r) {
+                    quiet += 1;
+                    kept += (r[27] & NOISY_FLAG == 0) as usize;
+                }
+            }
+        }
+        assert!(quiet > 200 && kept * 7 > quiet && kept * 3 < quiet, "{kept} of {quiet}");
+        let price = |s: &Spent| s.game.nodes as f64 / s.game.count as f64;
+        assert!(price(&cheap) < 0.6 * price(&dear), "{} and {}", price(&cheap), price(&dear));
     }
 
     /// Games that begin at a leaf of our own search: the first record says so

@@ -2450,8 +2450,9 @@ impl Worker {
         let few = few * (128 + lmp_trend() * slope / 128) / 128;
         // Up to three plies from the leaves the count does not leave out a quiet of good
         // history where the evaluation is above alpha, the table has no move and
-        // nothing cheaper attacks a piece of ours: by our counts such a move beats alpha
-        // in 8.0 +/- 0.7 of 100 cases, with any of these turned round in 1.5 to 2.0.
+        // nothing cheaper attacks a piece of ours. By our counts such a look gives 8.0 +/- 0.7
+        // times as much for its nodes as a ply does on average, and only 1.5 to 2.0 times
+        // with any one of these turned round.
         // (Like idea: Quanticade, Reckless, PlentyChess, Stormphrax, GaiaChess.)
         let good_late = depth <= 3 && !in_check && tt_move.is_none() && !testing && at.danger.threatened == 0;
         // The quiet that this question ended the list with, until a capture comes:

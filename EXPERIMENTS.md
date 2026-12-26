@@ -280,6 +280,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What a node buys at each depth: first moves, late moves (2026-12-24) | `search/v5a`, `f_x_lead_more`, `f_x_lead_untested` | measured |
 | `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24) | `rules/night-two`, `rules/told`, `rules/told-on`, `exp/singular-count` | open |
 | Endgame tables of our own (2026-12-24) | `feature/own-tables` | rejected |
+| The third night: 158 rules, eight chosen, not adopted (2026-12-26) | `rules/clean-three`, `rules/three-lean`, `rules/three-lean-text`, `f_h3_out`, `f_o4_band_count` | rejected |
 | The factorial of 170 rules (2026-12-24) | `search/v5b`, `rules/auto-plain`, `rules/auto-terms`, `rules/night-two`, `rules/all` | adopted |
 | Six rules of the second night's factorial, and their match at 60+0.6 (`rules/night-two`, `tune/mega`, 2026-12-25) | `search/v5b`, `rules/night-three`, `f_s_high_calm`, `f_men`, `f_rhash_null_deep` | adopted |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | `rules/night-two`, `rules/night-three`, `f_v3_capture`, `f_v3_left`, `f_v3_expected` | open |
@@ -3691,6 +3692,59 @@ none is left there under its old name.
   endings that needs nothing from outside: `tables judge FILE NODES`.
 - Code: branch `feature/own-tables`, `src/tables.rs` (`MoruMori-1 tables make
   4 check 97`), bench unchanged.
+
+### The third night: 158 rules, eight chosen, not adopted (2026-12-26)
+
+- Date: 2026-12-25, 22:00 CET, to 2026-12-26, 08:30. Rules by both sides; draw, analysis
+  and match by Alex's agent (ThirdNight).
+- Question: what are 158 new small rules worth, and does the best set of them beat 0.3.2?
+- Method: as in "The factorial of 170 rules". The base of the draw was 0.3.1 with the six
+  rules of the second night (bench 1124517), one network, book v5, node clock.
+
+  | | Stage one | Stage two |
+  |---|---|---|
+  | Clock | 20+0.2, Hash 64 | 60+0.6, Hash 256 |
+  | Run | 51847246016, 38 runners | 51885168664, 38 runners |
+  | Pairs of games | 12,675 | 2,784 |
+  | Other rules on beside a rule | 79 of 158 | 34 of 69 |
+  | Margin of one rule | +/- 2.0 | +/- 4.0 |
+
+- The set: eight rules, each with its effect in both stages before the price of speed.
+
+  | Rule | 20+0.2 | 60+0.6 |
+  |---|---|---|
+  | `f_h3_out`: no quiet that leaves a piece hanging, up to four plies from the leaves | +5.5 | +4.2 |
+  | `f_o4_band_count`: the count of quiets follows how often the last ones beat alpha | +3.6 | +2.7 |
+  | `f_a3_sunk_rest`: after four late quiets that sank the rest are left out | +3.3 | -0.5 |
+  | `f_t3_hope_known`: a quiet may hope for less at a node the table knows | +3.0 | +2.0 |
+  | `f_o4_noise_lead`: the lead that cuts follows how far results lie from evaluations | +2.9 | +2.7 |
+  | `f_g3_quiet_two`: two quiets in quiescence where a cut is expected | +2.8 | +1.5 |
+  | `f_c4_late_praised`: a praised answer to a late move is reduced a ply less | +2.4 | +1.7 |
+  | `f_h3_answers`: half a ply for a quiet after which nothing hangs | +2.0 | +3.9 |
+  | Sum | +25.4 +/- 5.7 | +18.2 +/- 11.4 |
+
+  Shrunk for the luck of the best the eight came to +13.7, less 4.7 for speed: forecast +9.
+- **Result: -2.3 +/- 6.3** (412-425-1,163, Ptnml [0, 178, 657, 165, 0], LLR -1.73 of
+  [0, 10], played to its end). 1,000 pairs, 60+0.6 real clock, Hash 256, book v5, run
+  51907086861: 1c5050c against 0.3.2 with two networks (ef1d5d6). **Verdict: rejected as a
+  set.** The rules by themselves stay open.
+- What the forecast missed:
+  - **Speed.** In the match the set played at 0.925 of the base's speed, about 7 Elo. The
+    factorial's speed column gave 2.9% for it: a rule is priced beside others that have paid
+    for shared machinery already (the threat map of `f_h3_*`). Counted over recorded games on
+    one machine it was +3.6% instructions and 5% of cycles, still too little for the
+    machines of the match. So use `scripts/set_speed.py` to compare sets, and the speed
+    ratio of the match's own machines for the price.
+  - **Company.** At equal speed the set would read about +5, not +14 to +25. The draw plays
+    rules beside 34 to 79 others switched on by lot, in an engine much weaker than the
+    base; and the base of the match had 51 tuned values, a clock plan and two networks that
+    the base of the draw had not. Which of these it is was not measured.
+- Found on the way: `f_h4_near_least` and `f_a3_short_answer` let a null-move cut be
+  confirmed by what the pass had left in the hash table; both are guarded on the branch.
+- Code: `rules/clean-three` has all 160 switches on the search of 0.3.2 (all off is its
+  bench); `rules/three-lean` and `rules/three-lean-text` the eight as plain code, bench 1132884.
+- To extend: `f_h3_*` costs about 3% of speed by itself, the other six rules together about
+  1%. Draw with fewer rules on at a time, and on the base that the match will have.
 
 ### The factorial of 170 rules (2026-12-24)
 

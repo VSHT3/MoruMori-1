@@ -198,7 +198,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26) |  | measured |
 | Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26) | `tune/deep-late`, `f_d5_stride`, `f_d5_capture_level`, `f_d5_bar`, `f_d5_contested` | rejected |
 | Constants that were set to keep something, and whether they still do (2026-12-25) |  | measured |
-| A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-032`, `speed/four`, `rules/null-own-men`, `rules/null-own-w`, `rules/null-own-terms` | adopted |
+| A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-032`, `speed/four`, `rules/null-own-men`, `rules/warm-zugzwang`, `rules/null-own-w` | adopted |
 | A null-move cut that confirmed itself (`fix/pass-confirms-itself`) | `rules/null-own`, `speed/four`, `fix/hash-honest`, `rules/null-own-032` | adopted |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | The finished 0.3.1 against 0.3.0 (2026-12-25) |  | adopted |
@@ -1270,6 +1270,35 @@ marked *uncertain*.
   with every one of them, and that is the network for few men, not the null move: with the network of
   0.3.1 the same builds need 2,237,873, 3,521,079 and 916,215 nodes (first, second and fourth row).
   At Hash 16 and 256 those three do not find it within 20,000,000.
+- **A win lost on the way, and brought back** (2026-12-26, `rules/warm-zugzwang` `2369057`, plain in
+  0.3.3). The mate above was looked for with tables warm from another search: 24 searches of the start
+  position with 1,000 to 24,000 nodes, then this position with 5,000,000, Hash 64, one thread. The win is
+  seen, the score staying at +100 or more to the end:
+
+  | | of 24 |
+  |---|---|
+  | 0.3.2 (`0eda676`), the mended check | 24 |
+  | 0.3.2 with this rule (`58e0050`) | 0 |
+  | the candidate for 0.3.3 (`311381f`), this rule | 0 |
+  | the same with the mend below | 24 |
+
+  The right move, Rf1, was played every time. The rule let any sound pawn move rule a squeeze out. Here
+  Black's king is shut in, the rook is tied to it, and the pawn moves only count down; a pass would be one
+  more of them, so Black passed for ever and the search settled at 0. The mend: a pawn move rules it out
+  only if the king has a sound move or the piece more than one. Bench 1276886 with and without; of 323
+  ordinary positions to depth 13 none takes another node. Not played apart.
+- **Beside that board the rule is level with the old check, not better,** counted on the whole builds,
+  Hash 64, each position after four small searches; the mend changes none of these numbers:
+
+  | Solved: move and score | 0.3.2 | 0.3.3 |
+  |---|---|---|
+  | 57 puzzles, 20,000 nodes, of 228 | 169 | 161 |
+  | 57 puzzles, 100,000 nodes | 200 | 195 |
+  | 84 positions before a squeeze, 20,000 nodes, of 336 | 139 | 146 |
+  | 84 positions, 100,000 nodes | 142 | 139 |
+
+- Learned: look for a known win with warm tables and against the version before. With empty tables the
+  same build saw it at one hash size and not at the next.
 - Verdict: adopted for the version after 0.3.2. The old check, its mend and `nmp_min_ply` are gone.
 - To extend: no check at all (`f_null_check` 0, tune build only) against the rule, at the same
   clock and bounds; the switch goes with the answer.
@@ -1277,8 +1306,8 @@ marked *uncertain*.
   `next/0.3.1-w`, `rules/null-own-terms` on `next/0.3.1-w-terms`,
   `rules/null-own-032` (`5d3a299`) on `ac69f7b`, merged into `next/0.3.3`. Tests:
   `passing_does_not_save_a_squeezed_side`, `a_pass_in_a_squeeze_leaves_no_score`,
-  `a_stop_leaves_no_trace_of_a_second_look`, and `a_pass_does_not_confirm_itself` from the
-  mend. That one also put a pass's bound into the table by hand and asked that the check refuse
+  `a_stop_leaves_no_trace_of_a_second_look`, `pawn_moves_only_count_down_to_a_squeeze`, and
+  `a_pass_does_not_confirm_itself` from the mend. That one also put a pass's bound into the table by hand and asked that the check refuse
   it. The rule does not promise that: it believes the table and keeps the pass out of it. So the
   test now asks, from depth 5 on instead of 15, that the table never says beta is beaten.
 

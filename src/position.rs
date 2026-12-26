@@ -452,6 +452,22 @@ impl Position {
         p
     }
 
+    /// The position as it is if the pawn that can be taken on `sq` in passing
+    /// has just come its two squares, if there is one and a pawn to take it.
+    pub fn with_passant(&self, sq: usize) -> Option<Position> {
+        let them = self.stm ^ 1;
+        let from = if self.stm == WHITE { sq + 8 } else { sq - 8 };
+        let empty = self.board[sq] == NO_PIECE && self.board[from] == NO_PIECE;
+        let ours = pawn_attacks(them, sq) & self.pieces[PAWN] & self.colors[self.stm];
+        if !empty || ours == 0 || self.pieces[PAWN] & self.colors[them] & bit(sq ^ 8) == 0 {
+            return None;
+        }
+        let mut p = *self;
+        p.ep = sq as u8;
+        p.hash ^= ZOBRIST.ep[file_of(sq)];
+        Some(p)
+    }
+
     /// The position in FEN; Chess960 rights by the files of the rooks
     /// (Shredder-FEN), which say the same to every reader.
     pub fn fen(&self) -> String {

@@ -24,7 +24,8 @@
 //! searched knowing all of that. What stays unknown is what came before the
 //! first record of a game: where that says who may castle (byte 27, files
 //! since 2026-12-25) it is believed, else king and rook at home are taken to
-//! have their right. A record that cannot be reached starts the line anew;
+//! have their right, and a pawn that can be taken in passing is tried if
+//! nothing else leads on. A record that cannot be reached starts the line anew;
 //! the last line of output counts them.
 //!
 //! The search state is replayed the way `datagen` builds it, so that a
@@ -100,7 +101,7 @@ pub(crate) fn record_position(r: &[u8], rights: u8) -> Position {
     Position::read_fen(&fen, told != 0).unwrap_or_else(|e| panic!("bad record ({e}): {fen}"))
 }
 
-fn ply(r: &[u8]) -> u16 {
+pub(crate) fn ply(r: &[u8]) -> u16 {
     u16::from_le_bytes([r[30], r[31]])
 }
 
@@ -135,8 +136,13 @@ fn connect(pos: &Position, r: &[u8], plies: usize, beside: bool, passed: bool, p
     if quiet && !beside {
         return false;
     }
+    let occ = u64::from_le_bytes(r[0..8].try_into().unwrap());
     for &mv in pos.legal_moves().as_slice() {
         if quiet && !mv.is_noisy() {
+            continue;
+        }
+        // The last move leaves its square empty and stands on another.
+        if plies == 1 && !mv.is_castle() && (occ & bit(mv.from()) != 0 || occ & bit(mv.to()) == 0) {
             continue;
         }
         let mut next = *pos;
@@ -156,18 +162,26 @@ const LONGEST_GAP: usize = 4;
 
 /// A game played again from its records: every position from the first record
 /// on, those left out for being in check too.
-struct Line {
+pub(crate) struct Line {
     /// Game ply and position, by rising ply.
-    positions: Vec<(u16, Position)>,
+    pub(crate) positions: Vec<(u16, Position)>,
     /// Where the line had to start anew: no moves lead there from before.
-    breaks: Vec<usize>,
+    pub(crate) breaks: Vec<usize>,
 }
 
 impl Line {
     fn new(game: &[u8]) -> Line {
+        Line::until(game, |_| false)
+    }
+
+    /// The line as far as `enough` asks for: it is shown the positions so far.
+    pub(crate) fn until(game: &[u8], enough: impl Fn(&[(u16, Position)]) -> bool) -> Line {
         let mut line = Line { positions: Vec::with_capacity(game.len() / RECORD_SIZE), breaks: vec![0] };
         let mut path = Vec::new();
         for r in game.chunks_exact(RECORD_SIZE).filter(|r| !is_beside(r)) {
+            if enough(&line.positions) {
+                break;
+            }
             let Some(&(at, last)) = line.positions.last() else {
                 // A leaf is from a file that names the rights: none named, none there.
                 let rights = if is_leaf_start(r) { 0 } else { WK | WQ | BK | BQ };
@@ -175,8 +189,9 @@ impl Line {
                 continue;
             };
             let plies = (ply(r) - at) as usize;
-            path.clear();
-            if plies <= LONGEST_GAP && connect(&last, r, plies, false, false, &mut path) {
+            let i = line.positions.len() - 1;
+            if let Some(from) = (plies <= LONGEST_GAP).then(|| line.lead(i, r, plies, false, &mut path)).flatten() {
+                line.positions[i].1 = from;
                 line.positions.extend(path.iter().enumerate().map(|(k, &p)| (at + 1 + k as u16, p)));
             } else {
                 line.breaks.push(line.positions.len());
@@ -184,6 +199,27 @@ impl Line {
             }
         }
         line
+    }
+
+    /// Finds the moves from position number `i` of the line to that of record
+    /// `r` (see `connect`), and gives the position they start from. It is the
+    /// one in the line, but where the line starts a pawn may just have come
+    /// two squares, and no record says so: if nothing else leads to `r`, it
+    /// is tried with each such pawn to be taken in passing.
+    pub(crate) fn lead(&self, i: usize, r: &[u8], plies: usize, beside: bool, path: &mut Vec<Position>) -> Option<Position> {
+        path.clear();
+        let pos = &self.positions[i].1;
+        if connect(pos, r, plies, beside, false, path) {
+            return Some(*pos);
+        }
+        if !self.breaks.contains(&i) || pos.ep != NO_SQ {
+            return None;
+        }
+        let rank = if pos.stm == WHITE { 5 } else { 2 };
+        (0..8).map(|file| rank * 8 + file).find_map(|sq| {
+            let pos = pos.with_passant(sq)?;
+            connect(&pos, r, plies, beside, false, path).then_some(pos)
+        })
     }
 
     /// Puts into `keys` the hashes of the positions before number `at`, as
@@ -206,7 +242,7 @@ impl Line {
         let mut path = Vec::new();
         for steps in 1..=SIBLING_STEPS {
             let Some(Ok(from)) = ply(r).checked_sub(steps as u16).map(find) else { continue };
-            if connect(&self.positions[from].1, r, steps, true, false, &mut path) {
+            if self.lead(from, r, steps, true, &mut path).is_some() {
                 self.keys_before(from + 1, &mut keys);
                 let pos = path.pop().unwrap();
                 keys.extend(path.iter().map(|p| p.hash));

@@ -33,6 +33,11 @@ searches evaluated in the games before and that no game went to. Its first
 record carries bit 3 of byte 27 without bit 2; `leaf_start` in `train.py`
 finds it. All its records are trained on like any others.
 
+Every record names the castling rights in bits 4 to 7 of byte 27. Files older
+than 2026-12-25 have 0 there; `MoruMori-1 rights IN.bin OUT.bin` plays their
+games again and writes them with the rights (a million records a second and
+core, more or less). It takes files of games only, never shuffled ones.
+
 `train/train.py` fits the network on an NVIDIA graphics card (it needs CUDA;
 several million positions a second), writes it in the engine's integer format and then checks that the
 engine reproduces the trainer's integer arithmetic exactly on sample

@@ -83,7 +83,8 @@ pub fn is_leaf_start(r: &[u8]) -> bool {
 ///           Without bit 2: the leaf that this game began at (`leafstart`)
 ///           bits 4 to 7: the castling rights (`Position::castling`), each
 ///           with the outermost rook of its side; no network reads them.
-///           0 in files older than 2026-12-25, whatever the rights were.
+///           0 in files older than 2026-12-25, whatever the rights were:
+///           `rights` writes such a file anew with them.
 ///           The trainer clears them and uses bit 4 itself; relabel and
 ///           `scripts/volunteer.sh check` read them
 ///   28, 29  White king square, Black king square
@@ -1140,7 +1141,7 @@ fn report(totals: &Totals, start: std::time::Instant) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Plays games until `n` were kept, with the hand-written evaluation.
@@ -1157,6 +1158,30 @@ mod tests {
                 }
             }
             (out, spent)
+        };
+        std::thread::Builder::new().stack_size(32 << 20).spawn(play).unwrap().join().unwrap()
+    }
+
+    /// The records of some games, with positions beside them.
+    pub(crate) fn file_of_games() -> Vec<u8> {
+        let cfg = Config { nodes: 300, thin: 3, thin_nodes: 100, siblings: [600; 3], sibling_nodes: 150, ..Config::default() };
+        games(30, 19, cfg).0.into_iter().flat_map(|(records, _)| records).collect()
+    }
+
+    /// The same, with every second game from a leaf of our search.
+    pub(crate) fn leaf_games() -> Vec<u8> {
+        crate::tests::init();
+        let play = || {
+            let cfg = Config { nodes: 300, leaf_start: 2, siblings: [600; 3], sibling_nodes: 150, win_score: 600, ..Config::default() };
+            let (mut worker, mut rng, mut data) = (Worker::new(0, Shared::new(8, 1)), Rng(23), Vec::new());
+            worker.lot.start(3);
+            for n in 0..60 {
+                let (mut records, mut moves, mut spent) = (Vec::new(), Vec::new(), Spent::new());
+                if play_game(&mut worker, &mut rng, &cfg, n % 2 == 1, &mut records, &mut moves, &mut spent).is_some() {
+                    data.extend_from_slice(&records);
+                }
+            }
+            data
         };
         std::thread::Builder::new().stack_size(32 << 20).spawn(play).unwrap().join().unwrap()
     }

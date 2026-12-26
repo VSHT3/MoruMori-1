@@ -29,6 +29,8 @@ mod position;
 #[cfg(not(single))]
 mod relabel;
 mod review;
+#[cfg(not(single))]
+mod rights;
 mod search;
 #[cfg(single)]
 mod single;
@@ -108,6 +110,8 @@ fn run_command() {
         Some("openings2") => datagen::openings2(&args[1..]),
         #[cfg(not(single))]
         Some("relabel") => relabel::run(&args[1..]),
+        #[cfg(not(single))]
+        Some("rights") => rights::run(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {
                 eprintln!("{e}");

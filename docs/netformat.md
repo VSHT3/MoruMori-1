@@ -120,9 +120,10 @@ centipawn per unit; the high 16 bits of word 3 hold the first layer's
 width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
 follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
 `HIDDEN`; bit 8 of word 13 is set if pawn-pair rows follow the threat rows,
-bits 9-11 are their rank distance R, 0 meaning 5; bit 14: two whole networks
-of one shape stand in the file, the first for up to 21 men, the second for 22
-and more), then: input weights
+bits 9-11 are their rank distance R, 0 meaning 5; several whole
+networks of one shape may stand in the file one behind the other, for few men first: bits
+16-20, 21-25 and 26-30 of word 13 of the first header are the least men of the
+second, third and fourth, 0 for none), then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases

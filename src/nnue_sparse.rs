@@ -1665,7 +1665,7 @@ mod neon {
 /// testing the bookkeeping.
 #[cfg(test)]
 pub fn random_network(seed: u64) -> Box<super::Network> {
-    let bytes: Vec<u8> = (0..super::PARTS as u64).flat_map(|i| random_file(seed + i, i + 1 < super::PARTS as u64)).collect();
+    let bytes: Vec<u8> = (0..super::PARTS as u64).flat_map(|i| random_file(seed + i, if i == 0 { super::BORDER_WORD } else { 0 })).collect();
     let mut net = Box::<super::Network>::new_uninit();
     // SAFETY: `write` fills it or fails.
     unsafe {
@@ -1674,9 +1674,9 @@ pub fn random_network(seed: u64) -> Box<super::Network> {
     }
 }
 
-/// The file of such a network; `followed`: the first of two in one file.
+/// The file of such a network, with these borders in its header.
 #[cfg(test)]
-fn random_file(mut seed: u64, followed: bool) -> Vec<u8> {
+fn random_file(mut seed: u64, borders: u32) -> Vec<u8> {
     use super::{HEADER, KING_BUCKETS, MAGIC, VERSION};
     let mut next = move || {
         seed ^= seed << 13;
@@ -1696,7 +1696,7 @@ fn random_file(mut seed: u64, followed: bool) -> Vec<u8> {
     #[cfg(threats)]
     {
         #[cfg(pawn_pairs)]
-        bytes.extend_from_slice(&(super::PAIR_WORD | (followed as u32) << 14).to_le_bytes());
+        bytes.extend_from_slice(&(super::PAIR_WORD | borders).to_le_bytes());
         #[cfg(not(pawn_pairs))]
         bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
         let width = if THREAT_HIDDEN == HIDDEN { 0 } else { THREAT_HIDDEN as u32 };

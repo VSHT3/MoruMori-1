@@ -23,7 +23,7 @@
 //! `integer_eval_sparse` in train/train.py reproduces.
 
 pub use super::L1;
-use super::{HIDDEN, INPUT_BUCKETS, Network};
+use super::{HIDDEN, INPUT_BUCKETS, Part};
 #[cfg(not(avx512))]
 use super::Weight;
 #[cfg(threats)]
@@ -172,7 +172,7 @@ pub fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
 /// bits), then each bucket's layers: first-layer weights output by output,
 /// biases (32 bits), second layer the same, last-layer weights (16 bits) and
 /// bias (32 bits). `out_scale` is header word 12.
-pub fn fill(net: &mut Network, body: &[u8], out_scale: u32) -> Result<(), String> {
+pub(super) fn fill(net: &mut Part, body: &[u8], out_scale: u32) -> Result<(), String> {
     if !(1..=1 << 22).contains(&out_scale) {
         return Err(format!("network output scale {out_scale} out of range"));
     }
@@ -1664,7 +1664,14 @@ mod neon {
 /// A network of random weights in the ranges a trained one uses, for
 /// testing the bookkeeping.
 #[cfg(test)]
-pub fn random_network(mut seed: u64) -> Box<Network> {
+pub fn random_network(seed: u64) -> Box<super::Network> {
+    let bytes: Vec<u8> = (0..super::PARTS as u64).flat_map(|i| random_file(seed + i, i + 1 < super::PARTS as u64)).collect();
+    super::whole(&bytes).unwrap()
+}
+
+/// The file of such a network; `followed`: the first of two in one file.
+#[cfg(test)]
+fn random_file(mut seed: u64, followed: bool) -> Vec<u8> {
     use super::{HEADER, KING_BUCKETS, MAGIC, VERSION};
     let mut next = move || {
         seed ^= seed << 13;
@@ -1684,7 +1691,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     #[cfg(threats)]
     {
         #[cfg(pawn_pairs)]
-        bytes.extend_from_slice(&super::PAIR_WORD.to_le_bytes());
+        bytes.extend_from_slice(&(super::PAIR_WORD | (followed as u32) << 14).to_le_bytes());
         #[cfg(not(pawn_pairs))]
         bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
         let width = if THREAT_HIDDEN == HIDDEN { 0 } else { THREAT_HIDDEN as u32 };
@@ -1713,7 +1720,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     for _ in 0..crate::pawn_pairs::FEATURES * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
     }
-    super::parse(&bytes).unwrap()
+    bytes
 }
 
 #[cfg(test)]

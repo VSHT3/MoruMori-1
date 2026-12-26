@@ -135,7 +135,7 @@ impl Ply {
 /// Pawn-pair rows (`pairs`) are made up the same way when the file has none
 /// in a build with `--features pawn-pairs` (`MORUMORI_PAIR_ROWS=zero` for
 /// zeros), whether or not the threat rows are.
-pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs)] pairs: Option<&[u8]>) -> Result<(), String> {
+pub(super) fn fill_rows(net: &mut Part, rows: Option<&[u8]>, #[cfg(pawn_pairs)] pairs: Option<&[u8]>) -> Result<(), String> {
     #[cfg(feature = "threats")]
     let made_up;
     let rows = match rows {
@@ -357,7 +357,7 @@ type Rows = [MaybeUninit<*const i8>];
 /// new lengths.
 #[inline(always)]
 fn differences(
-    net: &Network,
+    net: &Part,
     persp: usize,
     v: View,
     (was, now): (&[u8; 64], &[u8; 64]),
@@ -382,7 +382,7 @@ fn differences(
 /// Bring the cached piece-only accumulator `c` of the view `v` of `persp` in
 /// line with `board`.
 #[inline(always)]
-fn sync(net: &Network, c: &mut Cached, board: &[u8; 64], persp: usize, v: View) {
+fn sync(net: &Part, c: &mut Cached, board: &[u8; 64], persp: usize, v: View) {
     let mut add = [MaybeUninit::uninit(); PIECES + 1];
     let mut sub = [MaybeUninit::uninit(); PIECES + 1];
     let (na, ns) = differences(net, persp, v, (&c.board, board), (&mut add, 0), (&mut sub, 0));
@@ -395,7 +395,7 @@ fn sync(net: &Network, c: &mut Cached, board: &[u8; 64], persp: usize, v: View) 
 }
 
 /// Rebuild one view of `pos`: the cached piece part plus every threat.
-pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
+pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
     let v = view(persp, pos.king_sq(persp));
     let c = &mut cache[v.slot(persp)];
     sync(net, c, &pos.board, persp, v);
@@ -430,7 +430,7 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
 /// line as a whole, is left as it is: the rows it lacks go into the lists.
 #[inline(never)]
 fn rebucket(
-    net: &Network,
+    net: &Part,
     cache: &mut [Cached],
     out: &mut [i16; HIDDEN],
     src: &[i16; HIDDEN],
@@ -457,14 +457,14 @@ fn rebucket(
 }
 
 #[inline(always)]
-fn threat_row(net: &Network, f: usize) -> *const i8 {
+fn threat_row(net: &Part, f: usize) -> *const i8 {
     debug_assert!(f < threats::ROWS);
     unsafe { net.threat_weights.get_unchecked(f).as_ptr() }
 }
 
 #[cfg(pawn_pairs)]
 #[inline(always)]
-fn pair_row(net: &Network, f: usize) -> *const i8 {
+fn pair_row(net: &Part, f: usize) -> *const i8 {
     debug_assert!(f < pawn_pairs::FEATURES);
     unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
 }
@@ -526,9 +526,9 @@ impl Accumulators {
     /// of the result. Both views together turn the move's changes into rows
     /// in one pass.
     #[inline(always)]
-    fn step<const N: usize>(&mut self, net: &Network, ply: usize, persps: [usize; N], mut fuse: Option<(&mut sparse::Input, usize)>) {
+    fn step<const N: usize>(&mut self, net: &Part, ply: usize, persps: [usize; N], mut fuse: Option<(&mut sparse::Input, usize)>) {
         let Accumulators { stack, cache, part, .. } = self;
-        let cache = &mut cache[*part..];
+        let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
         let (before, e) = (&before[ply - 1], &mut after[0]);
         e.th.find_changes();
@@ -629,7 +629,7 @@ impl Accumulators {
     /// other line through the same king move, since a search passes many plies
     /// without evaluating them (the hash table has their scores).
     #[inline(always)]
-    fn computed_from(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize) -> usize {
+    fn computed_from(&mut self, net: &Part, pos: &Position, ply: usize, persp: usize) -> usize {
         let mut j = ply;
         loop {
             let e = &self.stack[j];
@@ -648,7 +648,7 @@ impl Accumulators {
     /// moves between them taken back.
     #[cold]
     #[inline(never)]
-    fn rebuild(&mut self, net: &Network, pos: &Position, ply: usize, at: usize, persp: usize) {
+    fn rebuild(&mut self, net: &Part, pos: &Position, ply: usize, at: usize, persp: usize) {
         count!(REFRESHES, 1);
         // Only the pieces and the board are taken back, all that is read.
         let mut pos = *pos;
@@ -667,15 +667,15 @@ impl Accumulators {
             }
         }
         let e = &mut self.stack[at];
-        refresh(net, &mut self.cache[self.part..], &mut e.vals[persp], &pos, persp);
+        refresh(net, &mut self.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[persp], &pos, persp);
         e.computed[persp] = true;
     }
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
-        let (net, part) = choose(net, pos.occ().count_ones());
-        self.part = part;
+        self.part = net.part(pos.occ().count_ones());
+        let net = &net.parts[self.part];
         let mut l1 = sparse::Input::new();
         let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));
         if from[0] == from[1] && from[0] < ply {
@@ -697,7 +697,7 @@ impl Accumulators {
     /// One view's half of `evaluate`, when the two do not go together.
     #[cold]
     #[inline(never)]
-    fn evaluate_view(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize, from: usize, l1: &mut sparse::Input) {
+    fn evaluate_view(&mut self, net: &Part, pos: &Position, ply: usize, persp: usize, from: usize, l1: &mut sparse::Input) {
         if from == ply {
             count!(READY, 1);
             sparse::transform(&self.stack[ply].vals[persp], l1, (persp ^ pos.stm) * (HIDDEN / 2));
@@ -724,7 +724,7 @@ mod tests {
     /// A view's accumulator as plain sums: bias, the piece rows of its
     /// bucket and every threat row (into the first THREAT_HIDDEN values),
     /// with no cache or bookkeeping.
-    fn scratch(net: &Network, pos: &Position, persp: usize) -> Vec<i16> {
+    fn scratch(net: &Part, pos: &Position, persp: usize) -> Vec<i16> {
         let v = view(persp, pos.king_sq(persp));
         let mut acc = net.ft_bias.to_vec();
         let mut occ = pos.occ();
@@ -818,7 +818,7 @@ mod tests {
                     assert_eq!(acc.evaluate(&net, &pos, ply), evaluate_fresh(&net, &pos), "{}", pos.fen());
                     for persp in [WHITE, BLACK] {
                         let got = acc.vals(ply, persp).unwrap();
-                        assert!(got[..] == scratch(&net, &pos, persp)[..], "view {persp} at {}", pos.fen());
+                        assert!(got[..] == scratch(&net.parts[net.part(pos.occ().count_ones())], &pos, persp)[..], "view {persp} at {}", pos.fen());
                     }
                     checked += 1;
                 }

@@ -75,6 +75,10 @@ fn free_road(pos: &Position, side: usize, to: usize, attacked: u64) -> bool {
 
 /// Stack slots before ply 0, so look-backs never go out of bounds.
 const SS: usize = 5;
+/// How near the window an evaluation has to be, in centipawns, for the second
+/// network to be asked as well: in quiescence, and above it.
+const NEAR_QS: i32 = 25;
+const NEAR: i32 = 45;
 const PV_W: usize = MAX_PLY + 1;
 
 /// Effort a late move is spared before any fact about it is known,
@@ -473,6 +477,8 @@ pub struct Worker {
     hist: Box<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
+    /// Alpha, beta and how near to them the second network is asked as well.
+    window: (i32, i32, i32),
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
     /// Hashes of every position before the current one (game, then search path).
@@ -1179,6 +1185,7 @@ impl Worker {
             hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
+            window: (0, 0, INF),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
@@ -1223,6 +1230,18 @@ impl Worker {
         self.nnue.forget_network();
     }
 
+    /// A network's answer in the size the search expects.
+    #[inline(always)]
+    fn sized(pos: &Position, mut value: i32) -> i32 {
+        let group = (pos.occ().count_ones() as usize - 2) / 4;
+        value = value * (200 * 128 + WORTH_BY_MEN[group.min(7)] * men_share()) / (200 * 128);
+        let seventh = pos.colors[WHITE] & 0xFF << 48 | pos.colors[BLACK] & 0xFF << 8;
+        if pos.pieces[PAWN] & seventh != 0 {
+            value = value * worth_seventh() / 1024;
+        }
+        value.clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
+    }
+
     /// Static evaluation of `pos` (the position at `ply`) for the side to
     /// move: the neural network if one is loaded, otherwise the hand-written
     /// evaluation; a lone king that can be mated has a rule of its own.
@@ -1233,16 +1252,18 @@ impl Worker {
         }
         match self.net {
             Some(net) => {
-                let mut value = self.nnue.evaluate(net, pos, ply);
+                let value = self.nnue.evaluate(net, pos, ply);
                 #[cfg(test)]
                 assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
-                let group = (pos.occ().count_ones() as usize - 2) / 4;
-                value = value * (200 * 128 + WORTH_BY_MEN[group.min(7)] * men_share()) / (200 * 128);
-                let seventh = pos.colors[WHITE] & 0xFF << 48 | pos.colors[BLACK] & 0xFF << 8;
-                if pos.pieces[PAWN] & seventh != 0 {
-                    value = value * worth_seventh() / 1024;
+                let value = Self::sized(pos, value);
+                if nnue::SECOND {
+                    let (alpha, beta, near) = self.window;
+                    let x = self.adjusted(pos, value, self.correction(pos, ply));
+                    if x >= alpha - near && x <= beta + near {
+                        return (value + Self::sized(pos, self.nnue.evaluate_second(net, pos, ply))) / 2;
+                    }
                 }
-                value.clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
+                value
             }
             None => eval::evaluate(pos),
         }
@@ -1509,11 +1530,12 @@ impl Worker {
     /// holds on it. The raw evaluation stays in the table for the search of
     /// that position to find.
     #[inline(always)]
-    fn evaluate_after(&mut self, next: &Position, ply: usize) -> (i32, Option<TTEntry>) {
+    fn evaluate_after(&mut self, next: &Position, ply: usize, alpha: i32, depth: i32) -> (i32, Option<TTEntry>) {
         let entry = self.probe(next, ply + 1);
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
+                self.window = (-alpha - 1, -alpha, if depth <= 2 { NEAR_QS } else { NEAR });
                 let raw = self.evaluate(next, ply + 1);
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
@@ -1640,6 +1662,7 @@ impl Worker {
             self.stack[ply + SS].static_eval = NO_SCORE;
             best = -INF;
         } else {
+            self.window = (alpha, beta, NEAR_QS);
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => self.evaluate(pos, ply),
@@ -1886,6 +1909,7 @@ impl Worker {
             doubt = self.correction(pos, ply).abs();
             self.stack[s].static_eval
         } else {
+            self.window = (alpha, beta, NEAR);
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
@@ -2372,7 +2396,7 @@ impl Worker {
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
-                    let (after, child) = self.evaluate_after(&next, ply);
+                    let (after, child) = self.evaluate_after(&next, ply, alpha, depth);
                     if alpha.abs() < MATE_IN_MAX {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;

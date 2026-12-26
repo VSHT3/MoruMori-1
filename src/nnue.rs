@@ -78,6 +78,9 @@ use threat_acc::refresh;
 
 /// How many networks the file holds (`BORDERS`).
 const PARTS: usize = BORDERS.len() + 1;
+/// A file with one border at one man: its second network does not take over
+/// anywhere, it is asked beside the first (LuckBeta's experiment).
+pub const SECOND: bool = PARTS == 2 && BORDERS[0] == 1;
 /// The borders in the upper half of header word 13, five bits each.
 const BORDER_WORD: u32 = {
     let (mut word, mut i) = (0, 0);
@@ -101,6 +104,10 @@ impl Network {
     /// by the balance of material.)
     #[inline(always)]
     fn part(men: u32) -> usize {
+        // The second network of this experiment is no matter of men.
+        if SECOND {
+            return 0;
+        }
         // One after the other: the compiler leaves nothing of it for one part.
         let (mut part, mut i) = (0, 0);
         while i < BORDERS.len() {
@@ -1008,13 +1015,15 @@ impl Accumulators {
             self.cache_net = net;
         }
         let part = Network::part(pos.occ().count_ones());
-        let cache = &mut self.cache[part * 4 * INPUT_BUCKETS..];
         let e = &mut self.stack[0];
-        for persp in [WHITE, BLACK] {
-            refresh(&net.parts[part], cache, &mut e.vals[2 * part + persp], pos, persp);
-        }
         e.computed = [false; 2 * PARTS];
-        e.computed[2 * part..2 * part + 2].fill(true);
+        for part in if SECOND { 0..PARTS } else { part..part + 1 } {
+            let cache = &mut self.cache[part * 4 * INPUT_BUCKETS..];
+            for persp in [WHITE, BLACK] {
+                refresh(&net.parts[part], cache, &mut e.vals[2 * part + persp], pos, persp);
+            }
+            e.computed[2 * part..2 * part + 2].fill(true);
+        }
         e.refresh = [false; 2];
         e.hand = false;
         #[cfg(threats)]

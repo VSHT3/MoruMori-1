@@ -684,8 +684,19 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        self.answer(net, pos, ply, Network::part(pos.occ().count_ones()))
+    }
+
+    /// The second network's answer (`SECOND`).
+    #[inline(never)]
+    pub fn evaluate_second(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        self.answer(net, pos, ply, PARTS - 1)
+    }
+
+    #[inline(always)]
+    fn answer(&mut self, net: &Network, pos: &Position, ply: usize, part: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
-        self.part = Network::part(pos.occ().count_ones());
+        self.part = part;
         let net = &net.parts[self.part];
         let mut l1 = sparse::Input::new();
         let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));

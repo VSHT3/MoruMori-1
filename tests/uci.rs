@@ -139,8 +139,10 @@ fn no_mate_after_the_fifty_moves() {
 fn networks_replace_each_other() {
     let bundled = concat!(env!("CARGO_MANIFEST_DIR"), "/nets/MoruMori-1.nnue");
     let mut bytes = std::fs::read(bundled).unwrap();
-    let middle = bytes.len() / 4;
-    bytes[middle..middle + 100_000].reverse();
+    // In each half, as a file may hold two networks.
+    for at in [bytes.len() / 4, bytes.len() * 3 / 4] {
+        bytes[at..at + 100_000].reverse();
+    }
     let other = std::env::temp_dir().join(format!("MoruMori-1-test-{}.nnue", std::process::id()));
     std::fs::write(&other, bytes).unwrap();
     let other = other.to_str().unwrap();

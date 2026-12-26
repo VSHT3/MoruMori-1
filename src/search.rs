@@ -596,8 +596,8 @@ fn learn(entry: &mut i16, bonus: i32) {
     let v = *entry as i32;
     let taught = v + b - v * b.abs() / HIST_MAX;
     *entry = if f_u4_last_word() | f_u4_capture_word() != 0 {
-        // The lowest bit says whether the last lesson was praise.
-        (taught.min(HIST_MAX - 1) & !1 | (bonus > 0) as i32) as i16
+        // The lowest bits say that there was a lesson, and whether the last was praise.
+        (taught.min(HIST_MAX - 1) & !3 | if bonus > 0 { PRAISED } else { BLAMED }) as i16
     } else {
         taught as i16
     };
@@ -607,10 +607,10 @@ fn learn(entry: &mut i16, bonus: i32) {
 /// stays, if that is `heard` (`f_u4_last_word`, `f_u4_capture_word`).
 #[inline(always)]
 fn hint(entry: &mut i16, bonus: i32, heard: bool) {
-    let word = *entry & 1;
+    let word = *entry & 3;
     learn(entry, bonus);
     if heard {
-        *entry = *entry & !1 | word;
+        *entry = *entry & !3 | word;
     }
 }
 
@@ -639,17 +639,42 @@ const SWING_MIDDLE: i32 = 66;
 /// Where `Worker::deep_level` begins.
 const DEEP_LEVEL: i32 = 2000;
 
+/// The two lowest bits of an entry whose last lesson was praise, or blame.
+const PRAISED: i32 = 3;
+const BLAMED: i32 = 1;
+
+/// The last lesson that the entry `v` had: praise 1, blame -1, none 0.
+#[inline(always)]
+fn last_word(v: i32) -> i32 {
+    (v & 3 == PRAISED) as i32 - (v & 3 == BLAMED) as i32
+}
+
 /// What the entry `v` of a quiet move's table says with its last lesson heard
-/// once more (`f_u4_last_word`). An empty entry had none.
+/// once more (`f_u4_last_word`). An empty entry had none, nor has one that knows
+/// swings of the evaluation alone.
 #[inline(always)]
 fn with_last_word(v: i32) -> i32 {
-    if f_u4_last_word() == 0 || v == 0 { v } else { v + 2 * LAST_WORD * (v & 1) - LAST_WORD }
+    if f_u4_last_word() == 0 { v } else { v + LAST_WORD * last_word(v) }
 }
 
 /// The same of the captures' table (`f_u4_capture_word`).
 #[inline(always)]
 fn capture_said(v: i32) -> i32 {
-    if f_u4_capture_word() == 0 || v == 0 { v } else { v + 2 * CAPTURE_WORD * (v & 1) - CAPTURE_WORD }
+    if f_u4_capture_word() == 0 { v } else { v + CAPTURE_WORD * last_word(v) }
+}
+
+/// A history entry keeps `part` of `whole`; what its last lesson was stays until
+/// nothing else is left of it.
+#[inline(always)]
+fn wane(entry: &mut i16, part: i32, whole: i32) {
+    let left = (*entry as i32 * part / whole) as i16;
+    *entry = if f_u4_last_word() == 0 {
+        left
+    } else if left.abs() < 8 {
+        0
+    } else {
+        left & !3 | *entry & 3
+    };
 }
 
 /// The weight of each table in a quiet's history, in 1/128: from-to, pawns, and
@@ -1258,6 +1283,15 @@ impl Picker {
                     if !self.asked {
                         w.sh.tt.prefetch(pos.table_key_after(m));
                     }
+                    // What it may lose goes by its own table alone, also where the answers
+                    // order it: by theirs even exchanges came too soon, and hid a mate
+                    // by zugzwang (`f_u4_capture_reply`).
+                    let score = match at {
+                        Some(at) if f_u4_capture_reply() != 0 => {
+                            score + capture_entry(&w.hist.capt, capt_index(pos, at.danger.by_any, m)) - w.capture_history(pos, m, at)
+                        }
+                        _ => score,
+                    };
                     // Captures that lose material wait until after the quiets;
                     // and while something cheaper attacks one of our pieces,
                     // mere exchanges elsewhere wait too: they leave it hanging.
@@ -1624,7 +1658,7 @@ impl Worker {
         // By our counts an entry says less the deeper its last lesson was, so a deep
         // result may correct only twice what a shallow one does (`f_u4_corr_even`).
         let gain = corr_sum_gain();
-        let share = if f_u4_corr_even() != 0 { (12 + depth * 5 / 4) * gain / 56 } else { (depth + 1) * gain / 16 };
+        let share = if f_u4_corr_even() != 0 { (12 + depth * 5 / 4).min(26) * gain / 56 } else { (depth + 1) * gain / 16 };
         let share = share.min(corr_sum_rate());
         let step = diff.clamp(-corr_clip(), corr_clip()) * CORR_GRAIN * share / 256;
         let limit = corr_limit() * CORR_GRAIN;
@@ -3460,9 +3494,7 @@ impl Worker {
         self.null_floor = 0;
         if hist_keep() < 100 {
             for e in &mut self.hist.main {
-                let left = (*e as i32 * hist_keep() / 100) as i16;
-                // (What the last lesson was stays.)
-                *e = if f_u4_last_word() != 0 { left & !1 | *e & 1 } else { left };
+                wane(e, hist_keep(), 100);
             }
         }
         self.net = self.sh.network(self.id);
@@ -3976,6 +4008,14 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     use super::*;
+
+    /// An entry tells praise from blame from no lesson at all, whatever its size and sign.
+    #[test]
+    fn an_entry_without_a_lesson_has_no_last_word() {
+        for v in (-16384..16384).step_by(4) {
+            assert_eq!([v, v | BLAMED, v | PRAISED].map(last_word), [0, -1, 1], "{v}");
+        }
+    }
 
     /// The search that confirms a null-move cut is not answered by the bound
     /// that a pass left in the hash table. In these squeezes passing holds and

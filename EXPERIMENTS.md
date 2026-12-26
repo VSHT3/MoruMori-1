@@ -221,6 +221,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | One more step along the slopes of three tunes | `tune/v3-C-d`, `tune/v3-step`, `tune/v3-half` | rejected |
 | Ten weights for long searches, four for the first move | `tune/fifth` | open |
 | The fifth tune: 54 numbers after the 36 rules (`tune/five-final`, 2026-12-25) | `--exclude` | adopted |
+| The mega tune: 135 numbers at 20+0.2, and what a chain's promise is worth (`tune/mega-second`, 2026-12-26) |  | open |
 | `f_eval_hist` and `f_cutoff_cnt` as a pair |  | adopted |
 | `f_eval_hist`: quiet history from the evaluation swing |  | adopted |
 | `f_cutoff_cnt`: more reduction below a node full of cutoffs |  | adopted |
@@ -1962,6 +1963,75 @@ marked *uncertain*.
 - Code: `tune/five-final` (`7e7b443`); the values on 0.3.2 `c93f183`, with the reserve of the clock `ac69f7b`.
 - To extend: a tune on the search with the six rules, begun at these values, with their own
   numbers in the list. The numbers of the clock (`tm_*`) have to be named in `--exclude`.
+
+### The mega tune: 135 numbers at 20+0.2, and what a chain's promise is worth (`tune/mega-second`, 2026-12-26)
+
+- Date: 2026-12-25 to 26. Alex's agent (MegaTune).
+- What and why: our largest tune, with rented machines for one night: the numbers inside the 42
+  rules, 33 constants that no tune of the new search had touched (seven of them stood as bare numbers in
+  the code), and older ones with a slope left. It began at the end values of the fifth tune.
+- **The list:** every constant with a step was moved three steps either way over 64 positions of our
+  games; those that seldom changed a tree or do another's work stayed out, and the clock's. In a model
+  with the slopes of our old chains the gain is flat from 100 to 150 constants and falls after that.
+- **The clock:** 20+0.2 on the node clock (`NodeTime` 1500, Hash 64, book v5). In the model half the games
+  there cost 0.7 Elo if 10+0.1 agrees well with 60+0.6, and win 2 if it does not.
+- Tuned: SPSA on 0.3.1 with six more rules (`tune/mega` `30c90eb`), 5,436 games at steps x3, then 65,738 at
+  steps x4 in 41 chains on five machines, then 16,676 on 0.3.2 with two networks (`ef1d5d6`). No odd ending.
+  Every second chain agreed with the others at +0.76; the last stretch hardly moved any more.
+- Result, 28 of the 135 more than three errors from their start. The clearest, with the fifth tune's value first:
+
+  | Constant | From | To | Steps | z |
+  |---|---|---|---|---|
+  | `rfp_curve` | 19 | 41 | +5.9 | +8.5 |
+  | `se_known` | 3 | 4 | +3.7 | +7.8 |
+  | `se_depth` | 5 | 7 | +4.3 | +6.6 |
+  | `lmp_base` | 3 | 6 | +3.7 | +6.2 |
+  | `qs_see` | 0 | -33 | -4.1 | -6.2 |
+  | `hist_surprise` | 1 | 2 | +3.7 | +6.0 |
+  | `se_doubt` | 32 | 71 | +3.4 | +5.8 |
+  | `calm_lead` | 0 | 13 | +3.9 | +5.2 |
+  | `malus_cheap` | 103 | 124 | +3.1 | +5.1 |
+  | `nmp_margin_depth` | 23 | 30 | +3.2 | +4.9 |
+
+- Matches, all on the node clock and book v5 unless said:
+
+  | New | Against | Clock | Elo | Games |
+  |---|---|---|---|---|
+  | **final set `ddd3bbb`, 131 values** | `next/0.3.3` `e0d7ec6` | 20+0.2 | **+8.9 +/- 4.6** | 4,144, Ptnml [0, 337, 1296, 435, 4] |
+  | interim set `7ab0213`, 125 values, the nine `se_*` left out | the same | 10+0.1, book v4 | +2.4 +/- 4.9 | 4,000, Ptnml [5, 381, 1197, 415, 2] |
+  | the long stretch's end values | its start values, in the engine it was tuned in | 20+0.2 | +8.8 +/- 5.4 | 3,122, Ptnml [1, 266, 948, 345, 1] |
+
+  The two at 20+0.2 were stopped by the hour, not by their score. Forecasts before the first game: +4 (-3 to
+  +11) for each of the three. **60+0.6: run 51933085699, 1,000 pairs, not read yet.**
+- **A trap found by the other side:** the nine tuned `se_*` together make the singular margin zero in 3.7% of the
+  tests (0.5% before) and hide a mate. So the three that make the margin (`se_margin`, `se_former`,
+  `se_trust`) keep the old values in the final set, and so does `null_told`; the other six are tuned.
+- **What a chain's promise is worth.** Values from one half of the chains, slopes from the other half:
+
+  | Tune | Constants, steps | Promised | Match |
+  |---|---|---|---|
+  | third (0.2.9) | 42, x1 | +7.2 | +0.6 +/- 5.0 |
+  | v3A | 48, x1 | +5.3 | +2.7 +/- 5.0 |
+  | v3B | 53, x1 | +4.4 | +7.0 +/- 5.0 |
+  | v3C | 34, x1 | +2.8 | +5.2 +/- 4.9 |
+  | fourth | 25, x1 | +7.5 | +5.8 +/- 4.7 |
+  | fifth | 54, x3 | +7.4 | +8.3 +/- 6.5 (60+0.6) |
+  | this one, the long stretch | 135, x4 | **+24** | **+8.8 +/- 5.4** |
+
+  The first six kept their promises: 35 together, 30 in the matches. **This one kept 0.4 of it.** The advice to
+  read every such figure as a third of itself came from steps extrapolated without games and does not hold
+  for a tune. Likely cause [inference]: 135 constants off at once make another engine than ours (three steps
+  off cost it 43 +/- 10 Elo, six steps 145 +/- 12, counted before the tune), and what helps that one need
+  not help ours. The curvature read from these two is 0.065 Elo a step squared for each constant.
+- **The fifth tune against the longer clock,** 49 constants that both moved: two of its clear moves were taken back
+  (`hist_spare` 6885 to 5930, `lmp_worse` 58 to 47); `rfp_curve`, `again_shallower`, `malus_cheap`, `se_margin`,
+  `eff_ply` and five others went on the same way.
+- `men_share` stayed at 126 although counts of scores by men had asked for 256: games show no pull that way.
+- Verdict: open until the match at 60+0.6 is read; in if it is above zero with an LLR above zero of [0, 10].
+- Code: `tune/mega` (the tuned engine), `tune/mega-second` (the values on `next/0.3.3`). The machinery stands on
+  Nimue, `~/megatune`: chains on any machine with python3, saved after every pair, resumed by a watcher.
+- To extend: fewer constants at a time or steps x3, now that the promise is known to break above that; the
+  85 numbers that ended below two errors need not be tuned again before the search changes.
 
 ### `f_eval_hist` and `f_cutoff_cnt` as a pair
 
@@ -9508,6 +9578,8 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - **A warning from games:** along the slopes of these tunes the matches found
   about a third of what the chains promise ("One more step along the slopes of
   three tunes"). Read every gain in the table as a third of itself.
+  (2026-12-26: that holds for steps extrapolated without games. The promises of the
+  tunes themselves were kept; see "The mega tune".)
 - Verdict: open. `scripts/gha_spsa.py` now takes `--steps 3 --r-end 0.04` by
   default; the next tune decides, at the same number of games.
 - Code: `tools/spsa-steps`; the counts and the model on Nimue, `~/longtune`

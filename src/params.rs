@@ -479,7 +479,7 @@ params! {
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
     // What castling is worth beside the network, which does not see the rights.
-    f_t5_rights = 0, 0, 1;
+    f_t5_rights = 1, 0, 1;
 }
 
 #[cfg(feature = "tune")]

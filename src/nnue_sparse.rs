@@ -939,11 +939,15 @@ mod avx2 {
     }
 
     /// The second half of `update_transform_split`, `out` holding the first.
+    ///
+    /// 64 values at a time, in four registers: the large tiles of `span` pay
+    /// where many threat rows pass, here a move adds and takes away two to
+    /// four piece rows. Measured 0.8% faster than 128 values on a Zen 3.
     #[cfg(threats)]
     #[inline(always)]
     unsafe fn second_half(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8], l1: &mut Input, base: usize) {
         const H: usize = HIDDEN / 2;
-        const T: usize = if H % 192 == 0 { 192 } else if H % 128 == 0 { 128 } else { 64 };
+        const T: usize = 64;
         const R: usize = T / 16;
         unsafe {
             let zero = _mm256_setzero_si256();

@@ -76,11 +76,17 @@ pub use threat_acc::print_stats;
 #[cfg(threats)]
 use threat_acc::refresh;
 
-/// How many networks the file holds: with two, the first is asked about boards
-/// with fewer than `MANY` men, the second about the others.
-const PARTS: usize = if cfg!(two_nets) { 2 } else { 1 };
-#[cfg(two_nets)]
-pub(crate) const MANY: u32 = 22;
+/// How many networks the file holds (`BORDERS`).
+const PARTS: usize = BORDERS.len() + 1;
+/// The borders in the upper half of header word 13, five bits each.
+const BORDER_WORD: u32 = {
+    let (mut word, mut i) = (0, 0);
+    while i < BORDERS.len() {
+        word |= BORDERS[i] << (16 + 5 * i);
+        i += 1;
+    }
+    word
+};
 
 /// What a file holds.
 #[repr(transparent)]
@@ -91,14 +97,14 @@ pub struct Network {
 impl Network {
     /// The part asked about a board with `men`.
     #[inline(always)]
-    fn part(&self, men: u32) -> usize {
-        #[cfg(two_nets)]
-        return (men >= MANY) as usize;
-        #[cfg(not(two_nets))]
-        {
-            let _ = men;
-            0
+    fn part(men: u32) -> usize {
+        // One after the other: the compiler leaves nothing of it for one part.
+        let (mut part, mut i) = (0, 0);
+        while i < BORDERS.len() {
+            part += (men >= BORDERS[i]) as usize;
+            i += 1;
         }
+        part
     }
 }
 
@@ -213,9 +219,9 @@ fn parse(bytes: &[u8]) -> Result<Box<Part>, String> {
     let body = &bytes[HEADER..];
     // Header word 13: the threat inputs whose rows follow the rest (format 3),
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
-    // distance; bit 14 is for `whole`.
+    // distance; the upper half is for `write`.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if (word(13) >> 12) & if PARTS > 1 { !4 } else { !0 } != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    if word(13) >> 12 & 15 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -471,13 +477,15 @@ pub fn load(bytes: &[u8]) -> Result<(), String> {
 /// # Safety
 /// `net` has room for a network.
 unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
-    // Only the first header says that another network follows.
-    if PARTS > 1 && (bytes.len() < HEADER || bytes[57] & 1 << 6 == 0) {
-        return Err("this build reads two networks in one file".into());
-    }
     let size = bytes.len() / PARTS;
     for i in 0..PARTS {
-        let part = parse(&bytes[i * size..(i + 1) * size])?;
+        let bytes = &bytes[i * size..(i + 1) * size];
+        // The first header has the borders, the others stand as they were.
+        let borders = bytes.get(56..60).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) >> 16 << 16);
+        if borders != if i == 0 { BORDER_WORD } else { 0 } {
+            return Err(format!("this build reads {PARTS} network(s) with borders at {BORDERS:?} men"));
+        }
+        let part = parse(bytes)?;
         // SAFETY: a `Network` is its parts, and each is written whole.
         unsafe { net.cast::<Part>().add(i).copy_from_nonoverlapping(&raw const *part, 1) };
     }
@@ -990,7 +998,7 @@ impl Accumulators {
             }
             self.cache_net = net;
         }
-        let part = net.part(pos.occ().count_ones());
+        let part = Network::part(pos.occ().count_ones());
         let cache = &mut self.cache[part * 4 * INPUT_BUCKETS..];
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {

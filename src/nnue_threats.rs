@@ -501,8 +501,7 @@ impl Accumulators {
         }
         // The capture that hands over to the other network: nothing of the
         // accumulators above it can be used below.
-        #[cfg(two_nets)]
-        if prev.occ().count_ones() == MANY && e.n_sub > e.n_add {
+        if PARTS > 1 && e.n_sub > e.n_add && Network::part(prev.occ().count_ones()) != Network::part(prev.occ().count_ones() - 1) {
             e.refresh = [true; 2];
         }
     }
@@ -674,7 +673,7 @@ impl Accumulators {
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
-        self.part = net.part(pos.occ().count_ones());
+        self.part = Network::part(pos.occ().count_ones());
         let net = &net.parts[self.part];
         let mut l1 = sparse::Input::new();
         let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));
@@ -818,7 +817,7 @@ mod tests {
                     assert_eq!(acc.evaluate(&net, &pos, ply), evaluate_fresh(&net, &pos), "{}", pos.fen());
                     for persp in [WHITE, BLACK] {
                         let got = acc.vals(ply, persp).unwrap();
-                        assert!(got[..] == scratch(&net.parts[net.part(pos.occ().count_ones())], &pos, persp)[..], "view {persp} at {}", pos.fen());
+                        assert!(got[..] == scratch(&net.parts[Network::part(pos.occ().count_ones())], &pos, persp)[..], "view {persp} at {}", pos.fen());
                     }
                     checked += 1;
                 }

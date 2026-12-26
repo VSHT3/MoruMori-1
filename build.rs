@@ -43,7 +43,6 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
     println!("cargo::rustc-check-cfg=cfg(passenger)");
-    println!("cargo::rustc-check-cfg=cfg(two_nets)");
     host_without_threads();
     host_without_system();
 
@@ -74,6 +73,7 @@ fn main() {
     // every file written before the word existed.
     let mut threat_hidden = 0;
     let mut l1 = 16;
+    let mut borders = Vec::new();
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
@@ -91,17 +91,26 @@ fn main() {
         pair_ranks = word(13) >> 9 & 7;
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
         assert!(
-            word(13) >> 12 & !4 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
+            word(13) >> 12 & 15 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
             "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11",
             path.display(),
             word(13)
         );
-        // Bit 14 of word 13: two networks of one shape, one behind the other,
-        // the first for up to 21 men, the second for 22 and more.
-        if word(13) >> 14 & 1 == 1 {
-            assert!(threat_set == 2 && bytes.len() % 2 == 0 && bytes[bytes.len() / 2..][..4] == *b"MGNA", "two networks promised, not found");
-            println!("cargo::rustc-cfg=two_nets");
+        // Bits 16 to 30 of word 13: where one network ends and the next begins
+        // when several of one shape stand one behind the other, in men.
+        for at in [16, 21, 26] {
+            match word(13) >> at & 31 {
+                0 => break,
+                men => borders.push(men),
+            }
         }
+        let nets = borders.len() + 1;
+        assert!(
+            nets == 1 || threat_set == 2 && borders.is_sorted_by(|a, b| a < b) && bytes.len() % nets == 0
+                && (0..nets).all(|i| bytes[bytes.len() / nets * i..][..4] == *b"MGNA"),
+            "{} promises networks with borders at {borders:?} men, which are not there",
+            path.display()
+        );
         threat_hidden = word(14);
         assert!(threat_hidden == 0 || threat_set != 0, "{} has a threat row width but no threat rows", path.display());
         let (hidden, inputs, outputs, king) = shape;
@@ -172,6 +181,7 @@ fn main() {
         println!("cargo::rustc-cfg=avx512");
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("arch.rs");
+    let more = borders.len();
     let text = format!(
         "/// Width of each side's accumulator.\n\
          pub const HIDDEN: usize = {hidden};\n\
@@ -181,6 +191,9 @@ fn main() {
          pub const OUTPUT_BUCKETS: usize = {outputs};\n\
          /// King bucket for each square of the queenside half (a1, b1, c1, d1, a2, ...).\n\
          pub const KING_BUCKETS: [u8; 32] = {king:?};\n\
+         /// The least men on the board for the second network of the file, for the\n\
+         /// third and so on; none if it holds one.\n\
+         pub const BORDERS: [u32; {more}] = {borders:?};\n\
          /// Width of the threat rows: they add to the first THREAT_HIDDEN numbers\n\
          /// of each side's accumulator (header word 14; 0 there means HIDDEN).\n\
          #[cfg_attr(not(threats), allow(dead_code))]\n\

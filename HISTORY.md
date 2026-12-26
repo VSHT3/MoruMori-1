@@ -49,7 +49,7 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ## Versions
 
-### 0.3.3 (2026-12-26)
+### 0.3.3 (2026-12-27)
 
 Three networks instead of two: one for boards with 22 men and more, and for emptier
 boards one as long as a queen is there and one when there is none. The one for full

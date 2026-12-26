@@ -163,7 +163,13 @@ the tables under 0.3.2 are still the newest of that kind.
 
     All three with the networks of 0.3.2; the tuned numbers are those of an earlier stage
     of the tune. The count moves by about 10 from run to run. It was made before the new
-    networks and the six rules came in. TODO(zugzwang-win)
+    networks and the six rules came in.
+  - With the new networks, on 57 such puzzles from our own searches: the engine with the six
+    rules solves 44 after 20,000 nodes (without them 41), 47 after 100,000 (50) and all 57
+    after a million.
+  - Still open: in `8/8/p1p5/1p5p/1P5p/8/PPP2K1p/4R1rk w - - 0 1` the engine finds the right
+    move, Rf1, but rarely sees that it wins. With 24 different small searches before it, it
+    saw the win 2 times (5M nodes, one thread); without the six rules, once.
   - In games it is level: node clock 60+0.6, Hash 256, book v5, one network,
     **+1.0 +/- 6.6** (2,000 games, Ptnml [1, 181, 629, 189, 0], run 51873027574, fork).
     The rule before it: in, if it is not worse.

@@ -382,6 +382,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Locked pawns: our evaluation overrates the side ahead (2026-12-24) | `rules/night-two`, `f_locked`, `f_s_locked` | open |
 | The evaluation resized by kind of position (`f_w_pawns`, `f_w_seventh`, `f_w_minors`) | `rules/scales`, `rules/scales-on` | open |
 | The network in Chess960 (`UCI_Chess960`), 2026-12-24 | `feature/chess960` | measured |
+| The search and the second network (`f_n2_even`, `f_n2_node`, `f_n2_leaf`, 2026-12-26) | `rules/two-nets-search`, `exp/two-nets-search-count` | open |
 
 **Training**
 
@@ -6066,6 +6067,44 @@ Architecture and size, output size, quantisation.
   move, line and board checked by python-chess, none wrong.
 - To extend: a share of Fischer-random games with castling in the training
   data (`datagen ... dfrc N` still plays them without).
+
+### The search and the second network (`f_n2_even`, `f_n2_node`, `f_n2_leaf`, 2026-12-26)
+
+- Agent: SearchInventor, Damián's side. Code: `rules/two-nets-search` (f6b7c7d, 1f6eabf, on `next/0.3.3` e0d7ec6, all off, bench
+  1111045); counts `exp/two-nets-search-count` (`n2lab`, `n2size`, `n2pairs`). No games.
+- Question: the search was tuned with one network. What does it have to know about the second?
+- Method: nodes drawn by lot from searches of 60,000 nodes of our own positions, judged by a search of 10,000 nodes from the node
+  itself; and positions of our own self-play. Margins 95%, by root or game. The judge has the same two networks.
+- **Reliability: the same.** Distance from the deeper search 102 to 111 points with 18 to 21 men, 93 to 106 with 22 to 25. The border
+  is in the right place, with and without queens. One set of margins fits both.
+- **Size: not the same.** On the same positions the network for few men says as much as the one of 0.3.1, that for many men 1.06 times
+  as much, and `WORTH_BY_MEN` has a step of 5% at the same border. Lead after a trade of two men over the lead before (60 to 400
+  points; 7,400 to 10,500 trades a line, margins 0.01):
+
+  | Men before | Evaluation now | With `f_n2_even` | Score of the search |
+  |---|---|---|---|
+  | 20, 21 | 1.07, 1.05 | 1.05, 1.02 | 1.04 |
+  | **22, 23** | **0.92, 0.92** | **1.00, 1.00** | 1.04 |
+  | 24, 25 | 1.05, 1.04 | 1.03, 1.03 | 1.04, 1.03 |
+
+  Against it: at 60+0.6 the search's score at the root means the same with every number of men, with one network and with two.
+- **The mean of both networks** errs 4 to 6% less on quiet positions with 20 to 23 men. In the tree that counts only near the
+  window: within 24 points of it the wrong side of beta falls from 42.8% to 39.5% (-3.3 +/- 1.0 points, 11,951 cases), farther
+  off by nothing (+0.1 +/- 0.7). So only there both are asked, for 5% of the new evaluations in searches from 20 to 27 men.
+
+  | Switch | Alone at bench | Instructions a node |
+  |---|---|---|
+  | `f_n2_even` | 1170001 | +0.4% |
+  | `f_n2_node`: at the nodes of the main search | 1157250 | +1.2% |
+  | `f_n2_leaf`: in quiescence | 1269828 | +1.6% |
+  | both of these | 1071666 | +3.1% |
+
+- **Dropped by the counts:** depth where the two networks disagree (the difference foretells the error of the evaluation, but not
+  whether four more plies change the side of beta: 5,092 nodes, logistic weight 0.02 +/- 0.18); the other network as a check of
+  reverse futility (1% off the log loss); a choice by material instead of men; a rule for passes after a capture across the border
+  (1.2 +/- 0.6% wrong, after other captures 1.5 +/- 0.4%).
+- Verdict: open. Guesses before any game: `f_n2_even` +2 (-3 to +7), `f_n2_node` and `f_n2_leaf` together +1 (-4 to +5).
+- To extend: a last stage of each network that is taught the mean of both near the border would give this without its price.
 
 ## Training
 

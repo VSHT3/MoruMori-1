@@ -391,6 +391,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 
 | Record | Other names | Verdict |
 |---|---|---|
+| A loss on the difference of two rows of one game beside the ordinary one |  | rejected |
 | Learning rate 4e-3 with cosine schedule |  | adopted |
 | Passes: 16, 24, 32 |  | adopted |
 | The same stage with positions whose best move is a capture kept (`rv768-n`, `--keep-noisy`) |  | rejected |
@@ -467,6 +468,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The last layer tuned by games (`scripts/head.py`, 2026-12-23) | `exp/head-tune` | rejected |
 | A net taught by our own search scores alone (`o768`, 2026-12-22) | `exp/train-evening`, `--teacher` | rejected |
 | A lab in which labels play, and four ways to teach what a small search does not see (2026-12-25) | `exp/credit` | rejected |
+| Learning the difference of two rows and not their level (2026-12-26) |  | rejected |
 | A loss that asks for what lasts through a game: dead in both directions (2026-12-25) |  | rejected |
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
@@ -588,6 +590,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
 | Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25) |  | measured |
+| The game ruler on 36 matches it had not seen (2026-12-26) |  | measured |
 | The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25) |  | measured |
 | Can the same games tell more? |  | measured |
 | Generated rules for late moves: 213 pairs of facts (`rules/three-generated`) |  | rejected |
@@ -6140,6 +6143,7 @@ Recipe, loss, schedule.
 
 | Idea | Result | Verdict |
 |---|---|---|
+| A loss on the difference of two rows of one game beside the ordinary one | 1.5% less error in the difference of two leaves of a tree, 1.6% more in what they share; **-12.2 +/- 7.2** node clock 10+0.1 (2,000 games) | rejected |
 | Result weight (`--wdl`) | 0.1 best up to 70M; 0.25 level at 130M | adopted 0.1 |
 | Learning rate 4e-3 with cosine schedule | about +100 over 1e-3 exponential | adopted |
 | Passes: 16, 24, 32 | more passes helped only at too low a rate | adopted 16 |
@@ -7984,6 +7988,45 @@ Recipe, loss, schedule.
   games against as many old ones at equal steps, which would tell whether the gain of
   a generation lies in the games.
 
+### Learning the difference of two rows and not their level (2026-12-26)
+
+- Date: 2026-12-26. Alex's agent. Own rows, labels and networks only.
+- What and why: of a network's error on the leaves of one search tree, 23% is a
+  shift that all of them share. It never changes a choice inside the tree, yet
+  the training pays for it in full. So two rows of one game, one to three rows
+  apart, went through the trainer side by side, and the squared difference of
+  their two misses (White's view) was added to the loss, which kept its size.
+- **Counted first.** The shared part is alike in every network we looked at,
+  large, small, with and without the newest label: 23% on leaves of a tree; 53,
+  40, 28 and 10% for played rows 1, 2, 3 and 8 apart; 5 to 10% for rows beside a
+  game. On game rows the results confirm the shared part better (slope 1.05 to
+  1.12) than the rest (0.87 to 0.82): it is knowledge and not luck.
+- **Trained:** 768 wide with pawn pairs, 1.24 billion rows in pairs, one look,
+  72,588 steps, the inputs at 1e-3. The control had the same pairs, batches and
+  seeds with today's loss. Percent against it, mean of two seeds:
+
+  | | Weight 1 | Weight 3 |
+  |---|---|---|
+  | leaves of a tree: difference | **-1.5** (-1.4, -1.6) | -0.5 |
+  | leaves of a tree: shared part | +1.6 | +6.1 |
+  | leaves of a tree: level | +0.4 | +3.5 |
+  | pairs of held-out games: difference | -5.6 | -7.5 |
+  | pairs of held-out games: level | -2.3 | +0.1 |
+
+- **Games:** weight 1 over its control **-12.2 +/- 7.2** (2,000 games, node
+  clock 10+0.1, 464-534-1,002, Ptnml [3, 251, 562, 181, 3], both networks brought
+  to one size). The second seed was stopped at its start: it would have needed
+  about +20 to reach the line of +4 for both.
+- **Two rulers had spoken before the first game.** A law from leaves of trees,
+  fitted on 91 older matches (+0.23 Elo for each unit of difference, nothing for
+  the shared part), said +2 to +7. The game ruler said -10.7.
+- Lesson: a better order of the leaves inside a tree does not pay when the
+  judgement of the whole game gets worse. What a tree shares steers the game
+  from move to move.
+- Verdict: rejected, at full shape not tried. Weight 3 is worse on both sides.
+- Code: none in the repository. The pairs are drawn before the rows are mixed,
+  and the trainer deals out pairs in place of rows.
+
 ### A loss that asks for what lasts through a game: dead in both directions (2026-12-25)
 
 - Date: 2026-12-25. Alex's agent. Own rows and networks, no card, no games.
@@ -9249,6 +9292,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 
 | Idea | Result | Verdict |
 |---|---|---|
+| The game ruler on 36 matches it had not seen | 5.1 Elo off within 25 Elo (always 0: 7.4, luck of the matches 3.7), correlation 0.70, 11 of 12 decided matches on the right side | may drop a network from -8 down, may not adopt one |
 | Where the last 41 Elo to the top five sit: our costly mistakes searched again | 0.058 [0.050, 0.066] points a game; about 60% of the excess are moves that 64 times the nodes do not mend | a diagnosis |
 | Opening book v4: one side leads by 40-75 cp | the same gap measured nElo 234 on v4, 204 on v1, 167 on v3 | adopted (`sprt.sh` default) |
 | Does book v4 reward the wrong changes? (131 finished matches, 176,246 pairs, by the opening's distance from level) | openings under 50 cp show 0.94 +/- 0.11 of a match's gain, normalised 1.01 +/- 0.11; those over 95 cp tell the least | measurement: v4 stays |
@@ -10908,6 +10952,44 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   within minutes on short games. The engine of today frees it; older commits
   do not. Give such a match a memory limit.
 - To extend: `pp1024g8es` over `pp1024g8s` on the same ladder.
+
+### The game ruler on 36 matches it had not seen (2026-12-26)
+
+- Date: 2026-12-26. Alex's agent. Own networks and own games only.
+- What and why: may the ruler of the record below stand in for a match? Its law
+  has been fixed since 25 December, 13:13 CET. These are all matches between two
+  single networks of one engine that ended after that, 700 to 4,000 games each.
+  Some forecasts were written before the games, the others were worked out
+  today with the unchanged law, so nothing is fitted to these matches.
+- Measured, in Elo, matches weighed by their margins. "Trees" is the law from
+  leaves of search trees with its weights from 91 older matches:
+
+  | Ruler | Off, all 36 | Off, 35 within 25 | Correlation within 25 | Right side, 12 decided within 25 |
+  |---|---|---|---|---|
+  | always 0 | 14.4 | 7.4 | | |
+  | trees: shared part and difference | 8.7 | 6.9 | 0.43 | 10 |
+  | trees: cost of a wrong choice | 9.2 | 8.9 | 0.39 | 8 |
+  | **game ruler** | **5.5** | **5.1** | **0.70** | **11** |
+  | luck of the matches alone | | 3.7 | | |
+
+- Some of them, foretold and played: `res-h7fate` -78 and -95; four pupils of
+  the newest labels +10.9, +10.5, +9.8, +8.8 and +14.9, +17.7, +9.7, +13.2; the
+  average of three last stages +0.2 and +0.8; `pp1024g8f` +2.6 and +1.0; the
+  loss on differences -10.7 and -12.2. One clear miss: `t2s-o145s1` over
+  `t2s-d145s1` +6.1 and -8.7 +/- 7.3. Different over repeated rows it saw too
+  small: +7.7, +3.3, +3.7 and +7.8, +11.3, +16.2.
+- **Its own error beyond the luck of the matches is about 3.5 Elo** (one standard
+  error), so +/- 7. Many of the matches share a label or a control, so they are
+  fewer than 36 separate proofs.
+- **What it may do:** drop a network from -8 down (two cases, both lost
+  clearly); order siblings before the games (of seven at +8 and more, six played
+  above zero and none clearly below).
+- **What it may not do:** adopt a network. Between -7 and +7 it says "close" and
+  nothing about the side.
+- Not tried: files with several networks, networks of different shape or speed,
+  clocks longer than 10+0.1.
+- Verdict: a measurement. A cheap gate against bad networks, no judge of good
+  ones.
 
 ### The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25)
 

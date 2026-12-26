@@ -16,9 +16,10 @@
 
 /// One, of a share or a centipawn, in the running means.
 const ONE: i64 = 1 << 24;
-/// One of the factors and of the tide.
+/// One of the factors.
 pub const UNIT: i32 = 1024;
 
+// Where the means begin, which is also what they are measured from.
 const LATE: i64 = ONE * 50 / 1000;
 const STRAY: i64 = ONE * 11;
 
@@ -86,4 +87,31 @@ impl Counts {
 mod tests {
     use super::*;
 
+    /// What begins at the usual values and sees them moves nothing.
+    #[test]
+    fn usual_counts_move_nothing() {
+        let mut c = Counts::new();
+        for i in 0..400_000 {
+            c.note_late(i & 1, i / 2 % 20 == 0);
+            c.note_result(if i % 10 == 0 { 110 } else { 0 });
+        }
+        assert!((c.unit - UNIT).abs() < 30, "{}", c.unit);
+        assert!(c.room.iter().all(|r| (r - UNIT).abs() < 60), "{:?}", c.room);
+    }
+
+    /// No count can carry a factor out of its range.
+    #[test]
+    fn no_count_runs_away() {
+        let mut c = Counts::new();
+        for _ in 0..100_000 {
+            c.note_late(0, true);
+            c.note_late(1, false);
+            c.note_result(30_000);
+        }
+        assert_eq!((c.room, c.unit), ([1365, 768], 1536));
+        for _ in 0..100_000 {
+            c.note_result(0);
+        }
+        assert_eq!(c.unit, 640);
+    }
 }

@@ -211,5 +211,4 @@ mod tests {
         // A rook attacks a knight that nothing guards.
         assert_eq!(deed("4k3/7n/8/8/8/8/8/R3K3 w - - 0 1", "a1a7"), STRIKES);
     }
-
 }

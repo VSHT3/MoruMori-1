@@ -7,7 +7,7 @@ nodes), many times slower.
 
 | Script | Makes |
 |---|---|
-| `dos.sh` | `MORUMORI.EXE` for MS-DOS: a 486 with an arithmetic unit or better, 64 MB of memory (it starts with 32 and a swap file, but then hardly moves) |
+| `dos.sh` | `MORUMORI.EXE` for MS-DOS: a 486 with an arithmetic unit or better, 48 MB of memory, 64 with a file of two networks (it starts with less and a swap file, but may then hardly move) |
 | `windows.sh` | `MoruMori-1-win95.exe` for 32-bit Windows from 95 on: only `KERNEL32.DLL` |
 | `cc.sh` | a program for any system with POSIX, big-endian ones too (`CC=...` for a cross compiler) |
 | `translate.sh` | the C alone, for a compiler elsewhere; the others start it |
@@ -25,9 +25,10 @@ Each goes from this repository to one file with the network in it, in
 If one is missing, the script says so and stops.
 
 `MORUMORI play` is a board to play on; without a word after it the program
-speaks UCI. There is one thread, and the hash table has 16 MB unless you say
-otherwise. `host.c` is all that stands between the engine and the system, and
-`wasm-rt.h` the few definitions that the translated C wants.
+speaks UCI. There is one thread, and the hash table has 16 MB, or as much of
+that as there is room for, unless you say otherwise. `host.c` is all that
+stands between the engine and the system, and `wasm-rt.h` the few definitions
+that the translated C wants.
 
 Tried so far, each with the full `bench` and its number the same as everywhere:
 

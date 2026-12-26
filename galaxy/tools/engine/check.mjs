@@ -16,7 +16,8 @@ import { FLAG, OUTCOME, ROOT, UNSCORED, mergeTrace, movesTo, parseTrace } from '
 
 const asset = (name) => new URL(`../../assets/${name}`, import.meta.url);
 const NODES = 120000;
-const DRAWN = 12; // centipawns at most: a draw is worth a little for or against the side that is ahead
+// Centipawns at most (`draw_most` in src/params.rs): a draw is worth a little for or against the side that is ahead.
+const DRAWN = 14;
 // That of the commit the engine is built from, which need not be the newest one of the page.
 const network = new Uint8Array(readFileSync(process.argv[4]));
 const load = (name) => new Engine(new WebAssembly.Module(readFileSync(asset(`engine/${name}.wasm`))), network);

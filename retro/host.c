@@ -18,8 +18,8 @@
 #include "sizes.h" /* of the network file and the engine's function table */
 
 #define NETWORK_FILE "MORUMORI.NNU"
-/* With a hash table of 1 MB; the default one fits into the same. */
-#define LEAST_MEMORY (48u << 20)
+/* With a hash table of 1 MB; the default one wants 16 MB more. */
+#define LEAST_MEMORY (NETWORK_BYTES + (18u << 20))
 
 static w2c_morumori* engine;
 
@@ -458,25 +458,34 @@ static int network_starts(const char* path) {
   return 0;
 }
 
+/* The next bytes of the file, at most `room`; 0 at its end or if there is
+ * none. No room: from the beginning again. */
 u32 w2c_host_network(struct w2c_host* h, u32 to, u32 room) {
   static uint8_t part[16384];
-  u32 done = 4;
+  static u32 left, known;
+  int n;
   (void)h;
-  if (!network_starts(program) && !network_starts(NETWORK_FILE)) return 0;
-  if (room >= NETWORK_BYTES) {
-    copy_in(to, "MGNA", 4);
-    while (done < NETWORK_BYTES) {
-      u32 left = NETWORK_BYTES - done;
-      int n = os_read_network(part, left < sizeof part ? left : sizeof part);
-      if (n <= 0) break;
-      copy_in(to + done, part, n);
-      done += n;
-    }
-  } else {
-    done = NETWORK_BYTES;
+  if (room == 0) {
+    if (left > 0) os_close_network();
+    /* The first four bytes have been read already. */
+    known = network_starts(program) || network_starts(NETWORK_FILE) ? 4 : 0;
+    left = known ? NETWORK_BYTES : 0;
+    return 0;
   }
-  os_close_network();
-  return done;
+  if (left == 0) return 0;
+  if (known > 0) {
+    n = room < known ? room : known;
+    copy_in(to, &"MGNA"[4 - known], n);
+    known -= n;
+  } else {
+    if (room > sizeof part) room = sizeof part;
+    n = os_read_network(part, left < room ? left : room);
+    if (n > 0) copy_in(to, part, n);
+  }
+  if (n <= 0) n = left = 0;
+  left -= n;
+  if (left == 0) os_close_network();
+  return n;
 }
 
 /* -------------------------------------------------------------- the input */

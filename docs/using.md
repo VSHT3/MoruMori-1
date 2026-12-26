@@ -119,5 +119,5 @@ WebAssembly, on one thread, with its own network. It needs Rust and, once,
 cd web/dist && python3 -m http.server
 ```
 
-and open <http://localhost:8000>. The browser loads about 10 MB the first time
+and open <http://localhost:8000>. The browser loads about 20 MB the first time
 and keeps it. Chrome and Firefox from 114 on and Safari from 16.4 on should do.

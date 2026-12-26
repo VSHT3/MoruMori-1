@@ -766,7 +766,8 @@ gained +1 to +13 Elo on top of theirs (Stockfish: 3.5% nps, +1 to +2 at
 LTC). The first network with them, R = 2 on rows 768 wide, was no gain; from
 0.2.9 on the rows are 192 wide, and there R = 5 paid (`EXPERIMENTS.md`).
 
-**The bundled network** is `pp1024g8es`: 1,024 wide, eight king buckets, threat
+**The network of 0.3.1** (since 0.3.2 there are two of the same shape, from a later
+run: `HISTORY.md`) is `pp1024g8es`: 1,024 wide, eight king buckets, threat
 and pawn-pair rows 192 wide, R = 5. It is one network trained from scratch (seed
 1), not an average of several. Seven passes over 7.17 billion positions of our own
 games, 6.72 billion from 0.2.7, 0.2.8 and 0.2.9 and 452 million from 0.3.0, dealt

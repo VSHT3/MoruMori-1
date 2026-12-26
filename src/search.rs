@@ -4814,7 +4814,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                 reduction = (reduction + 1).min(3);
             } else {
                 // (The windows of further lines, `multi_pv`, are not iterations.)
-                if f_r3_stands() | f_r3_stride() != 0 && self.barred.is_empty() {
+                if f_r3_stands() | f_r3_stride() | f_r3_high_ends() | f_r3_stop_high() != 0 && self.barred.is_empty() {
                     self.calm = if self.root_best == first { self.calm + 1 } else { 0 };
                     self.open_above = false;
                 }

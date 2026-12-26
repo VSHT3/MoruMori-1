@@ -370,8 +370,8 @@ fn sync(net: &Network, c: &mut Cached, board: &[u8; 64], persp: usize, v: View) 
 }
 
 /// Rebuild one view of `pos`: the cached piece part plus every threat.
-pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let v = view(persp, pos.king_sq(persp), set_of(pos.occ().count_ones()));
+pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize, set: usize) {
+    let v = view(persp, pos.king_sq(persp), set);
     let c = &mut cache[v.slot(persp)];
     sync(net, c, &pos.board, persp, v);
     let mut active = [0u32; MAX_ACTIVE];
@@ -487,7 +487,11 @@ impl Accumulators {
                 e.th.boards = boards(prev, &e.add[..e.n_add as usize], &e.sub[..e.n_sub as usize]);
             }
         }
-        #[cfg(phase)]
+        #[cfg(phase_root)]
+        {
+            e.th.set = self.set as u8;
+        }
+        #[cfg(all(phase, not(phase_root)))]
         {
             let men = prev.occ().count_ones();
             e.th.set = set_of(men + e.n_add as u32 - e.n_sub as u32) as u8;
@@ -657,8 +661,12 @@ impl Accumulators {
                 pos.board[sq] = piece as u8;
             }
         }
+        #[cfg(phase_root)]
+        let set = self.set;
+        #[cfg(not(phase_root))]
+        let set = set_of(pos.occ().count_ones());
         let e = &mut self.stack[at];
-        refresh(net, &mut self.cache, &mut e.vals[persp], &pos, persp);
+        refresh(net, &mut self.cache, &mut e.vals[persp], &pos, persp, set);
         e.computed[persp] = true;
     }
 

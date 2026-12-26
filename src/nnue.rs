@@ -45,7 +45,8 @@ const HEADER: usize = 64;
 /// Header word 13 of a file with the threat inputs of docs/threats-v2.md.
 const THREAT_SET: u32 = 2;
 /// Bit 12 of header word 13: two sets of piece rows (`MANY`).
-const PHASE_WORD: u32 = (cfg!(phase) as u32) << 12;
+/// Bit 13: the men at the root of the search choose the set for its whole tree.
+const PHASE_WORD: u32 = (cfg!(phase) as u32) << 12 | (cfg!(phase_root) as u32) << 13;
 /// Bit 8 of header word 13: pawn-pair rows follow the threat rows. Bits
 /// 9-11: their rank distance (1-5; 0 means 5, any two ranks of 2-7).
 #[cfg_attr(not(pawn_pairs), allow(dead_code))]
@@ -601,6 +602,9 @@ impl Cached {
 pub struct Accumulators {
     stack: Box<[Entry]>,
     cache: Box<[Cached]>,
+    /// First input bucket of the set of piece rows the root chose.
+    #[cfg(phase_root)]
+    set: usize,
     /// The network the cache was filled from.
     cache_net: *const Network,
 }
@@ -642,8 +646,8 @@ fn add2_sub2(
 /// Bring the cached accumulator for this view's orientation in line with
 /// `pos` and copy it out.
 #[cfg(not(threats))]
-fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let v = view(persp, pos.king_sq(persp), set_of(pos.occ().count_ones()));
+fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize, set: usize) {
+    let v = view(persp, pos.king_sq(persp), set);
     let c = &mut cache[v.slot(persp)];
     // A board has at most 32 pieces, so at most 32 are added and 32 removed.
     let (mut added, mut removed) = ([0usize; 32], [0usize; 32]);
@@ -923,6 +927,8 @@ impl Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
             cache: vec![blank; 4 * INPUT_BUCKETS].into_boxed_slice(),
             cache_net: std::ptr::null(),
+            #[cfg(phase_root)]
+            set: 0,
         }
     }
 
@@ -941,9 +947,14 @@ impl Accumulators {
             self.cache.fill(Cached::empty(net.ft_bias));
             self.cache_net = net;
         }
+        let set = set_of(pos.occ().count_ones());
+        #[cfg(phase_root)]
+        {
+            self.set = set;
+        }
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {
-            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp, set);
         }
         e.computed = [true; 2];
         e.refresh = [false; 2];
@@ -1073,14 +1084,14 @@ impl Accumulators {
                 }
             };
             if incremental {
-                let v = view(persp, pos.king_sq(persp), set_of(pos.occ().count_ones()));
+                let v = view(persp, pos.king_sq(persp), 0);
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
                 self.update_transform(net, ply, persp, v, &mut l1, base);
             } else {
                 let e = &mut self.stack[ply];
-                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp, 0);
                 e.computed[persp] = true;
                 sparse::transform(&e.vals[persp], &mut l1, base);
             }
@@ -1116,14 +1127,14 @@ impl Accumulators {
                 }
             };
             if incremental {
-                let v = view(persp, pos.king_sq(persp), set_of(pos.occ().count_ones()));
+                let v = view(persp, pos.king_sq(persp), 0);
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
                 sum += self.update_activate(net, ply, persp, v, half);
             } else {
                 let e = &mut self.stack[ply];
-                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp, 0);
                 e.computed[persp] = true;
                 sum += activate(&e.vals[persp], half);
             }

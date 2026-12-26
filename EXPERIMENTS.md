@@ -248,6 +248,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Four threads against one (a measurement for CCRL's 4-CPU lists) |  | measured |
 | `f_smp_vote`: threads vote on the move played | `exp/smp` | rejected |
 | What several threads are worth, and what is lost |  | measured |
+| What several threads cost in nodes a second |  | measured |
 | All threads on one search at the root (`exp/team`) | `exp/threads` | rejected |
 | Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
@@ -292,6 +293,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A memory for trades: a seventh correction table by the bare pieces (`count/trade-memory`, 2026-12-26) |  | rejected |
 | What it is worth to be on move, inside the tree (`on_move`, `rules/on-move`, 2026-12-26) | `f_e_tempo` | open |
 | What the memories of quiet moves say (`f_t5_*`, `rules/night-five`, 2026-12-26) |  | open |
+| What castling rights are worth beside the network (`f_t5_rights`, 2026-12-26) | `rules/night-five`, `exp/castle-rows`, `rules/t5-rights` | inconclusive |
 | A lead fades faster where nothing happens (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26) |  | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 
@@ -2623,6 +2625,32 @@ none is left there under its old name.
 - Code: `lab/threads-count` (`MoruMori-1 smp`, `judge`), data on Nimue
   `~/threadlab`.
 
+### What several threads cost in nodes a second
+
+- Date: 2026-12-26 (LeanEight, Alex's side).
+- What and why: does our own code cost nodes a second when several threads search? What they
+  share, and what is lost by it, is the record above.
+- Measured: `next/0.3.3-sum` 4298f28 with three networks, AVX2 build, i5-12600KF, nearly idle,
+  one thread on each fast core, 40 positions of games from an empty table, 2 seconds each,
+  Hash 256, configurations taken in turn.
+
+  | | Nodes a second | Times one thread |
+  |---|---|---|
+  | 1 thread | 2.22M | 1 |
+  | 4 threads | 9.03M | 4.06 +/- 1.7% |
+  | 4 separate processes on the same cores | 7.74M | 3.48 +/- 1.5% |
+
+  - Helpers find evaluations in the shared table, so their nodes are cheaper: 5,830 instructions
+    a node against 6,790 with one thread (i9-13900K, slow cores). Part of them are positions
+    that another thread has had: four times the nodes is not four times the search.
+  - 14 positions, +/- 8 to 12%: 2 threads 1.97, 6 threads 6.4, 8 threads 7.2 (two of them on
+    slow cores), 16 threads 9.5; 4 threads with Hash 1024 4.09.
+  - No false sharing: 0.002 reads a node hit a line that another core had just written.
+  - At a fixed 100 ms a move the last of three helpers searches 0.08 ms after `go`. All have
+    ended 0.45 ms after the answer, which is not on our clock.
+  - 95% of the memory lies on huge pages. Without them 5% slower, with one thread and with four.
+- Verdict: measured, kept as it is. No code changed.
+
 ### All threads on one search at the root (`exp/team`)
 
 - Date: 2026-12-24 (ThreadLab).
@@ -4280,6 +4308,29 @@ none is left there under its old name.
 - Verdict: open, three switches in round five. Guesses +1, +1.5 and +1.
 - Like idea: that praise and blame by pawn structure are not worth the same, Igel.
 - Code: `rules/night-five` (`963318e`); the counting build `count/five-memory`.
+
+### What castling rights are worth beside the network (`f_t5_rights`, 2026-12-26)
+
+- By Alex's agents: the count by PuzzleMind, the switch and the match by LeanEight.
+- What and why: the network of the time saw where king and rooks stand and not the right to
+  castle. In 10.1 million rows of v033 a side with king and rook at home that has lost the right
+  does worse than our search's score says, one that still has it a little better.
+- The switch adds, before the network's answer is scaled, own side minus the other and by wing:
+  short right +4, long +2, short right lost -22, long lost -13. Only with the king on e1 or e8
+  and its rook on the corner. The same boards searched with and without the right (50,000 nodes)
+  gave the size.
+- **Result: +3.6 +/- 4.8** (1018-977-2005, Ptnml [4, 359, 1235, 396, 6], LLR -1.33 of [0, 20]):
+  4,000 games at 10+0.1, node clock, Hash 64, book v4, 7cd648b against f4692cd, no losses on
+  time. Forecast +3 (-2 to +8). Not proven.
+- Cost: 0.16% of the instructions, nothing in the games. The zugzwang mate is seen as before; 11
+  of 12 level endings are the same node for node, in the twelfth a king comes home.
+- A second form, `rules/night-five` 4ac62c1, takes a quarter of the lost right where no queen is
+  on the board (DataInventor: short -40 +/- 2 centipawns with queens, -9 +/- 4 without). It has
+  not had a match.
+- Verdict: not adopted. A network that is given the rights has won since, +5.8 +/- 4.9 over one
+  trained alike without them (`exp/castle-rows` 7942ed6, 4,000 games at 10+0.1). Beside it the
+  constants would count the same thing twice, so they are out of round five.
+- Code: `rules/t5-rights` f4692cd.
 
 ### A lead fades faster where nothing happens (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26)
 

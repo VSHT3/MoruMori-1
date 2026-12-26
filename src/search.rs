@@ -77,8 +77,8 @@ fn free_road(pos: &Position, side: usize, to: usize, attacked: u64) -> bool {
 const SS: usize = 5;
 /// How near the window an evaluation has to be, in centipawns, for the second
 /// network to be asked as well: in quiescence, and above it.
-const NEAR_QS: i32 = 25;
-const NEAR: i32 = 45;
+const NEAR_QS: i32 = 16;
+const NEAR: i32 = 16;
 const PV_W: usize = MAX_PLY + 1;
 
 /// Effort a late move is spared before any fact about it is known,

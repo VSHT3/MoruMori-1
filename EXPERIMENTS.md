@@ -1105,8 +1105,9 @@ marked *uncertain*.
   it is not worse. The match shows no gain in strength.
 - Why it goes in: form and numbers are our own, and in zugzwang it errs in 292 of 1,314
   verdicts, where the mended check of 0.3.2 errs in 643.
-- With the six exact steps of `speed/four` in as well (`next/0.3.3`) the bench is the same,
-  1138798.
+- With the six exact steps of `speed/four` in as well (`next/0.3.3`) it searches the same
+  tree: `scripts/prove.py` finds every line of 941 searches (68 million nodes) equal to
+  `5d3a299`, on ARM and with AVX2 (emulated), and the bench, 1138798.
 - Verdict: adopted for the version after 0.3.2. The old check, its mend and `nmp_min_ply` are gone.
 - To extend: no check at all (`f_null_check` 0, tune build only) against the rule, at the same
   clock and bounds; the switch goes with the answer.

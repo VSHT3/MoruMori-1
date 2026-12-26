@@ -39,9 +39,9 @@ on:
         required: true
         default: top
         type: choice
-        options: [top, a, peers, quanticade]
+        options: [top, a, peers, quanticade, plentychess, reckless, viridithas, obsidian, stormphrax]
       tc:
-        description: Real clock, seconds+increment
+        description: Real clock, seconds+increment or moves/seconds
         required: true
         default: "60+0.6"
       overhead:
@@ -107,7 +107,7 @@ jobs:
           # every one once (scripts/gha_gauntlet.py).
           [[ $GAMES =~ ^[1-9][0-9]*$ ]] && (( GAMES % 4 == 2 )) || { echo "games must be 2, 6, 10, 14, ..."; exit 1; }
           [[ $CAND_BENCH =~ ^[0-9]+$ && $CTRL_BENCH =~ ^[0-9]+$ ]] || { echo "benches must be node counts"; exit 1; }
-          [[ $TC =~ ^[0-9.]+\+[0-9.]+$ ]] || { echo "tc must be seconds+increment"; exit 1; }
+          [[ $TC =~ ^[0-9.]+\+[0-9.]+$ || $TC =~ ^[1-9][0-9]*/[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment or moves/seconds"; exit 1; }
           [[ $OVERHEAD =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "overhead must be a percentage"; exit 1; }
           [[ $THREADS =~ ^[1-9][0-9]*$ && $THREADS -le 512 ]] || { echo "threads must be 1..512"; exit 1; }
           for net in "$CAND_NET" "$CTRL_NET"; do

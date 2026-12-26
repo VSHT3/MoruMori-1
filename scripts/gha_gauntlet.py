@@ -3,7 +3,7 @@
 
   scripts/gha_gauntlet.py dispatch --name NAME --cand REF --cand-bench N \
       [--cand-net URL|FILE|-] [--ctrl v0.2.7] [--ctrl-bench 1094977] \
-      [--ctrl-net -] [--set a|top|peers|quanticade] [--tc 60+0.6] [--overhead 100] [--threads 1] \
+      [--ctrl-net -] [--set top] [--tc 60+0.6] [--overhead 100] [--threads 1] \
       [--games 18] [--shards 20]
   scripts/gha_gauntlet.py combine RUN_ID [RUN_ID ...]
 
@@ -173,6 +173,13 @@ SETS = {
     "peers": ["Quanticade-Phoenix-4.0", "pawnocchio-2.0", "Hobbes-4.0", "Stormphrax-8.0.0",
               "Igel-3.9.0", "Incipit-0.6.0", "Berserk-14", "Halogen-16.0.0"],
     "quanticade": ["Quanticade-Phoenix-4.0"],
+    # One opponent of "top" each, for long clocks: a shard meets its opponents one
+    # after the other, and with all five of them 40/600 does not fit into one job.
+    "plentychess": ["PlentyChess-8.0.0"],
+    "reckless": ["Reckless-0.9.0"],
+    "viridithas": ["Viridithas-20.0.0"],
+    "obsidian": ["Obsidian-16.0"],
+    "stormphrax": ["Stormphrax-8.0.0"],
 }
 # What 0.2.7 measured against set a on the Blitz scale (scripts/gauntlet.sh).
 ANCHOR = {"a": 3654}
@@ -539,7 +546,7 @@ def main():
     d.add_argument("--ctrl-net", default="-")
     d.add_argument("--ctrl-bench", default=1094977, type=int)
     d.add_argument("--set", default="top", choices=sorted(SETS))
-    d.add_argument("--tc", default="60+0.6")
+    d.add_argument("--tc", default="60+0.6", help="seconds+increment, or moves/seconds (40/600: 40 moves in ten minutes, again and again)")
     d.add_argument("--overhead", default=100, type=float, help="percent of its default Move Overhead each engine gets")
     d.add_argument("--threads", default=1, type=int, help="search threads of every engine")
     d.add_argument("--games", default=18, type=int, help="games per (build, opponent) per shard, 2 mod 4")

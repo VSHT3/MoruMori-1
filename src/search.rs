@@ -2601,7 +2601,8 @@ impl Worker {
                     }
                     // Deep nodes: confirm with a real search, null move disabled,
                     // to guard against zugzwang.
-                    let left = left.max(1);
+                    // (`f_w4_null_short` looks less deep after the pass, not here.)
+                    let left = (left + short as i32).max(1);
                     self.nmp_min_ply = ply + 3 * left as usize / 4;
                     let verified = self.search(pos, beta - 1, beta, left, ply, false);
                     self.nmp_min_ply = 0;

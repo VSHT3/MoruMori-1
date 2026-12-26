@@ -480,6 +480,7 @@ params! {
     d_second = 99, 0, 99;
     d_neg = 99, 0, 99;
     d_tall = 0, 0, 2048;
+    d_count_late = 0, 0, 64;
     d_hist_deep = 0, 0, 1;
     d_multi = 1, 0, 1;
     d_mark = 1, 0, 1;

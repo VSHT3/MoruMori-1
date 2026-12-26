@@ -14,8 +14,10 @@ on a console that has been opened for it, or in an emulator (PPSSPP, Azahar).
 
 - **PSP**: copy the folder `MoruMori-1` to `PSP/GAME/` on the memory stick.
   Every model has the room, the first one too: the network is 18 MB, that
-  console leaves 24 MB to a program and lends another 4. It looks at about
-  2,700 positions a second.
+  console leaves 24 MB to a program and lends another 4. Two networks (a file
+  that chooses by the men on the board) need a PSP-2000 or later: for the
+  first model build with a file that holds one (`MORUMORI_BUNDLE`). It looks
+  at about 2,700 positions a second.
 - **3DS**: copy the file to `3ds/` on the SD card. The first model has the room
   as well. About 2,400 positions a second in the emulator, which does not tell
   the faster New 3DS from the old one.

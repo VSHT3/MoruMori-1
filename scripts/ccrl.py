@@ -115,7 +115,8 @@ def verify_elf(binary, build):
 
 def verify_binary(binary, build):
     check(NETWORK.stat().st_size == NETWORK_BYTES, 'Another network: update NETWORK_BYTES (and BENCH)')
-    check(NETWORK.read_bytes() in binary, 'The checked-in network is not embedded')
+    held = binary.count(NETWORK.read_bytes())
+    check(held == 1, f'The checked-in network is in the file {held} times, not once')
     if build in UNIX:
         verify_elf(binary, build)
         return

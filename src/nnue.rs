@@ -76,9 +76,35 @@ pub use threat_acc::print_stats;
 #[cfg(threats)]
 use threat_acc::refresh;
 
+/// How many networks the file holds: with two, the first is asked about boards
+/// with fewer than `MANY` men, the second about the others.
+const PARTS: usize = if cfg!(two_nets) { 2 } else { 1 };
+#[cfg(two_nets)]
+pub(crate) const MANY: u32 = 22;
+
+/// What a file holds.
+#[repr(transparent)]
+pub struct Network {
+    parts: [Part; PARTS],
+}
+
+impl Network {
+    /// The part asked about a board with `men`.
+    #[inline(always)]
+    fn part(&self, men: u32) -> usize {
+        #[cfg(two_nets)]
+        return (men >= MANY) as usize;
+        #[cfg(not(two_nets))]
+        {
+            let _ = men;
+            0
+        }
+    }
+}
+
 #[cfg(not(sparse_net))]
 #[repr(C, align(64))]
-pub struct Network {
+struct Part {
     ft_weights: [[i16; HIDDEN]; INPUT_BUCKETS * 768],
     ft_bias: [i16; HIDDEN],
     /// At most 127 in magnitude, in `qb`-ths.
@@ -94,7 +120,7 @@ pub struct Network {
 /// per piece-count bucket.
 #[cfg(sparse_net)]
 #[repr(C, align(64))]
-pub struct Network {
+struct Part {
     ft_weights: [[i8; HIDDEN]; INPUT_BUCKETS * 768],
     ft_bias: [i16; HIDDEN],
     heads: [sparse::Head; OUTPUT_BUCKETS],
@@ -164,7 +190,7 @@ pub fn network() -> Option<&'static Network> {
     unsafe { NETWORK.load(Relaxed).as_ref() }
 }
 
-fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
+fn parse(bytes: &[u8]) -> Result<Box<Part>, String> {
     if bytes.len() < HEADER || &bytes[0..4] != MAGIC {
         return Err("not a MoruMori-1 network file".into());
     }
@@ -237,9 +263,9 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
     }
     // The struct is plain arrays; any padding stays zero.
-    let layout = std::alloc::Layout::new::<Network>();
+    let layout = std::alloc::Layout::new::<Part>();
     let mut net = unsafe {
-        let p = std::alloc::alloc_zeroed(layout) as *mut Network;
+        let p = std::alloc::alloc_zeroed(layout) as *mut Part;
         if p.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
@@ -258,7 +284,7 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
 
 /// The weights of a format 2 file, in file order.
 #[cfg(not(sparse_net))]
-fn fill(net: &mut Network, body: &[u8], qb: i32) -> Result<(), String> {
+fn fill(net: &mut Part, body: &[u8], qb: i32) -> Result<(), String> {
     if !(1..=1024).contains(&qb) {
         return Err(format!("network output scale {qb} out of range"));
     }
@@ -420,37 +446,39 @@ pub fn load_file(path: &str) -> Result<(), String> {
     load(&std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?)
 }
 
-/// The network for `MANY` men and more, where a file holds two.
-#[cfg(two_nets)]
-static SECOND: std::sync::OnceLock<Box<Network>> = std::sync::OnceLock::new();
-#[cfg(two_nets)]
-pub(crate) const MANY: u32 = 22;
-
-/// The network asked about a board with `men`, and where its part of the
-/// refresh cache begins.
-#[inline(always)]
-fn choose(net: &Network, men: u32) -> (&Network, usize) {
-    #[cfg(two_nets)]
-    if men >= MANY {
-        return (SECOND.get().map_or(net, |n| n), 4 * INPUT_BUCKETS);
-    }
-    let _ = men;
-    (net, 0)
-}
-
 /// The network of a file whose bytes are here already.
 pub fn load(bytes: &[u8]) -> Result<(), String> {
-    #[cfg(two_nets)]
-    {
-        let (few, many) = bytes.split_at(bytes.len() / 2);
-        let mut few = few.to_vec();
-        few[57] &= !(1 << 6);
-        let _ = SECOND.set(parse(many)?);
-        install(parse(&few)?);
-    }
-    #[cfg(not(two_nets))]
-    install(parse(bytes)?);
+    install(whole(bytes)?);
     Ok(())
+}
+
+/// Every part of a file in one piece of memory.
+fn whole(bytes: &[u8]) -> Result<Box<Network>, String> {
+    // Only the first header says that another network follows.
+    #[cfg(two_nets)]
+    let bytes = &{
+        let mut bytes = bytes.to_vec();
+        if bytes.len() < HEADER || bytes[57] & 1 << 6 == 0 {
+            return Err("this build reads two networks in one file".into());
+        }
+        bytes[57] &= !(1 << 6);
+        bytes
+    };
+    let layout = std::alloc::Layout::new::<Network>();
+    // SAFETY: the struct is plain arrays of numbers; zeros are valid, and each
+    // part is written whole.
+    unsafe {
+        let p = std::alloc::alloc_zeroed(layout) as *mut Network;
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        let mut net = Box::from_raw(p);
+        for (i, part) in net.parts.iter_mut().enumerate() {
+            let size = bytes.len() / PARTS;
+            std::ptr::copy_nonoverlapping(&raw const *parse(&bytes[i * size..(i + 1) * size])?, part, 1);
+        }
+        Ok(net)
+    }
 }
 
 /// The bundled network from a file beside the program or packed into it: a
@@ -484,19 +512,24 @@ pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
         }
         Box::from_raw(p)
     };
-    file.read_exact(bytes(&mut net.ft_weights)).map_err(failed)?;
-    let mut rest = vec![0; BODY - std::mem::size_of_val(&net.ft_weights)];
-    file.read_exact(&mut rest).map_err(failed)?;
-    for (d, b) in net.ft_bias.iter_mut().zip(rest.chunks_exact(2)) {
-        *d = i16::from_le_bytes([b[0], b[1]]);
+    for (i, part) in net.parts.iter_mut().enumerate() {
+        if i > 0 {
+            file.read_exact(&mut header).map_err(failed)?;
+        }
+        file.read_exact(bytes(&mut part.ft_weights)).map_err(failed)?;
+        let mut rest = vec![0; BODY - std::mem::size_of_val(&part.ft_weights)];
+        file.read_exact(&mut rest).map_err(failed)?;
+        for (d, b) in part.ft_bias.iter_mut().zip(rest.chunks_exact(2)) {
+            *d = i16::from_le_bytes([b[0], b[1]]);
+        }
+        let mut at = 2 * HIDDEN;
+        for head in part.heads.iter_mut() {
+            sparse::read_head(head, &rest, &mut at);
+        }
+        file.read_exact(bytes(&mut part.threat_weights)).map_err(failed)?;
+        file.read_exact(bytes(&mut part.pair_weights)).map_err(failed)?;
+        part.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
     }
-    let mut at = 2 * HIDDEN;
-    for head in net.heads.iter_mut() {
-        sparse::read_head(head, &rest, &mut at);
-    }
-    file.read_exact(bytes(&mut net.threat_weights)).map_err(failed)?;
-    file.read_exact(bytes(&mut net.pair_weights)).map_err(failed)?;
-    net.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
     install(net);
     Ok(())
 }
@@ -557,7 +590,7 @@ fn feature(persp: usize, v: View, piece: usize, sq: usize) -> usize {
 /// The input weights of one feature. Features are made by `feature` from
 /// pieces and squares of real boards, so the index is always in range.
 #[inline(always)]
-fn row(net: &Network, feature: usize) -> &[Weight; HIDDEN] {
+fn row(net: &Part, feature: usize) -> &[Weight; HIDDEN] {
     debug_assert!(feature < INPUT_BUCKETS * 768);
     unsafe { net.ft_weights.get_unchecked(feature) }
 }
@@ -608,7 +641,7 @@ impl Cached {
 pub struct Accumulators {
     stack: Box<[Entry]>,
     cache: Box<[Cached]>,
-    /// Where the part of the cache of the network asked last begins.
+    /// The part of the network asked last.
     part: usize,
     /// The network the cache was filled from.
     cache_net: *const Network,
@@ -651,7 +684,7 @@ fn add2_sub2(
 /// Bring the cached accumulator for this view's orientation in line with
 /// `pos` and copy it out.
 #[cfg(not(threats))]
-fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
+fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
     let v = view(persp, pos.king_sq(persp));
     let c = &mut cache[v.slot(persp)];
     // A board has at most 32 pieces, so at most 32 are added and 32 removed.
@@ -930,7 +963,7 @@ impl Accumulators {
         let blank = Cached::empty([0; HIDDEN]);
         Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
-            cache: vec![blank; 4 * INPUT_BUCKETS * if cfg!(two_nets) { 2 } else { 1 }].into_boxed_slice(),
+            cache: vec![blank; 4 * INPUT_BUCKETS * PARTS].into_boxed_slice(),
             part: 0,
             cache_net: std::ptr::null(),
         }
@@ -948,15 +981,16 @@ impl Accumulators {
         #[cfg(all(threats, target_feature = "avx2"))]
         let _ = std::ptr::from_ref(net).expose_provenance();
         if !std::ptr::eq(self.cache_net, net) {
-            self.cache.fill(Cached::empty(net.ft_bias));
-            #[cfg(two_nets)]
-            self.cache[4 * INPUT_BUCKETS..].fill(Cached::empty(choose(net, MANY).0.ft_bias));
+            for (cache, part) in self.cache.chunks_exact_mut(4 * INPUT_BUCKETS).zip(&net.parts) {
+                cache.fill(Cached::empty(part.ft_bias));
+            }
             self.cache_net = net;
         }
-        let (net, part) = choose(net, pos.occ().count_ones());
+        let part = net.part(pos.occ().count_ones());
+        let cache = &mut self.cache[part * 4 * INPUT_BUCKETS..];
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {
-            refresh(net, &mut self.cache[part..], &mut e.vals[persp], pos, persp);
+            refresh(&net.parts[part], cache, &mut e.vals[persp], pos, persp);
         }
         e.computed = [true; 2];
         e.refresh = [false; 2];
@@ -1013,7 +1047,7 @@ impl Accumulators {
     }
 
     #[cfg(not(threats))]
-    fn update(&mut self, net: &Network, ply: usize, persp: usize, v: View) {
+    fn update(&mut self, net: &Part, ply: usize, persp: usize, v: View) {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
@@ -1030,7 +1064,7 @@ impl Accumulators {
     /// The last step of `update`, fused with the output layer's sum over the
     /// result for `weights`.
     #[cfg(not(sparse_net))]
-    fn update_activate(&mut self, net: &Network, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
+    fn update_activate(&mut self, net: &Part, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
@@ -1048,7 +1082,7 @@ impl Accumulators {
     /// The last step of `update`, fused with the pairwise products of the
     /// result, which go to `l1` from `base` on (format 3).
     #[cfg(all(sparse_net, not(threats)))]
-    fn update_transform(&mut self, net: &Network, ply: usize, persp: usize, v: View, l1: &mut sparse::Input, base: usize) {
+    fn update_transform(&mut self, net: &Part, ply: usize, persp: usize, v: View, l1: &mut sparse::Input, base: usize) {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
@@ -1066,6 +1100,7 @@ impl Accumulators {
     /// (format 3).
     #[cfg(all(sparse_net, not(threats)))]
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let net = &net.parts[0];
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let mut l1 = sparse::Input::new();
         for persp in [WHITE, BLACK] {
@@ -1106,6 +1141,7 @@ impl Accumulators {
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     #[cfg(not(sparse_net))]
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let net = &net.parts[0];
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let weights = &net.out_weights[bucket];
         let mut sum = 0;

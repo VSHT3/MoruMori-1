@@ -9,9 +9,11 @@
 # Needs Rust with the target: rustup target add wasm32-wasip1
 set -euo pipefail
 
-# origin/main on 2026-12-25: version 0.3.1, whose tag has no engine for browsers
-# yet. The same `bench`, 1213486 nodes, and the same network.
-COMMIT=72f5f52e9477cfd218eb2398ede24b3cfa1f905b
+# The search of version 0.3.2 with the network of 0.3.1, the newest that the page
+# shows: `bench` 1176235 nodes. The engine reads files of its own network's
+# shape, and with several networks borders belong to the shape: when the page
+# shows a version with such a file, this has to be that version.
+COMMIT=2e9c0574d2aae5a6df75a3406ebc581b5c44871e
 
 here=$(cd "$(dirname "$0")" && pwd)
 galaxy=$(cd "$here/../.." && pwd)
@@ -27,7 +29,7 @@ patch -p1 --quiet --force <"$here/trace.patch"
 
 # Twice: `relaxed` has dot products that not every browser knows.
 code() { # name, more target features
-  RUSTFLAGS="-C target-feature=+simd128,+bulk-memory$2 -C strip=symbols" \
+  RUSTFLAGS="-C target-feature=+simd128,+bulk-memory$2 -C strip=symbols --remap-path-prefix=$HOME=~" \
     nice -n 15 cargo build --release -j "$jobs" --features net-apart,trace --target wasm32-wasip1 --target-dir "$work/web"
   mkdir -p "$galaxy/assets/engine"
   cp "$work/web/wasm32-wasip1/release/MoruMori-1.wasm" "$galaxy/assets/engine/$1.wasm"

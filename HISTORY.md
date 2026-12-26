@@ -51,14 +51,50 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ### 0.3.2 (2026-12-26)
 
-Six new rules in the search, 51 of its numbers tuned again, and a clock that is
-planned over the moves that will probably come: 0.3.1 ended its games with time left
-over. The network is the one of 0.3.1. The engine now also runs in a web page and
-inside an app and, so far only in emulators and virtual machines, on some very old
-computers. **The finished
-version is 7.3 +/- 6.5 Elo above 0.3.1 at 60+0.6.** It has not played other engines
-yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
+Two networks instead of one, the first for up to 21 men on the board, the second for
+22 and more; six new rules in the search, 51 of its numbers tuned again, and a clock
+that is planned over the moves that will probably come: 0.3.1 ended its games with
+time left over. The engine now also runs in a web page and inside an app and, so far
+only in emulators and virtual machines, on some very old computers.
 
+**The finished version against 0.3.1 at 60+0.6: TODO(men-final).** The second network
+and a mend came last. Without them, so still with the one network of 0.3.1, this
+version read 7.3 +/- 6.5 Elo above 0.3.1. In that form it also met 16 other engines:
+about 3733 to 3785 on the scale of the CCRL Blitz list, depending on who they are.
+That was no proof of a gain over 0.3.1 against others (+5 +/- 11); the tables are
+below.
+
+- **Two networks, chosen by the number of men** (idea, networks and engine: Alexander's
+  side). A network has room for only so much, and the opening, the middle of the game
+  and the endgame compete for it. So the file now holds two, each of the size and form
+  of the one in 0.3.1: one is asked when 22 men or more are on the board, the other
+  when there are up to 21. Each position still pays for one evaluation.
+  - Both come from one training run on 7.31B positions of our own games
+    (`pp1024g8f`). Only its last stage, about an hour on one graphics card, was run
+    once for each: for the first with positions of 2 to 23 men, for the second with 20
+    to 32. So both know the border.
+  - Against their own parent, which had that last hour on all positions, node clock
+    10+0.1: **+12.2 +/- 4.8** (4,000 games, Ptnml [1, 326, 1213, 452, 8]). The parent
+    itself is level with the network of 0.3.1 (+1 +/- 5, 4,000 games).
+  - Against the network of 0.3.1, both sides with the search of this version, node
+    clock 10+0.1: **+10.8 +/- 4.9** (4,000 games, Ptnml [3, 336, 1202, 452, 7]).
+  - The same at 60+0.6 on the real clock, Hash 256, book v5: **+22.1 +/- 6.7** (2,000
+    games, Ptnml [0, 136, 602, 261, 1], run 51893086005, fork).
+    The test was passed (LLR 7.36, asked 2.94); we
+    had said before the first game that both networks go in if it ends above zero
+    with an LLR above zero.
+  - The price: the engine runs at 0.96 of its speed, because the processor's fast
+    memory has to serve two networks; that is counted in all three results. The
+    network file has 36.4 MB instead of 18.2, so every program is 18 MB larger, and
+    the engine needs about 20 MB more memory. The first model of the PSP has no room
+    for both (`consoles/README.md`).
+  - Others have like ideas. Triumviratus 8.0 chooses its input weights by the number
+    of men, 8.1 and 9.0 by material; Stockfish 16.1 to 18 choose a whole network by
+    the balance of material. The border, the form of the file and the way both
+    networks are kept ready near the border are ours.
+  - **All other matches of this version named below were played with one network, that
+    of 0.3.1:** the clock, the six rules, the mend, the tuned numbers, those against
+    0.3.1 (`ac69f7b`) and 0.2.9, the one with four threads and the 16 other engines.
 - **Clock:** 0.3.1 used 80% of its time in the games it drew against the five
   strongest of its opponents, they 93%. We think this is why: with few men on the
   board one move is soon clearly the best and a search ends early, so the time kept
@@ -106,7 +142,10 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     is attacked now, moves that save it are tried earlier.
   - If the engine could even pass and still stand well enough, it stops looking at
     the position there. It now remembers this as if it had looked deeper: half of the
-    way from the depth of that test to the full one.
+    way from the depth of that test to the full one. From depth 14 on such a test is
+    checked by a second search in which nobody may pass. That check no longer
+    believes what is remembered as "at least so good", since it may come from a pass.
+    The second half is the mend, described next.
   - **What they are worth:** none is certain by itself. The best two read +2.3 and
     +2.1 +/- 2.0, but they are the best of 240, and the best of so many are partly
     lucky. The fourth won nothing in these games (-0.1 +/- 1.7): it went in for its
@@ -122,6 +161,36 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     Hobbes, Clover, Pawnocchio, Viridithas, Coda, Cinder) and the fourth
     (Stockfish 16.1 to 17.1). Forms and numbers are ours. For the other three our
     comparison found none; two of them were compared in an earlier form.
+- **A fault of ours, found after the final match and mended** (`a63e2f6`). There are
+  positions, most of them endings, in which every move makes things worse and a side
+  would gladly pass (zugzwang). The test of the sixth rule is wrong in them; that is
+  why it is checked from depth 14 on. But the new rule wrote the answer of the pass
+  into the hash table, deep enough for the check to find it there and take it as
+  its own result. The pass confirmed itself, and the guard was gone.
+  - Counted on 73 such positions of our own, searched at every depth from 3 to 20,
+    1,314 verdicts:
+
+    | | Wrong, all depths | Wrong at depth 20, of 73 |
+    |---|---|---|
+    | 0.3.1 | 666 | 18 |
+    | `ac69f7b`, which played the final match | 779 | 37 |
+    | 0.3.2 with the mend | 643 | 11 |
+
+    So without it this version would have been worse in such endings than 0.3.1.
+    The count moves by about 10 from run to run. Many verdicts are still wrong,
+    most of them below depth 14, where nothing is checked.
+  - It costs no more positions that we could measure: +0.25 +/- 0.72% to depth 15.
+  - Against the version without it, node clock 20+0.2, Hash 128, book v5:
+    **-0.7 +/- 5.3** (3,200 games, Ptnml [2, 308, 986, 302, 2], run 51873004595,
+    fork), so level in games as far as one can see. No bound of the test (-10 and 0)
+    was reached (LLR 0.93, asked 2.94). We had said before that it goes in unless
+    it reads clearly below zero.
+  - **The check is not perfect yet.** One ply further on the same passes stand in the
+    hash table as "at most so good" for the other side, and those it still believes,
+    so it can still agree with itself. On our 73 positions 8.8% of its confirmations
+    are wrong, measured by a search four plies deeper, and it says no only about
+    once in 2,000 times. A branch that gives the check entries of its own is
+    being played; it is not in this version.
 - **Numbers tuned again:** 54 numbers of the search by SPSA (27,596 games at 10+0.1,
   run 51810977674), on the search of 0.3.1, so without the six rules. The 51 new
   values against the old ones, both with the six rules and the plan, node clock
@@ -150,16 +219,19 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
   fork). On the search of this version 941 searches gave the same lines with and
   without them, on ARM and with AVX2.
   - Before these steps this version looked at 4.7 +/- 0.2% more positions a second than
-    0.3.1, in the match against it.
-- Network: `pp1024g8es`, as in 0.3.1, trained on 7.17B positions of our own games.
-  SHA-256 9f4cb4a0adeda415e49b47befc9d7f0fb01f2170e037045cbdb14af90ef68d40.
-- Bench 1170925.
-- Against 0.3.1 on the clock: **+7.3 +/- 6.5 Elo** (451 wins, 409
-  losses, 1140 draws; 2000 games at 60+0.6, real clock, Hash 256, book
+    0.3.1, in the match against it. The two networks take about 4% again.
+- Networks: `pp1024g8f-few` and `pp1024g8f-many` in one file, trained on 7.31B positions
+  of our own games.
+  SHA-256 77e7b203b3fe54bcc50616070ed076cd44743a6ea188646ed5a218951af59907.
+- Bench 1132896 (1176235 with the network of 0.3.1, 1170925 also without the mend).
+- Against 0.3.1 on the clock: TODO(men-final).
+- The version before the mend and with one network against 0.3.1: **+7.3 +/- 6.5 Elo**
+  (451 wins, 409 losses, 1140 draws; 2000 games at 60+0.6, real clock, Hash 256, book
   v5, run 51854099725, fork), Ptnml [1, 157, 641, 201, 0], no time losses. All games
   that were planned are in; the bound of the test was not reached (LLR 2.01, asked
-  2.94). Played by `ac69f7b`. After it came texts, the version number and the exact
-  steps named under Speed (`7d88971`), which find the same moves sooner.
+  2.94). **Played by `ac69f7b`.** After that match came the mend (`a63e2f6`) and the
+  second network, which both change what the engine plays, the exact steps named under
+  Speed (`7d88971`), which find the same moves sooner, texts and the version number.
   - **That is less than its parts.** In matches of their own the clock read +8.3,
     the six rules +5.2 and the tuned numbers +8.3: 21.8 if one adds them up, +/- 11.
     It is no surprise. Each part was taken because its own match looked good, and
@@ -167,27 +239,72 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     measured under other conditions: the clock on the search of 0.3.1, the rules with
     its clock, rules and numbers on the node clock. We claim the +7.3 and not the
     sum.
-- **The finished version against other engines** (`ac69f7b`; in brackets their
-  CCRL Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them; GitHub's
-  free machines, real clock 60+0.6, Hash 64, one thread, openings of its own, not
-  those that 0.3.1 had against the same five, TODO(top) games, no time losses on
-  either side):
+- Against 0.2.9 (`07193d9`): **+100.9 +/- 14.7 Elo** (153 wins, 40 losses, 207 draws; 400
+  games at 60+0.6, real clock, Hash 256, book v5, run 51854574515, fork), Ptnml
+  [0, 6, 76, 117, 1], no time losses. Played by `ac69f7b`.
+- With four threads a side, against 0.3.1: +8.7 +/- 15.4 Elo (90 wins, 80 losses, 230
+  draws; 400 games at 20+0.2, real clock, Hash 256, book v5, run 51864281694, fork),
+  Ptnml [1, 33, 121, 45, 0], no time losses. Played by `ac69f7b`. The margin is wider than
+  the gain: it fits the gain with one thread and does not prove one with four.
+- **Against other engines** (`ac69f7b`, so before the mend and with one network; in
+  brackets their CCRL Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them;
+  GitHub's free machines, real clock 60+0.6, Hash 64, one thread, our own openings,
+  2,744 games, no time losses on either side). The same three sets as for 0.3.1, because
+  the answer depends on the opponents. The first set had other openings than
+  0.3.1 had, the other two the same:
 
-  | Five near the top (run TODO(top)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  | Five near the top (run 51863852185, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|
-  | TODO(top) | | | | |
+  | PlentyChess 8.0.0 (3773, 3617) | 28, 52, 136 | 44.4% | 3734 | 3578 |
+  | Reckless 0.9.0 (3769, 3621) | 24, 51, 141 | 43.8% | 3725 | 3577 |
+  | Viridithas 20.0.0 (3751, 3610) | 26, 41, 149 | 46.5% | 3727 | 3586 |
+  | Obsidian 16.0 (3749, 3605) | 24, 36, 156 | 47.2% | 3730 | 3586 |
+  | Stormphrax 8.0.0 (3747, 3607) | 31, 30, 155 | 50.2% | 3749 | 3609 |
 
-  **TODO(top) on the scale of the CCRL Blitz list and TODO(top) on that
-  of the 40/15 list** (a local estimate, not a list rating). 0.3.1 had 3737 +/- 11
-  and 3592 +/- 11.
+  **3733 +/- 12 on the scale of the CCRL Blitz list and 3587 +/- 12 on that
+  of the 40/15 list** (1,080 games; a local estimate, not a list rating).
+  0.3.1 had 3737 +/- 11 and 3592 +/- 11.
+
+  | Eight near our own rating (run 51869375411, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | Quanticade Phoenix 4.0 (3761, 3605) | 17, 16, 87 | 50.4% | 3764 | 3608 |
+  | pawnocchio 2.0 (3759, not listed) | 15, 16, 89 | 49.6% | 3756 | |
+  | Hobbes 4.0 (3759, 3610) | 16, 20, 84 | 48.3% | 3747 | 3598 |
+  | Stormphrax 8.0.0 (3747, 3607) | 17, 17, 86 | 50.0% | 3747 | 3607 |
+  | Igel 3.9.0 (3744, 3602) | 24, 19, 77 | 52.1% | 3758 | 3616 |
+  | Incipit 0.6.0 (3743, not listed) | 24, 11, 85 | 55.4% | 3781 | |
+  | Berserk 14 (3742, 3600) | 19, 23, 78 | 48.3% | 3730 | 3588 |
+  | Halogen 16.0.0 (3723, 3592) | 25, 17, 78 | 53.3% | 3746 | 3615 |
+
+  About 3754 +/- 12 on the Blitz scale (960 games) and 3606 +/- 14 on the
+  40/15 scale (the 720 games against the six that are on that list). 0.3.1
+  had 3742 +/- 12 and 3603 +/- 14.
+
+  | Four rated below us (run 51869393254, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | RubiChess 20240817 (3693, 3567) | 67, 15, 94 | 64.8% | 3799 | 3673 |
+  | Stockfish 12 (3657, 3542) | 66, 8, 102 | 66.5% | 3776 | 3661 |
+  | Seer 2.8.0 (3641, 3542) | 72, 7, 97 | 68.5% | 3776 | 3677 |
+  | Koivisto 9.0 (3632, 3522) | 82, 7, 87 | 71.3% | 3790 | 3680 |
+
+  About 3785 +/- 17 on the Blitz scale and 3673 +/- 17 on the 40/15 scale (704 games).
+  0.3.1 had 3774 +/- 17 and 3661 +/- 17. The margins count the games only, not
+  the uncertainty of the opponents' own ratings.
+
+  **Compared with 0.3.1,** on the Blitz scale: level against the five strongest
+  (-4 +/- 16), a small plus against the others (+12 +/- 17 and +11 +/- 24). Weighted
+  by their margins that makes +5 +/- 11: together no proof of a gain against other
+  engines. With each of the 2,744 games counted the same this version has 3754
+  +/- 8 and 0.3.1 had 3748 +/- 8.
 - Runs marked "fork" are in `damiankovac0-pixel/MoruMori-1` on GitHub, Damián's copy
   of this repository; the others are here.
 - The two old rules that lie near Stockfish's (named under 0.3.1) are still in. Our
   own way to choose what the hash table gives up read -2.5 +/- 5.9 (node clock
   10+0.1, Hash 8, 2,800 games) and was not taken.
-- **Not measured:** this version against other engines, with several threads, in
-  Chess960, at 40 moves in 15 minutes, in games longer than 60+0.6 and, without an
-  increment, in any but games of 20 seconds a side.
+- **Not measured:** this version with more than four threads, in Chess960, at 40 moves
+  in 15 minutes, in games longer than 60+0.6 and, without an increment, in any but
+  games of 20 seconds a side. With both networks it has not played other engines and
+  not with more than one thread.
 - What we learned:
   - Look at the clock of finished games. That a fifth of it was left over stood in
     the game records; our tests on single positions were too noisy to show it. The
@@ -199,8 +316,15 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     the pruning (`hist_spare`, 4840) back to the share of moves it once left out; the
     tuning games pulled it the other way, to 6885, and the set with that value
     read +8.3 +/- 6.5.
+  - The two networks were dropped on 25 December without a match, by such a count:
+    near the border they differ twice as much as two ordinary networks do, and we
+    thought a search that meets both would suffer from it. The games do not mind.
   - Three parts that each read well alone came to less together. Only the match of
     the whole says what a version is worth.
+  - Games did not show the fault of the pass: with it this version still read above
+    0.3.1 at 60+0.6. It was found by counting verdicts in the positions the check is
+    there for. A rule that writes into the hash table has to be read together with
+    every check that reads from it.
 
 ### 0.3.1 (2026-12-25)
 

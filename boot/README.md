@@ -15,7 +15,7 @@ boot/make_image.sh            # into target/boot; needs Rust and Python 3
 ```
 
 makes the folder `EFI` and the picture of a stick with that folder in it,
-`MoruMori-1-boot.img` (59 MB).
+`MoruMori-1-boot.img` (114 MB).
 
 ## Put it on a stick
 

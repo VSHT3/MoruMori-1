@@ -3,13 +3,16 @@
 Every line below was really run, not only compiled, with the engine of 24
 December 2026. The test is always the same: `bench` searches 24 positions, and
 this engine has to look at exactly 1,389,273 positions on every system (version
-0.3.1 at 1,213,486, version 0.3.2 at 1,170,925). One wrong evaluation is usually
+0.3.1 at 1,213,486, version 0.3.2 at 1,132,896). One wrong evaluation is usually
 enough to change that number. After it the engine has to answer over UCI with two
 threads (in a browser with its only one).
 
 "Positions a second" is for one thread. The machines are rented by the minute
 and shared, so the same file can be nearly twice as fast an hour later. In an emulator
 the number only says how fast the emulator is.
+
+The sizes of the files are of that day too, with one network inside. Version 0.3.2 has
+two, which makes every file 18 MB larger.
 
 ## Build it on your own machine
 
@@ -111,7 +114,8 @@ sh scripts/universal.sh
 
 makes one file, `target/universal/MoruMori-1`, with three programs in it: for
 Apple's processors, for Intel's from 2013 on and for older ones. macOS picks the
-right one. The network is in it three times, so it is 57.1 MB.
+right one. The network is in it three times, so it was 57.1 MB;
+with the two networks of 0.3.2 it is about 112 MB.
 
 | Processor | How it was run | Positions a second |
 |---|---|---|
@@ -135,14 +139,19 @@ memory in pages of 16 KB, as new phones may.
 ## In a web browser
 
 `web/build.sh` makes a page to play on (see [using.md](using.md)). The engine is
-WebAssembly there and thinks on one thread; it is 0.4 MB, its network 10 MB
-packed.
+WebAssembly there and thinks on one thread; it is 0.4 MB, its two
+networks together 20 MB packed.
 
 | Browser | How it was run | Positions a second |
 |---|---|---|
 | Chrome 159 | Linux on x86-64, cloud | 931,000 |
 | Firefox 162 | Linux on x86-64, cloud | 847,000 |
 | Safari 27.2 | macOS 15 on an Apple Mac, cloud | 495,000 |
+
+On 26 December the page was tried again in Chrome, without a window, with a file of one
+network and with a trial file of two that is as large as the one of 0.3.2. The search
+from the starting position and from an ending with 10 men gave the same depth, score,
+moves and number of positions as the program outside the browser.
 
 ## Without threads, files or an operating system
 

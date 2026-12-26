@@ -101,10 +101,38 @@ function pawnPairs(ranks) {
  * Reads a network file. The weights are views into `arrayBuffer`, in file
  * order; every block of the format starts at a multiple of four bytes, and
  * both the file and all current machines are little-endian.
+ *
+ * A file may hold several networks of one shape, each for so many men on the
+ * board. Then this is the one for the most men, with all of them in `parts`,
+ * for few men first, and in `borders` the least men of the second and so on;
+ * the functions below take the one that the engine asks about their board.
  */
 export function parseNet(arrayBuffer) {
   if (arrayBuffer.byteLength < HEADER) throw new Error('not a MoruMori network file');
-  const header = new Uint32Array(arrayBuffer, 0, HEADER / 4);
+  const [, version, ...words] = new Uint32Array(arrayBuffer, 0, HEADER / 4);
+  const borders = version === 3 ? [16, 21, 26].map((bit) => (words[12] >>> bit) & 31).filter((men) => men) : [];
+  if (!borders.length) return parseOne(arrayBuffer, 0, arrayBuffer.byteLength, 0);
+  const size = arrayBuffer.byteLength / (borders.length + 1);
+  if (size % 4 || size < HEADER) throw new Error('the network file is cut short');
+  const parts = [0, ...borders].map((_, i) => parseOne(arrayBuffer, i * size, size, i ? 0 : borders.length));
+  return { ...parts.at(-1), parts, borders };
+}
+
+/** The network that the engine asks about a board. */
+export function netFor(net, board) {
+  if (!net.parts) return net;
+  let men = 0;
+  for (let sq = 0; sq < 64; sq++) if (board[sq] >= 0) men++;
+  return net.parts[net.borders.filter((border) => men >= border).length];
+}
+
+/** The network for the most men, whatever stands on the board. */
+export const netForMany = (net) => net.parts?.at(-1) ?? net;
+
+/** The network of `length` bytes at `start`, whose header names `more` behind it. */
+function parseOne(arrayBuffer, start, length, more) {
+  const end = start + length;
+  const header = new Uint32Array(arrayBuffer, start, HEADER / 4);
   if (header[0] !== 0x414e474d) throw new Error('not a MoruMori network file');
   const version = header[1];
   if (version !== 2 && version !== 3) throw new Error(`network file format ${version} is not supported (2 and 3 are)`);
@@ -121,18 +149,18 @@ export function parseNet(arrayBuffer) {
   const threatSet = inputs & 0xff;
   const pairs = (inputs & PAIR_BIT) !== 0;
   const ranks = (inputs >>> 9) & 7;
-  if ((threatSet !== 0 && threatSet !== THREAT_SET) || inputs >>> 12 || ranks > 5 || (pairs ? !threatSet : ranks)) {
+  if ((threatSet !== 0 && threatSet !== THREAT_SET) || inputs >>> 12 & (more ? 15 : -1) || ranks > 5 || (pairs ? !threatSet : ranks)) {
     throw new Error(`unknown kind of network inputs (0x${inputs.toString(16)})`);
   }
   const rowWidth = threatSet ? header[15] || hidden : 0;
   if (rowWidth > hidden) throw new Error('network threat rows are wider than the network');
 
-  let at = HEADER;
-  const take = (Type, length) => {
-    const start = at;
-    at += length * Type.BYTES_PER_ELEMENT;
-    if (at > arrayBuffer.byteLength) throw new Error('the network file is cut short');
-    return new Type(arrayBuffer, start, length);
+  let at = start + HEADER;
+  const take = (Type, count) => {
+    const from = at;
+    at += count * Type.BYTES_PER_ELEMENT;
+    if (at > end) throw new Error('the network file is cut short');
+    return new Type(arrayBuffer, from, count);
   };
 
   const net = {
@@ -143,7 +171,7 @@ export function parseNet(arrayBuffer) {
     outputBuckets,
     rowWidth,
     pairs,
-    kingBuckets: new Uint8Array(arrayBuffer, 20, 32),
+    kingBuckets: new Uint8Array(arrayBuffer, start + 20, 32),
     /** Format 2: the unit of the output weights; format 3: centipawns per unit in 1024ths. */
     outScale,
     pieceRows: take(deep ? Int8Array : Int16Array, inputBuckets * 768 * hidden),
@@ -175,9 +203,7 @@ export function parseNet(arrayBuffer) {
     net.pairNumber = number;
     net.pairRows = take(Int8Array, 4 * count * rowWidth);
   }
-  if (at !== arrayBuffer.byteLength) {
-    throw new Error(`the network file has ${arrayBuffer.byteLength} bytes, its header says ${at}`);
-  }
+  if (at !== end) throw new Error(`the network has ${length} bytes, its header says ${at - start}`);
   return net;
 }
 
@@ -268,8 +294,9 @@ const clamp = (x, low, high) => (x < low ? low : x > high ? high : x);
  * format 2 `prod`, `ring1`, `act1` and `act2` are null. `act1` holds the 16
  * squared activations of ring 1, then the 16 plain ones.
  */
-export function evaluate(net, position) {
+export function evaluate(whole, position) {
   const { board, stm } = position;
+  const net = netFor(whole, board);
   let men = 0;
   for (let sq = 0; sq < 64; sq++) if (board[sq] >= 0) men++;
   const bucket = Math.min(Math.max(men - 2, 0) >> 2, net.outputBuckets - 1);
@@ -344,7 +371,8 @@ function deepScore(net, stm, activity) {
 // ---- What flows through the connections ----
 
 /** Adds the unscaled value of every connection to `edges`, which holds zeros. */
-function fillEdges(net, { board, stm }, activity, blocks, edges) {
+function fillEdges(whole, { board, stm }, activity, blocks, edges) {
+  const net = netFor(whole, board);
   const { hidden } = net;
   const { bucket, acc, prod, ring1, act1, act2 } = activity;
   const head = net.heads[bucket];
@@ -487,9 +515,10 @@ export function calibrate(net, positions) {
  * The weight that each piece code on each square adds to a star (0 to
  * hidden - 1) in the view of `colour` with its king on `king`. That king itself
  * counts only on squares from which the other weights would be the same ones;
- * elsewhere it gets 0.
+ * elsewhere it gets 0. `board` chooses the network where a file has several.
  */
-export function starMap(net, star, { colour, king }) {
+export function starMap(whole, star, { colour, king, board }) {
+  const net = netFor(whole, board);
   const view = viewOf(net, colour, king);
   const map = new Float32Array(12 * 64);
   for (let piece = 0; piece < 12; piece++) {
@@ -511,7 +540,7 @@ export function starMap(net, star, { colour, king }) {
 export function starSources(net, position, colour, star) {
   const { board } = position;
   const sources = [];
-  eachInput(net, board, colour, (kind, from, to, rows, start, width) => {
+  eachInput(netFor(net, board), board, colour, (kind, from, to, rows, start, width) => {
     if (star >= width) return;
     const target = to < 0 ? -1 : board[to];
     sources.push({ kind: KIND_NAMES[kind], from, to, piece: board[from], target, value: rows[start + star] });
@@ -525,7 +554,8 @@ export function starSources(net, position, colour, star) {
  * activations that are multiplied, for a neuron shares of its sum, on the
  * scale of its activation, and for the score pawns from White's side.
  */
-export function nodeSources(net, { stm }, activity, node) {
+export function nodeSources(whole, { stm, board }, activity, node) {
+  const net = netFor(whole, board);
   const { hidden } = net;
   const { bucket, acc, prod, ring1, act1, act2 } = activity;
   const head = net.heads[bucket];

@@ -24,28 +24,35 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 
 ## How good is it?
 
-Version 0.3.2 played 2,000 games against 0.3.1, one minute a game and 0.6
-seconds more for each move. It won 451, drew 1,140 and lost
-409. That is about **7 Elo stronger**, give or take 6.
+Version 0.3.2 against 0.3.1, one minute a game and 0.6 seconds more for each move:
+TODO(men-final).
 
-What changed: 0.3.1 often had time left when a game was over. 0.3.2 plans its clock
-over the moves that will probably come, and keeps a little back for a slow moment. It
-also has six new rules for which moves to look at and how far, and 51 of its numbers
-were tuned again in games against itself. The network is the same.
+What changed: 0.3.1 had one network for the whole game. 0.3.2 has two, one for boards
+with 22 men or more and one for emptier ones, and asks the one that fits. Against the same
+engine with one network that won 22 Elo, give or take 7 (2,000 games). 0.3.1 also often had time left when a
+game was over. 0.3.2 plans its clock over the moves that will probably come, and keeps
+a little back for a slow moment. It has six new rules for which moves to look at and
+how far, and 51 of its numbers were tuned again in games against itself.
 
-0.3.2 has not played other engines yet, but 0.3.1 has: 2,744 games against 16
-engines from the CCRL lists, some of the strongest among them. The answer depends on
-who sits on the other side:
+Before it had the second network it played 2,000 games against 0.3.1: 451 won, 1,140
+drawn, 409 lost, about 7 Elo stronger, give or take 6. After those games we also mended
+a fault of ours: in some endings every move makes things worse, and there one of the
+engine's checks had stopped working.
+
+In that earlier form it also played 2,744 games against 16 engines from the CCRL lists,
+some of the strongest among them. The answer depends on who sits on the other side:
 
 | Opponents | Games | Won, drawn, lost | On the CCRL Blitz scale |
 |---|---|---|---|
-| Five near the top: PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax | 1,080 | 127, 763, 190 | about **3737** |
-| Eight about as strong as we are, such as Quanticade, Hobbes, Igel and Berserk | 960 | 144, 657, 159 | about **3742** |
-| Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | 278, 377, 49 | about **3774** |
+| Five near the top: PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax | 1,080 | 133, 737, 210 | about **3733** |
+| Eight about as strong as we are, such as Quanticade, Hobbes, Igel and Berserk | 960 | 157, 664, 139 | about **3754** |
+| Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | 287, 380, 37 | about **3785** |
 
-Each number can be off by 11 to 17 points. They are our own estimates: CCRL has
-tested neither version yet. On 24 December 2026 its 40/15 list had our version
-0.2.7 at 3527, give or take 35.
+Each number can be off by 12 to 17 points. 0.3.1 had 3737, 3742 and 3774 against the
+same engines. So with one network 0.3.2 was level with it against the strongest five and
+a little better against the rest, which is not enough to prove a gain against other
+engines. These are our own estimates: CCRL has tested neither version yet. On 24
+December 2026 its 40/15 list had our version 0.2.7 at 3527, give or take 35.
 
 Before that, 0.3.1 was about 33 Elo stronger than 0.3.0, give or take 6 (2,040
 games, measured in a slightly different way). [HISTORY.md](HISTORY.md) says what each
@@ -81,7 +88,8 @@ Chess or Arena. It plays Chess960 too. [All commands and options](docs/using.md)
 
 On one core of a laptop the engine searches about a million positions a second.
 A small neural network gives each position a score, and the search goes deeper
-into the moves that score best.
+into the moves that score best. There are two such networks, one for full boards and
+one for emptier ones.
 
 The first network was trained on games played with a simple evaluation we wrote
 by hand. Later networks were trained on games of later versions.

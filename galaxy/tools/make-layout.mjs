@@ -11,7 +11,8 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Position, START_FEN } from '../src/chess.js';
-import { evaluate, parseNet } from '../src/net.js';
+import { evaluate, netForMany, parseNet } from '../src/net.js';
+import { piecesOf } from './pieces.mjs';
 
 const ASSETS = fileURLToPath(new URL('../assets/', import.meta.url));
 
@@ -659,7 +660,9 @@ function makeLayout(id, previous, positions) {
   const started = performance.now();
   const say = (text) => console.log(`${id.padEnd(6)} ${((performance.now() - started) / 1000).toFixed(1).padStart(6)} s  ${text}`);
 
-  const net = parseNet(readBuffer(netFile(id)));
+  // Of several networks in the file, that for the most men: the stars keep
+  // their places when the board goes over to another.
+  const net = netForMany(parseNet(readBuffer(netFile(id))));
   const { hidden } = net;
   const rng = random(hidden);
   const reactions = behaviour(net, positions);
@@ -714,6 +717,7 @@ function writeManifest(versions) {
       links: linksFile(id),
       hidden: statSync(ASSETS + layoutFile(id)).size / 16,
       bytes: statSync(ASSETS + netFile(id)).size,
+      pieces: piecesOf(statSync(ASSETS + netFile(id)).size) || undefined,
       date,
       title,
     }));

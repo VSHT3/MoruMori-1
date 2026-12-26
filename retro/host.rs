@@ -30,15 +30,25 @@ pub fn news() -> News {
     }
 }
 
-/// The network file; empty if the host has none.
-pub fn network_file() -> Vec<u8> {
-    // SAFETY: with no room the host writes nothing and says how much it
-    // needs; the second call may write that many bytes and returns how
-    // many it wrote.
-    unsafe {
-        let mut bytes = vec![0; network(std::ptr::null_mut(), 0)];
-        let written = network(bytes.as_mut_ptr(), bytes.len());
-        bytes.truncate(written);
-        bytes
+/// The network file from its beginning, a piece at a time: there may be no
+/// room for all of it beside the network. Empty if the host has none.
+pub struct NetworkFile(());
+
+impl NetworkFile {
+    pub fn open() -> NetworkFile {
+        // SAFETY: with no room the host writes nothing and starts again.
+        unsafe { network(std::ptr::null_mut(), 0) };
+        NetworkFile(())
+    }
+}
+
+impl std::io::Read for NetworkFile {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        if to.is_empty() {
+            return Ok(0);
+        }
+        // SAFETY: the host may write that many bytes and returns how many it
+        // wrote, 0 at the end.
+        Ok(unsafe { network(to.as_mut_ptr(), to.len()) })
     }
 }

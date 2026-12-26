@@ -76,9 +76,44 @@ pub use threat_acc::print_stats;
 #[cfg(threats)]
 use threat_acc::refresh;
 
+/// How many networks the file holds (`BORDERS`).
+const PARTS: usize = BORDERS.len() + 1;
+/// The borders in the upper half of header word 13, five bits each.
+const BORDER_WORD: u32 = {
+    let (mut word, mut i) = (0, 0);
+    while i < BORDERS.len() {
+        word |= BORDERS[i] << (16 + 5 * i);
+        i += 1;
+    }
+    word
+};
+
+/// What a file holds.
+#[repr(transparent)]
+pub struct Network {
+    parts: [Part; PARTS],
+}
+
+impl Network {
+    /// The part asked about a board with `men`.
+    /// (Like idea: Triumviratus 8.0 chooses its input weights by the number of
+    /// men, 8.1 and 9.0 by material; Stockfish 16.1 to 18 choose a whole network
+    /// by the balance of material.)
+    #[inline(always)]
+    fn part(men: u32) -> usize {
+        // One after the other: the compiler leaves nothing of it for one part.
+        let (mut part, mut i) = (0, 0);
+        while i < BORDERS.len() {
+            part += (men >= BORDERS[i]) as usize;
+            i += 1;
+        }
+        part
+    }
+}
+
 #[cfg(not(sparse_net))]
 #[repr(C, align(64))]
-pub struct Network {
+struct Part {
     ft_weights: [[i16; HIDDEN]; INPUT_BUCKETS * 768],
     ft_bias: [i16; HIDDEN],
     /// At most 127 in magnitude, in `qb`-ths.
@@ -94,7 +129,7 @@ pub struct Network {
 /// per piece-count bucket.
 #[cfg(sparse_net)]
 #[repr(C, align(64))]
-pub struct Network {
+struct Part {
     ft_weights: [[i8; HIDDEN]; INPUT_BUCKETS * 768],
     ft_bias: [i16; HIDDEN],
     heads: [sparse::Head; OUTPUT_BUCKETS],
@@ -164,7 +199,11 @@ pub fn network() -> Option<&'static Network> {
     unsafe { NETWORK.load(Relaxed).as_ref() }
 }
 
-fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
+/// Checks one network of a file and lays it out at `net`.
+///
+/// # Safety
+/// `net` has room for a part.
+unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
     if bytes.len() < HEADER || &bytes[0..4] != MAGIC {
         return Err("not a MoruMori-1 network file".into());
     }
@@ -187,9 +226,9 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     let body = &bytes[HEADER..];
     // Header word 13: the threat inputs whose rows follow the rest (format 3),
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
-    // distance.
+    // distance; the upper half is for `write`.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if word(13) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    if word(13) >> 12 & 15 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -236,29 +275,26 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     if body.len() != BODY + threat_bytes + pair_bytes {
         return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
     }
-    // The struct is plain arrays; any padding stays zero.
-    let layout = std::alloc::Layout::new::<Network>();
-    let mut net = unsafe {
-        let p = std::alloc::alloc_zeroed(layout) as *mut Network;
-        if p.is_null() {
-            std::alloc::handle_alloc_error(layout);
-        }
-        Box::from_raw(p)
+    // SAFETY: the caller's room. The struct is plain arrays of numbers, for
+    // which zeros are valid; any padding stays zero.
+    let net = unsafe {
+        net.write_bytes(0, 1);
+        &mut *net
     };
     #[cfg(sparse_net)]
-    sparse::fill(&mut net, &body[..BODY], word(12))?;
+    sparse::fill(net, &body[..BODY], word(12))?;
     #[cfg(all(threats, not(pawn_pairs)))]
-    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..]))?;
+    threat_acc::fill_rows(net, (threat_set != 0).then(|| &body[BODY..]))?;
     #[cfg(pawn_pairs)]
-    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
+    threat_acc::fill_rows(net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
     #[cfg(not(sparse_net))]
-    fill(&mut net, body, word(12) as i32)?;
-    Ok(net)
+    fill(net, body, word(12) as i32)?;
+    Ok(())
 }
 
 /// The weights of a format 2 file, in file order.
 #[cfg(not(sparse_net))]
-fn fill(net: &mut Network, body: &[u8], qb: i32) -> Result<(), String> {
+fn fill(net: &mut Part, body: &[u8], qb: i32) -> Result<(), String> {
     if !(1..=1024).contains(&qb) {
         return Err(format!("network output scale {qb} out of range"));
     }
@@ -306,31 +342,34 @@ fn room() -> std::alloc::Layout {
     if cfg!(target_os = "linux") { layout.align_to(2 << 20).unwrap().pad_to_align() } else { layout }
 }
 
-/// A copy of the network, or null if the system has no room for it.
-fn copy(net: &Network) -> *mut Network {
-    // SAFETY: the memory is new and large enough.
+/// Memory for a network, or null if the system has no room for one.
+fn place() -> *mut Network {
+    // SAFETY: the layout is not empty.
     unsafe {
         let p = std::alloc::alloc(room());
+        // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
+        #[cfg(target_os = "linux")]
         if !p.is_null() {
-            // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
-            #[cfg(target_os = "linux")]
             madvise(p.cast(), room().size(), 14);
-            std::ptr::copy_nonoverlapping(net, p.cast::<Network>(), 1);
         }
         p.cast()
     }
 }
 
-fn install(net: Box<Network>) {
-    #[cfg(target_os = "linux")]
-    let net = match copy(&net) {
-        p if p.is_null() => std::alloc::handle_alloc_error(room()),
-        p => p,
-    };
-    #[cfg(not(target_os = "linux"))]
-    let net = Box::into_raw(net);
-    // The one before it stays in memory, as a search may still hold it, until
-    // somebody who knows better calls `free`.
+/// A copy of the network, or null if the system has no room for it.
+fn copy(net: &Network) -> *mut Network {
+    let p = place();
+    if !p.is_null() {
+        // SAFETY: the memory is new and large enough.
+        unsafe { std::ptr::copy_nonoverlapping(net, p, 1) };
+    }
+    p
+}
+
+/// Make the network at `net`, from `place`, the active one. The one before it
+/// stays in memory, as a search may still hold it, until somebody who knows
+/// better calls `free`.
+fn install(net: *mut Network) {
     NETWORK.store(net, Relaxed);
 }
 
@@ -406,10 +445,8 @@ pub fn init() {
     }
     #[cfg(embedded_net)]
     let bundled = load(EMBEDDED);
-    // The file's bytes are gone again before the hash table is made, which
-    // takes their place.
     #[cfg(feature = "hosted")]
-    let bundled = load(&crate::single::host::network_file());
+    let bundled = read(crate::single::host::NetworkFile::open());
     #[cfg(any(embedded_net, feature = "hosted"))]
     if let Err(e) = bundled {
         eprintln!("built-in network rejected: {e}");
@@ -422,17 +459,51 @@ pub fn load_file(path: &str) -> Result<(), String> {
 
 /// The network of a file whose bytes are here already.
 pub fn load(bytes: &[u8]) -> Result<(), String> {
-    install(parse(bytes)?);
+    let net = place();
+    if net.is_null() {
+        std::alloc::handle_alloc_error(room());
+    }
+    // SAFETY: the memory is `place`'s, and given back if nothing came of it.
+    unsafe {
+        if let Err(e) = write(bytes, net) {
+            std::alloc::dealloc(net.cast(), room());
+            return Err(e);
+        }
+    }
+    install(net);
+    Ok(())
+}
+
+/// Every part of a file, one after the other, to where the network is to be.
+/// A build for several networks also takes a file with a single one, so that a
+/// network fresh from the trainer can be checked and played by it.
+///
+/// # Safety
+/// `net` has room for a network.
+unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
+    let borders = |bytes: &[u8]| bytes.get(56..60).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) >> 16 << 16);
+    // A file with one network: it answers for any number of men.
+    let alone = borders(bytes) == 0;
+    let size = if alone { bytes.len() } else { bytes.len() / PARTS };
+    for i in 0..PARTS {
+        let bytes = if alone { bytes } else { &bytes[i * size..(i + 1) * size] };
+        // The first header has the borders, the others stand as they were.
+        if borders(bytes) != if i == 0 && !alone { BORDER_WORD } else { 0 } {
+            return Err(format!("this build reads {PARTS} network(s) with borders at {BORDERS:?} men"));
+        }
+        // SAFETY: a `Network` is its parts, one behind the other.
+        unsafe { parse(bytes, net.cast::<Part>().add(i))? };
+    }
     Ok(())
 }
 
 /// The bundled network from a file beside the program or packed into it: a
-/// console has no room for the file and the network at once, so the bytes go
-/// straight to their places, and only the small layers after the
+/// console or an old PC has no room for the file and the network at once, so
+/// the bytes go straight to their places, and only the small layers after the
 /// accumulators, whose order in memory is another, by way of a buffer.
 /// `parse` checks what a stranger's file could break; this one belongs to the
 /// program, so its shape and length are enough.
-#[cfg(feature = "console")]
+#[cfg(any(feature = "console", feature = "hosted"))]
 pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
     const { assert!(cfg!(all(sparse_net, threats, pawn_pairs)) && !cfg!(target_feature = "avx2")) };
     /// The header of the network this program was built for.
@@ -448,29 +519,35 @@ pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
     if header != EXPECTED {
         return Err("this is another network than the program was built for".into());
     }
-    let layout = std::alloc::Layout::new::<Network>();
-    // SAFETY: the struct is plain arrays of numbers; zeros are valid.
-    let mut net = unsafe {
-        let p = std::alloc::alloc_zeroed(layout) as *mut Network;
-        if p.is_null() {
-            return Err("no memory for the network".into());
-        }
-        Box::from_raw(p)
+    let place = place();
+    if place.is_null() {
+        return Err("no memory for the network".into());
+    }
+    // SAFETY: plain arrays of numbers; zeros are valid. Without a network the
+    // program ends, so the memory is not given back on the way out.
+    let net = unsafe {
+        place.write_bytes(0, 1);
+        &mut *place
     };
-    file.read_exact(bytes(&mut net.ft_weights)).map_err(failed)?;
-    let mut rest = vec![0; BODY - std::mem::size_of_val(&net.ft_weights)];
-    file.read_exact(&mut rest).map_err(failed)?;
-    for (d, b) in net.ft_bias.iter_mut().zip(rest.chunks_exact(2)) {
-        *d = i16::from_le_bytes([b[0], b[1]]);
+    for (i, part) in net.parts.iter_mut().enumerate() {
+        if i > 0 {
+            file.read_exact(&mut header).map_err(failed)?;
+        }
+        file.read_exact(bytes(&mut part.ft_weights)).map_err(failed)?;
+        let mut rest = vec![0; BODY - std::mem::size_of_val(&part.ft_weights)];
+        file.read_exact(&mut rest).map_err(failed)?;
+        for (d, b) in part.ft_bias.iter_mut().zip(rest.chunks_exact(2)) {
+            *d = i16::from_le_bytes([b[0], b[1]]);
+        }
+        let mut at = 2 * HIDDEN;
+        for head in part.heads.iter_mut() {
+            sparse::read_head(head, &rest, &mut at);
+        }
+        file.read_exact(bytes(&mut part.threat_weights)).map_err(failed)?;
+        file.read_exact(bytes(&mut part.pair_weights)).map_err(failed)?;
+        part.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
     }
-    let mut at = 2 * HIDDEN;
-    for head in net.heads.iter_mut() {
-        sparse::read_head(head, &rest, &mut at);
-    }
-    file.read_exact(bytes(&mut net.threat_weights)).map_err(failed)?;
-    file.read_exact(bytes(&mut net.pair_weights)).map_err(failed)?;
-    net.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
-    install(net);
+    install(place);
     Ok(())
 }
 
@@ -530,7 +607,7 @@ fn feature(persp: usize, v: View, piece: usize, sq: usize) -> usize {
 /// The input weights of one feature. Features are made by `feature` from
 /// pieces and squares of real boards, so the index is always in range.
 #[inline(always)]
-fn row(net: &Network, feature: usize) -> &[Weight; HIDDEN] {
+fn row(net: &Part, feature: usize) -> &[Weight; HIDDEN] {
     debug_assert!(feature < INPUT_BUCKETS * 768);
     unsafe { net.ft_weights.get_unchecked(feature) }
 }
@@ -538,10 +615,13 @@ fn row(net: &Network, feature: usize) -> &[Weight; HIDDEN] {
 #[derive(Clone, Copy)]
 #[repr(C, align(64))]
 struct Entry {
-    vals: [[i16; HIDDEN]; 2],
-    computed: [bool; 2],
+    /// Both views for each network of the file, one after the other.
+    vals: [[i16; HIDDEN]; 2 * PARTS],
+    computed: [bool; 2 * PARTS],
     /// A king move changed this view's orientation: rebuild rather than update.
     refresh: [bool; 2],
+    /// The first board after a border: another network answers from here on.
+    hand: bool,
     n_add: u8,
     n_sub: u8,
     add: [(u8, u8); 2],
@@ -581,6 +661,8 @@ impl Cached {
 pub struct Accumulators {
     stack: Box<[Entry]>,
     cache: Box<[Cached]>,
+    /// The part of the network asked last.
+    part: usize,
     /// The network the cache was filled from.
     cache_net: *const Network,
 }
@@ -622,7 +704,7 @@ fn add2_sub2(
 /// Bring the cached accumulator for this view's orientation in line with
 /// `pos` and copy it out.
 #[cfg(not(threats))]
-fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
+fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
     let v = view(persp, pos.king_sq(persp));
     let c = &mut cache[v.slot(persp)];
     // A board has at most 32 pieces, so at most 32 are added and 32 removed.
@@ -888,9 +970,10 @@ fn update_and_activate<const A: usize, const S: usize>(
 impl Accumulators {
     pub fn new() -> Accumulators {
         let empty = Entry {
-            vals: [[0; HIDDEN]; 2],
-            computed: [false; 2],
+            vals: [[0; HIDDEN]; 2 * PARTS],
+            computed: [false; 2 * PARTS],
             refresh: [false; 2],
+            hand: false,
             n_add: 0,
             n_sub: 0,
             add: [(0, 0); 2],
@@ -901,7 +984,8 @@ impl Accumulators {
         let blank = Cached::empty([0; HIDDEN]);
         Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
-            cache: vec![blank; 4 * INPUT_BUCKETS].into_boxed_slice(),
+            cache: vec![blank; 4 * INPUT_BUCKETS * PARTS].into_boxed_slice(),
+            part: 0,
             cache_net: std::ptr::null(),
         }
     }
@@ -918,15 +1002,21 @@ impl Accumulators {
         #[cfg(all(threats, target_feature = "avx2"))]
         let _ = std::ptr::from_ref(net).expose_provenance();
         if !std::ptr::eq(self.cache_net, net) {
-            self.cache.fill(Cached::empty(net.ft_bias));
+            for (cache, part) in self.cache.chunks_exact_mut(4 * INPUT_BUCKETS).zip(&net.parts) {
+                cache.fill(Cached::empty(part.ft_bias));
+            }
             self.cache_net = net;
         }
+        let part = Network::part(pos.occ().count_ones());
+        let cache = &mut self.cache[part * 4 * INPUT_BUCKETS..];
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {
-            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+            refresh(&net.parts[part], cache, &mut e.vals[2 * part + persp], pos, persp);
         }
-        e.computed = [true; 2];
+        e.computed = [false; 2 * PARTS];
+        e.computed[2 * part..2 * part + 2].fill(true);
         e.refresh = [false; 2];
+        e.hand = false;
         #[cfg(threats)]
         e.th.reset(pos);
     }
@@ -936,8 +1026,9 @@ impl Accumulators {
     #[inline]
     pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
         let e = &mut self.stack[ply];
-        e.computed = [false; 2];
+        e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];
+        e.hand = false;
         let us = prev.stm;
         let (from, to) = (mv.from(), mv.to());
         let piece = prev.piece_on(from);
@@ -971,8 +1062,9 @@ impl Accumulators {
     #[inline]
     pub fn push_null(&mut self, ply: usize) {
         let e = &mut self.stack[ply];
-        e.computed = [false; 2];
+        e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];
+        e.hand = false;
         e.n_add = 0;
         e.n_sub = 0;
         #[cfg(threats)]
@@ -980,7 +1072,7 @@ impl Accumulators {
     }
 
     #[cfg(not(threats))]
-    fn update(&mut self, net: &Network, ply: usize, persp: usize, v: View) {
+    fn update(&mut self, net: &Part, ply: usize, persp: usize, v: View) {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
@@ -997,7 +1089,7 @@ impl Accumulators {
     /// The last step of `update`, fused with the output layer's sum over the
     /// result for `weights`.
     #[cfg(not(sparse_net))]
-    fn update_activate(&mut self, net: &Network, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
+    fn update_activate(&mut self, net: &Part, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
@@ -1015,7 +1107,7 @@ impl Accumulators {
     /// The last step of `update`, fused with the pairwise products of the
     /// result, which go to `l1` from `base` on (format 3).
     #[cfg(all(sparse_net, not(threats)))]
-    fn update_transform(&mut self, net: &Network, ply: usize, persp: usize, v: View, l1: &mut sparse::Input, base: usize) {
+    fn update_transform(&mut self, net: &Part, ply: usize, persp: usize, v: View, l1: &mut sparse::Input, base: usize) {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
@@ -1033,6 +1125,7 @@ impl Accumulators {
     /// (format 3).
     #[cfg(all(sparse_net, not(threats)))]
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let net = &net.parts[0];
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let mut l1 = sparse::Input::new();
         for persp in [WHITE, BLACK] {
@@ -1073,6 +1166,7 @@ impl Accumulators {
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     #[cfg(not(sparse_net))]
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let net = &net.parts[0];
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let weights = &net.out_weights[bucket];
         let mut sum = 0;
@@ -1143,7 +1237,12 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
         let reach = if outputs.contains(&i) { small } else { 63 };
         pair.copy_from_slice(&((seed % (2 * reach + 1)) as i16 - reach as i16).to_le_bytes());
     }
-    parse(&bytes).unwrap()
+    let mut net = Box::<Network>::new_uninit();
+    // SAFETY: `write` fills it or fails.
+    unsafe {
+        write(&bytes, net.as_mut_ptr()).unwrap();
+        net.assume_init()
+    }
 }
 
 #[cfg(all(test, sparse_net))]
@@ -1278,5 +1377,29 @@ mod nearby_tests {
         }
         near.forget();
         assert!(near.0.is_none());
+    }
+
+    /// A single network takes the place of all in a build whose file holds
+    /// several; borders that are not the build's are refused.
+    #[cfg(sparse_net)]
+    #[test]
+    fn one_network_answers_for_all() {
+        let one = sparse::random_file(3, 0);
+        let mut net = Box::<Network>::new_uninit();
+        // SAFETY: `write` fills it or fails.
+        let net = unsafe {
+            write(&one, net.as_mut_ptr()).unwrap();
+            net.assume_init()
+        };
+        let bytes = |part: &Part| unsafe { std::slice::from_raw_parts(std::ptr::from_ref(part).cast::<u8>(), std::mem::size_of::<Part>()) };
+        assert!(net.parts.iter().all(|part| bytes(part) == bytes(&net.parts[0])));
+        let refused = |file: &[u8]| {
+            let mut net = Box::<Network>::new_uninit();
+            unsafe { write(file, net.as_mut_ptr()) }.is_err()
+        };
+        let mut two = [&one[..], &one[..]].concat();
+        assert!(refused(&two) && refused(&[]) && refused(&one[..one.len() - 1]));
+        two[58..60].copy_from_slice(&(7u16 | 9 << 5).to_le_bytes());
+        assert!(refused(&two));
     }
 }

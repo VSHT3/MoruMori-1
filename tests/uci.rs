@@ -149,6 +149,8 @@ fn networks_replace_each_other() {
         let at = bytes.len() * (2 * k + 1) / 24;
         bytes[at..at + 100_000].reverse();
     }
+    // Megabytes that come and go; ten networks left behind would be far more.
+    let slack = 6 + 2 * (bytes.len() as i64 >> 20);
     let other = std::env::temp_dir().join(format!("MoruMori-1-test-{}.nnue", std::process::id()));
     std::fs::write(&other, bytes).unwrap();
     let other = other.to_str().unwrap();
@@ -179,7 +181,7 @@ fn networks_replace_each_other() {
     assert!(app.rest().iter().any(|l| l.contains("cannot read")));
     assert_eq!(bare(&mut app), second);
     if let (Some(before), Some(after)) = (before, megabytes(&app)) {
-        assert!(after < before + 40, "{before} MB, then {after}");
+        assert!(after < before + slack, "{before} MB, then {after}");
     }
     let _ = std::fs::remove_file(other);
 }

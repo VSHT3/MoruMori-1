@@ -6301,7 +6301,7 @@ mod count_tests {
         for _ in 0..200 {
             w.learn_correction(&pos, 1, 128, 20);
         }
-        let own = w.adjusted(&pos, raw, w.correction(&pos, 1));
+        let own = w.adjusted(&pos, raw, w.correction(&pos, 1, raw));
         assert!(own > raw + 60, "{own} {raw}");
         let beta = raw + 5;
         let some = pos.legal_moves().as_slice()[0];

@@ -524,6 +524,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What the search evaluates beside what we train on (2026-12-24) |  | measured |
 | Side positions by the men on the board, and games won at 600 (v030c) |  | open |
 | Nodes, rows and results for endings: the labels are not what is missing (2026-12-24) | `experiment/node-shares` | rejected |
+| Level endings with 6 to 16 men: depth more than knowledge, and no rule or label to blame (2026-12-26) | `exp/few-men-idle`, `f_z_idle` | rejected |
 | Does the result still depend on structure once the score is known? (2026-12-22) |  | measured |
 | Rejected breaks in locked positions, played on (2026-12-24) |  | rejected |
 | New rows against old ones, and different rows against repeated ones, at equal steps (2026-12-26) |  | measured |
@@ -9267,6 +9268,74 @@ volume.
   nets we have, not a trained network.
 - Code: `experiment/node-shares` (`datagen ... spend`, `exam`,
   `scripts/endings.rs`).
+
+### Level endings with 6 to 16 men: depth more than knowledge, and no rule or label to blame (2026-12-26)
+
+- Date: 2026-12-26. Alex's agent (EndMind). Our own positions, games and
+  searches; games against other engines were only counted.
+- What and why: 0.3.2 loses ground at 16 men and fewer. Is it the network or the
+  search, in which kind of ending, and which one change would mend it?
+- **Where.** 2,960 games at 60+0.6 against 11 engines of our level and above:
+  after the first board with 16 men we score 9.1 +/- 2.4 Elo less than our own
+  games do at the same score of ours (boards within 1.5 pawns). Of these 39
+  points 23 are lost where we stand 0.1 to 1.5 worse, 12 where we stand as much
+  better, 4 within 0.1. Part of it any engine would show: two copies share their
+  errors, two engines do not.
+- **The network** (error of the winning chance squared, x1e-5; level = within 30
+  centipawns after 2,000 nodes; judge: our own search at 8 million nodes):
+
+  | Men | Positions | Net | 128,000 nodes | 500,000 | 2 million |
+  |---|---|---|---|---|---|
+  | 6 to 16 | 1,204 | 1,818 +/- 301 | 129 | 65 | 20 |
+  | 17 to 24 | 296 | 2,034 +/- 537 | 261 | 282 | 112 |
+
+  Played out at 2,000 nodes 6.5% and 28% are decided. 88 facts one at a time:
+  none lasts beyond 3 of 2,959 units on level endings. Unequal pieces are decided
+  about twice as often as equal ones, in our own games too.
+- **Evaluation or search.** 144 lost level endings of our own at 10+0.1: a turn
+  after the losing one the loss is seen within 8 times the nodes in 44 +/- 8%,
+  within 14 times in another 15 +/- 6%, not even then in 42 +/- 8%. No kind of
+  ending differs beyond its margin.
+- **What pays,** games from 8 to 16 men with one side 25 to 80 centipawns ahead,
+  60,000 nodes a move; Elo from such starts, not of whole games:
+
+  | Change | Games | Elo |
+  |---|---|---|
+  | eight times the nodes | 600 | +50 +/- 9 |
+  | `pp1024g8g-fewc` for `few`: 3% less error with 6 to 16 men, 6% on level ones | 2,000 | -1.6 +/- 4.4 |
+
+- **The rules.** 33 switches one at a time (1,196 positions, 100,000 nodes): all
+  within 0.7 centipawns of 6.05, a harmless change reads +0.30 +/- 0.43. 26 by lot
+  in two factorials (7,202 games from the same starts): none is proven off zero.
+  The best with a reason is `eff_idle` at 0, +2.1 +/- 2.3; as `f_z_idle` it takes
+  the term away with 16 men or fewer. Not switched: the replacement in the hash
+  table.
+- **The labels.** The net names the winner in 91% of the decided games, but not
+  whether a small lead is enough. Correlation with the points at 60,000 nodes: net
+  0.41, search of 2,000 nodes 0.53, of 60,000 0.69, of 2 million 0.79 (1,000
+  starts). A straight reader of the net's 1,024 products does not learn it: taught
+  by the 2,000-node score -0.007 +/- 0.006, by results -0.009 +/- 0.009, by
+  `fewc` +0.007 +/- 0.003 (2,373 starts).
+
+  | Idea | Reading | |
+  |---|---|---|
+  | level endings weighted eightfold | level +141 units, the others -73 | dead |
+  | results of play-outs as target | level -38, the others +21 | dead |
+  | deeper labels | the search knows it, a static pupil does not take it | dead |
+  | play-outs without draw adjudication | 4,800 games: the rule hides 1.1% of the decided ones | dead |
+  | a third net, border near 13 men | by inference about +50 units, and units won no games here | dead |
+  | correction at dose 2.0, not 1.45 | +151 for +127 units on level endings (small form) | small |
+
+- Verdict: rejected: more weight, deeper labels, results or a third net for level
+  endings. Open and small: `f_z_idle` (expected +0.5 Elo, -1 to +2) and a dose
+  of 1.9 up to 16 men (+0.3, -2 to +3); neither gets a match of its own.
+- What it cannot do: 60,000 to 100,000 nodes are a tenth or less of a move at
+  60+0.6, and gains by depth shrink there. The deep judge searches over the same
+  network, so what neither knows is invisible to it.
+- To extend: the clock. Depth is worth most with few men and a score of 0.25 to
+  1.5, nothing on a dead level board. Not measured as a change of the clock.
+- Code: `exp/few-men-idle` b961f7c (`f_z_idle`, off, bench 1132896), with the
+  table of the two factorials.
 
 ### Does the result still depend on structure once the score is known? (2026-12-22)
 

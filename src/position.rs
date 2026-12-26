@@ -3,6 +3,7 @@
 //! rather than unmaking.
 
 use crate::attacks::*;
+use crate::params::f_g4_uncover;
 use crate::types::*;
 
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -1234,9 +1235,131 @@ impl Position {
             let blockers = between(king, pop_lsb(&mut snipers)) & occ;
             if blockers.is_power_of_two() {
                 theirs |= blockers & self.colors[them];
+            } else if f_g4_uncover() != 0 && blockers == 0 {
+                // Check from behind the man that moved: nobody but the king takes back.
+                return self.pinned & !line(self.king_sq(us), to) | self.colors[them] & !self.pieces[KING];
             }
         }
         self.pinned & !line(self.king_sq(us), to) | theirs & !line(king, to)
+    }
+
+    /// What the side to move wins at best by one capture of a man on `hit` and the
+    /// exchange behind it, in centipawns, and that capture; 0 if nothing is to be
+    /// won. The dearest men are asked first, and of those that can take each only
+    /// the cheapest: few exchanges have to be played out. (`hit` may hold squares
+    /// that we do not attack. Promotions are left out.) Never in check.
+    pub fn best_exchange(&self, hit: u64) -> (i32, Move) {
+        let (us, occ) = (self.stm, self.occ());
+        let theirs = self.colors[us ^ 1];
+        let hit = hit & theirs;
+        let mut best = (0, Move::NONE);
+        for pt in (PAWN..KING).rev() {
+            let mut men = hit & self.pieces[pt];
+            while men != 0 && best.0 < SEE_VALUE[pt] {
+                let to = pop_lsb(&mut men);
+                let able = !self.pinned | line(self.king_sq(us), to);
+                let takers = self.attackers_to(to, occ) & self.colors[us] & able;
+                if takers == 0 {
+                    continue;
+                }
+                let (kind, taker) = self.cheapest(takers);
+                let from = lsb(taker);
+                let won = if self.attackers_to(to, occ ^ taker) & theirs == 0 {
+                    SEE_VALUE[pt]
+                } else if kind == KING {
+                    0
+                } else {
+                    self.exchange_worth(from, to)
+                };
+                if won > best.0 {
+                    best = (won, Move::new(from, to, CAPTURE));
+                }
+            }
+        }
+        best
+    }
+
+    /// What the plain capture on `to` by our man on `from` is worth: the most
+    /// that `see_ge` grants it.
+    fn exchange_worth(&self, from: usize, to: usize) -> i32 {
+        let ring = self.attackers_to(to, 0);
+        let steps = self.pieces[PAWN] | self.pieces[KNIGHT] | self.pieces[KING];
+        let able = !self.held_back(from, to);
+        let mut occ = self.occ() & !bit(from);
+        // What the side that took has won so far, for each capture, if the
+        // exchange ended with it.
+        let mut won = [0i32; 32];
+        won[0] = SEE_VALUE[self.piece_on(to) % 6];
+        let mut at_stake = SEE_VALUE[self.piece_on(from) % 6];
+        let (mut side, mut last) = (self.stm ^ 1, 0);
+        loop {
+            let near = ring & occ & (steps | queen_attacks(to, occ));
+            let takers = near & self.colors[side] & able;
+            if takers == 0 {
+                break;
+            }
+            let (kind, taker) = self.cheapest(takers);
+            // (A pinned man guards the square from a king all the same.)
+            if kind == KING && near & self.colors[side ^ 1] != 0 {
+                break;
+            }
+            last += 1;
+            won[last] = at_stake - won[last - 1];
+            at_stake = SEE_VALUE[kind];
+            occ ^= taker;
+            side ^= 1;
+        }
+        // Each side takes back only if that is better than leaving it.
+        for i in (1..=last).rev() {
+            won[i - 1] = won[i - 1].min(-won[i]);
+        }
+        won[0]
+    }
+
+    /// Whether a move that loses its man on the square loses nothing all the
+    /// same: whoever takes it leaves us an exchange worth the difference, as he
+    /// guarded another man, shut a line or pinned one of ours, or as the move
+    /// opened a line. Not in check.
+    #[inline(never)]
+    pub fn is_amended(&self, mv: Move) -> bool {
+        let (us, from, to) = (self.stm, mv.from(), mv.to());
+        let worth = |sq: usize| SEE_VALUE[self.piece_on(sq) % 6];
+        // (What a pawn wins by promoting is lost with the new piece.)
+        let won = if mv.is_en_passant() {
+            SEE_VALUE[PAWN]
+        } else if mv.is_capture() {
+            worth(to)
+        } else {
+            0
+        };
+        let owed = worth(from) - won;
+        // A man of theirs worth it must be attacked by now, or a line of ours end at
+        // the man that moves or at one that can take him, or a man of ours be pinned
+        // that guards the square: if the pinner takes, he is free.
+        let theirs = self.colors[us ^ 1];
+        let prey = theirs & !self.pieces[KING] & !self.worth_less_than(owed) & !bit(to);
+        let near = self.attackers_to(to, self.occ() ^ bit(from));
+        let doors = bit(from) | near & theirs;
+        if near & self.pinned == 0 && self.attacks_by(us) & (prey | doors) == 0 {
+            return false;
+        }
+        let mut next = *self;
+        next.make(mv);
+        let mut takers = next.attackers_to(to, next.occ()) & next.colors[next.stm];
+        while takers != 0 {
+            let from = pop_lsb(&mut takers);
+            let promotes = next.piece_on(from) % 6 == PAWN && matches!(rank_of(to), 0 | 7);
+            let taking = Move::new(from, to, if promotes { PROMO_CAPTURE + (QUEEN - KNIGHT) as u16 } else { CAPTURE });
+            if !next.is_pseudo_legal(taking) || !next.is_legal(taking) {
+                continue;
+            }
+            let mut after = next;
+            after.make(taking);
+            if after.in_check() || after.best_exchange(after.attacks_by(after.stm)).0 < owed {
+                return false;
+            }
+        }
+        true
     }
 
     /// Pieces of both sides worth less than `value`, kings left out. Added up

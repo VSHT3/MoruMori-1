@@ -68,20 +68,6 @@ pub(super) struct Ply {
 }
 
 impl Ply {
-    pub(super) const fn new() -> Ply {
-        Ply {
-            waiting: false,
-            mv: Move::NONE,
-            prev: MaybeUninit::uninit(),
-            deltas: Deltas::new(),
-            #[cfg(pawn_pairs)]
-            pawns: Skeletons::new(),
-            ksq: [0; 2],
-            rebucket: [false; 2],
-            boards: [[NO_PIECE; 64]; 2],
-        }
-    }
-
     /// Work out what the move changes, if that is still to be done.
     #[inline(always)]
     fn find_changes(&mut self) {
@@ -472,7 +458,7 @@ fn pair_row(net: &Part, f: usize) -> *const i8 {
 impl Accumulators {
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
-        let e = &mut self.stack[ply];
+        let e = &mut self.memory.stack[ply];
         e.th.waiting = true;
         e.th.mv = mv;
         e.th.prev.write(*prev);
@@ -500,15 +486,14 @@ impl Accumulators {
             }
         }
         if PARTS > 1 && e.n_sub > e.n_add {
-            let men = prev.occ().count_ones();
-            e.hand = Network::part(men) != Network::part(men - 1);
+            e.hand = BORDERS.contains(&prev.occ().count_ones());
         }
     }
 
     #[inline(always)]
     pub(super) fn push_null_threats(&mut self, ply: usize) {
-        let ksq = self.stack[ply - 1].th.ksq;
-        let e = &mut self.stack[ply];
+        let ksq = self.memory.stack[ply - 1].th.ksq;
+        let e = &mut self.memory.stack[ply];
         e.th.waiting = false;
         e.th.deltas.n = 0;
         #[cfg(pawn_pairs)]
@@ -525,12 +510,27 @@ impl Accumulators {
     /// in one pass.
     #[inline(always)]
     fn step<const N: usize>(&mut self, net: &Part, ply: usize, persps: [usize; N], mut fuse: Option<(&mut sparse::Input, usize)>) {
-        let Accumulators { stack, cache, part, .. } = self;
+        let Accumulators { memory, part, .. } = self;
+        let Memory { stack, cache } = &mut **memory;
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
         let (before, e) = (&before[ply - 1], &mut after[0]);
-        e.th.find_changes();
         let views = persps.map(|p| view(p, e.th.ksq[p] as usize));
+        if sparse::AHEAD > 0 {
+            for k in 0..N {
+                let ask = |(piece, sq): (u8, u8)| {
+                    let r = row(net, feature(persps[k], views[k], piece as usize, sq as usize));
+                    sparse::prefetch_lines::<{ sparse::AHEAD }>(r.as_ptr());
+                };
+                // (Not a castling rook's, and in vain after a null move.)
+                ask(e.add[0]);
+                ask(e.sub[0]);
+                if e.n_sub == 2 {
+                    ask(e.sub[1]);
+                }
+            }
+        }
+        e.th.find_changes();
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
         const { assert!(N <= 2) };
@@ -558,6 +558,7 @@ impl Accumulators {
                 // Without branches: whether a change is an addition is random.
                 let (f, keep) = threats::row(persps[k], views[k].flip, d);
                 let r = threat_row(net, f);
+                sparse::prefetch_narrow(r);
                 // Both lists hold every change of the move (`MAX_DELTAS`).
                 unsafe {
                     adds.get_unchecked_mut(k).get_unchecked_mut(na[k]).write(r);
@@ -573,8 +574,7 @@ impl Accumulators {
             let plus = c.add() as usize;
             for k in 0..N {
                 let r = pair_row(net, pawn_pairs::index(persps[k], views[k].flip, c));
-                #[cfg(not(avx512))]
-                sparse::prefetch_row(r);
+                sparse::prefetch_narrow(r);
                 adds[k][na[k]].write(r);
                 subs[k][ns[k]].write(r);
                 na[k] += plus;
@@ -639,7 +639,7 @@ impl Accumulators {
         let own = 2 * self.part + persp;
         let (mut j, mut least, mut build) = (ply, 0, 0);
         loop {
-            let e = &self.stack[j];
+            let e = &self.memory.stack[j];
             if e.computed[own] {
                 return j;
             }
@@ -663,7 +663,7 @@ impl Accumulators {
         count!(REFRESHES, 1);
         // Only the pieces and the board are taken back, all that is read.
         let mut pos = *pos;
-        for e in self.stack[at + 1..=ply].iter().rev() {
+        for e in self.memory.stack[at + 1..=ply].iter().rev() {
             for &(piece, sq) in &e.add[..e.n_add as usize] {
                 let (piece, sq) = (piece as usize, sq as usize);
                 pos.pieces[piece % 6] ^= bit(sq);
@@ -677,8 +677,8 @@ impl Accumulators {
                 pos.board[sq] = piece as u8;
             }
         }
-        let e = &mut self.stack[at];
-        refresh(net, &mut self.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[2 * self.part + persp], &pos, persp);
+        let e = &mut self.memory.stack[at];
+        refresh(net, &mut self.memory.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[2 * self.part + persp], &pos, persp);
         e.computed[2 * self.part + persp] = true;
     }
 
@@ -688,7 +688,13 @@ impl Accumulators {
         self.part = Network::part(pos.occ().count_ones());
         let net = &net.parts[self.part];
         let mut l1 = sparse::Input::new();
-        let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));
+        // Four times in five the ply above has both views, and nothing else is
+        // to be looked at.
+        let both = 2 * self.part..2 * self.part + 2;
+        let from = match &self.memory.stack[ply.saturating_sub(1)..=ply] {
+            [before, e] if before.computed[both.clone()] == [true; 2] && e.computed[both] == [false; 2] && e.refresh == [false; 2] => [ply - 1; 2],
+            _ => [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp)),
+        };
         if from[0] == from[1] && from[0] < ply {
             count!(VIEWS, 2);
             for i in from[0] + 1..ply {
@@ -711,7 +717,7 @@ impl Accumulators {
     fn evaluate_view(&mut self, net: &Part, pos: &Position, ply: usize, persp: usize, from: usize, l1: &mut sparse::Input) {
         if from == ply {
             count!(READY, 1);
-            sparse::transform(&self.stack[ply].vals[2 * self.part + persp], l1, (persp ^ pos.stm) * (HIDDEN / 2));
+            sparse::transform(&self.memory.stack[ply].vals[2 * self.part + persp], l1, (persp ^ pos.stm) * (HIDDEN / 2));
             return;
         }
         count!(VIEWS, 1);
@@ -725,7 +731,7 @@ impl Accumulators {
     #[cfg(test)]
     pub(super) fn vals(&self, ply: usize, persp: usize) -> Option<&[i16; HIDDEN]> {
         let own = 2 * self.part + persp;
-        self.stack[ply].computed[own].then_some(&self.stack[ply].vals[own])
+        self.memory.stack[ply].computed[own].then_some(&self.memory.stack[ply].vals[own])
     }
 }
 

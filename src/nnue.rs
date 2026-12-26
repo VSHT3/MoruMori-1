@@ -329,17 +329,12 @@ fn fill(net: &mut Part, body: &[u8], qb: i32) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-unsafe extern "C" {
-    fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
-}
-
 /// The memory a network is kept in. On Linux it is aligned to 2 MiB and marked
 /// for transparent huge pages, so that the input weights, read at random
 /// rows, cost far fewer page-table misses.
 fn room() -> std::alloc::Layout {
     let layout = std::alloc::Layout::new::<Network>();
-    if cfg!(target_os = "linux") { layout.align_to(2 << 20).unwrap().pad_to_align() } else { layout }
+    if cfg!(target_os = "linux") { layout.align_to(crate::tt::HUGE).unwrap().pad_to_align() } else { layout }
 }
 
 /// Memory for a network, or null if the system has no room for one.
@@ -347,10 +342,9 @@ fn place() -> *mut Network {
     // SAFETY: the layout is not empty.
     unsafe {
         let p = std::alloc::alloc(room());
-        // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
         #[cfg(target_os = "linux")]
         if !p.is_null() {
-            madvise(p.cast(), room().size(), 14);
+            crate::tt::mark_huge(p, room().size());
         }
         p.cast()
     }
@@ -658,9 +652,34 @@ impl Cached {
     }
 }
 
+/// What every evaluation reads and writes, in one piece on huge pages
+/// (`tt::zeroed`: the alignment is `tt::HUGE`). Zeros are a valid beginning.
+#[cfg_attr(target_os = "linux", repr(C, align(0x20_0000)))]
+#[cfg_attr(not(target_os = "linux"), repr(C, align(64)))]
+struct Memory {
+    /// Filled when the first network comes (`Accumulators::reset`).
+    cache: [Cached; 4 * INPUT_BUCKETS * PARTS],
+    stack: [Entry; MAX_PLY + 8],
+}
+
+impl Memory {
+    fn new() -> Box<Memory> {
+        let layout = std::alloc::Layout::new::<Memory>();
+        // SAFETY: all fields are numbers and truth values, for which zero bytes
+        // are valid, or not yet anything; the memory is the global
+        // allocator's, with the type's own layout.
+        unsafe {
+            let p = crate::tt::zeroed(layout).cast::<Memory>();
+            if p.is_null() {
+                std::alloc::handle_alloc_error(layout);
+            }
+            Box::from_raw(p)
+        }
+    }
+}
+
 pub struct Accumulators {
-    stack: Box<[Entry]>,
-    cache: Box<[Cached]>,
+    memory: Box<Memory>,
     /// The part of the network asked last.
     part: usize,
     /// The network the cache was filled from.
@@ -969,22 +988,8 @@ fn update_and_activate<const A: usize, const S: usize>(
 
 impl Accumulators {
     pub fn new() -> Accumulators {
-        let empty = Entry {
-            vals: [[0; HIDDEN]; 2 * PARTS],
-            computed: [false; 2 * PARTS],
-            refresh: [false; 2],
-            hand: false,
-            n_add: 0,
-            n_sub: 0,
-            add: [(0, 0); 2],
-            sub: [(0, 0); 2],
-            #[cfg(threats)]
-            th: threat_acc::Ply::new(),
-        };
-        let blank = Cached::empty([0; HIDDEN]);
         Accumulators {
-            stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
-            cache: vec![blank; 4 * INPUT_BUCKETS * PARTS].into_boxed_slice(),
+            memory: Memory::new(),
             part: 0,
             cache_net: std::ptr::null(),
         }
@@ -1002,14 +1007,14 @@ impl Accumulators {
         #[cfg(all(threats, target_feature = "avx2"))]
         let _ = std::ptr::from_ref(net).expose_provenance();
         if !std::ptr::eq(self.cache_net, net) {
-            for (cache, part) in self.cache.chunks_exact_mut(4 * INPUT_BUCKETS).zip(&net.parts) {
+            for (cache, part) in self.memory.cache.chunks_exact_mut(4 * INPUT_BUCKETS).zip(&net.parts) {
                 cache.fill(Cached::empty(part.ft_bias));
             }
             self.cache_net = net;
         }
         let part = Network::part(pos.occ().count_ones());
-        let cache = &mut self.cache[part * 4 * INPUT_BUCKETS..];
-        let e = &mut self.stack[0];
+        let cache = &mut self.memory.cache[part * 4 * INPUT_BUCKETS..];
+        let e = &mut self.memory.stack[0];
         for persp in [WHITE, BLACK] {
             refresh(&net.parts[part], cache, &mut e.vals[2 * part + persp], pos, persp);
         }
@@ -1025,7 +1030,7 @@ impl Accumulators {
     /// ply of the position after the move.
     #[inline]
     pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
-        let e = &mut self.stack[ply];
+        let e = &mut self.memory.stack[ply];
         e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];
         e.hand = false;
@@ -1061,7 +1066,7 @@ impl Accumulators {
     /// A null move changes no features.
     #[inline]
     pub fn push_null(&mut self, ply: usize) {
-        let e = &mut self.stack[ply];
+        let e = &mut self.memory.stack[ply];
         e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];
         e.hand = false;
@@ -1073,7 +1078,7 @@ impl Accumulators {
 
     #[cfg(not(threats))]
     fn update(&mut self, net: &Part, ply: usize, persp: usize, v: View) {
-        let (before, after) = self.stack.split_at_mut(ply);
+        let (before, after) = self.memory.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
         let out = &mut e.vals[persp];
@@ -1090,7 +1095,7 @@ impl Accumulators {
     /// result for `weights`.
     #[cfg(not(sparse_net))]
     fn update_activate(&mut self, net: &Part, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
-        let (before, after) = self.stack.split_at_mut(ply);
+        let (before, after) = self.memory.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
         let out = &mut e.vals[persp];
@@ -1108,7 +1113,7 @@ impl Accumulators {
     /// result, which go to `l1` from `base` on (format 3).
     #[cfg(all(sparse_net, not(threats)))]
     fn update_transform(&mut self, net: &Part, ply: usize, persp: usize, v: View, l1: &mut sparse::Input, base: usize) {
-        let (before, after) = self.stack.split_at_mut(ply);
+        let (before, after) = self.memory.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
         let out = &mut e.vals[persp];
@@ -1131,17 +1136,17 @@ impl Accumulators {
         for persp in [WHITE, BLACK] {
             // The side to move's products come first.
             let base = if persp == pos.stm { 0 } else { HIDDEN / 2 };
-            if self.stack[ply].computed[persp] {
-                sparse::transform(&self.stack[ply].vals[persp], &mut l1, base);
+            if self.memory.stack[ply].computed[persp] {
+                sparse::transform(&self.memory.stack[ply].vals[persp], &mut l1, base);
                 continue;
             }
             let mut j = ply;
             let incremental = loop {
-                if self.stack[j].refresh[persp] {
+                if self.memory.stack[j].refresh[persp] {
                     break false;
                 }
                 j -= 1;
-                if self.stack[j].computed[persp] {
+                if self.memory.stack[j].computed[persp] {
                     break true;
                 }
             };
@@ -1152,8 +1157,8 @@ impl Accumulators {
                 }
                 self.update_transform(net, ply, persp, v, &mut l1, base);
             } else {
-                let e = &mut self.stack[ply];
-                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+                let e = &mut self.memory.stack[ply];
+                refresh(net, &mut self.memory.cache, &mut e.vals[persp], pos, persp);
                 e.computed[persp] = true;
                 sparse::transform(&e.vals[persp], &mut l1, base);
             }
@@ -1173,19 +1178,19 @@ impl Accumulators {
         for persp in [WHITE, BLACK] {
             // The side to move's view meets the first half of the output weights.
             let half = if persp == pos.stm { &weights[..HIDDEN] } else { &weights[HIDDEN..] };
-            if self.stack[ply].computed[persp] {
-                sum += activate(&self.stack[ply].vals[persp], half);
+            if self.memory.stack[ply].computed[persp] {
+                sum += activate(&self.memory.stack[ply].vals[persp], half);
                 continue;
             }
             // Walk back to the nearest computed ancestor; a refresh on the
             // way means updating step by step is not possible.
             let mut j = ply;
             let incremental = loop {
-                if self.stack[j].refresh[persp] {
+                if self.memory.stack[j].refresh[persp] {
                     break false;
                 }
                 j -= 1;
-                if self.stack[j].computed[persp] {
+                if self.memory.stack[j].computed[persp] {
                     break true;
                 }
             };
@@ -1196,8 +1201,8 @@ impl Accumulators {
                 }
                 sum += self.update_activate(net, ply, persp, v, half);
             } else {
-                let e = &mut self.stack[ply];
-                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+                let e = &mut self.memory.stack[ply];
+                refresh(net, &mut self.memory.cache, &mut e.vals[persp], pos, persp);
                 e.computed[persp] = true;
                 sum += activate(&e.vals[persp], half);
             }

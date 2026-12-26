@@ -34,6 +34,7 @@ mod search;
 mod single;
 #[cfg(test)]
 mod slow;
+mod story;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

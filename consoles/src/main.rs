@@ -29,6 +29,8 @@ mod position;
 mod search;
 #[path = "../../src/single.rs"]
 mod single;
+#[path = "../../src/story.rs"]
+mod story;
 #[path = "../../src/threats.rs"]
 mod threats;
 #[path = "../../src/tt.rs"]

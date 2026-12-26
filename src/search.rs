@@ -22,6 +22,7 @@ use crate::machine::Crew;
 use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
+use crate::story::{self, Story};
 use crate::tt::*;
 use crate::types::*;
 use std::mem::MaybeUninit;
@@ -488,6 +489,10 @@ pub struct Worker {
     root_depth: i32,
     /// What a draw is worth to the side to move at the root.
     draw: i32,
+    /// What the searches before this one in the game came to (`f_v4_*`), and the
+    /// position of the last one (0: none).
+    story: Story,
+    last_root: u64,
     /// Iterations in a row that ended with the same best move.
     settled: i32,
     nmp_min_ply: usize,
@@ -1207,6 +1212,8 @@ impl Worker {
             seldepth: 0,
             root_depth: 0,
             draw: 0,
+            story: Story::new(),
+            last_root: 0,
             settled: 0,
             nmp_min_ply: 0,
             root_best: Move::NONE,
@@ -1234,6 +1241,8 @@ impl Worker {
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
         self.plan = [[0; 64]; 2];
+        self.story = Story::new();
+        self.last_root = 0;
     }
 
     pub fn forget_network(&mut self) {
@@ -1355,6 +1364,9 @@ impl Worker {
     /// counter runs up, and corrected.
     #[inline(always)]
     fn adjusted(&self, pos: &Position, raw: i32, correction: i32) -> i32 {
+        // The game has stood still for ten moves, and so has the score: as long as
+        // no pawn moves and nothing is taken, the lead is worth less.
+        let raw = if self.story.stands && pos.halfmove >= story::CALM { raw * 27 / 32 } else { raw };
         let faded = raw - raw * (pos.halfmove as i32).min(100) / 100 * fade() / 2048;
         (faded + correction).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
     }
@@ -2763,6 +2775,10 @@ impl Worker {
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
+        // The last search was for our move before this one.
+        let two_on = self.last_root != 0 && self.keys.iter().rev().nth(1) == Some(&self.last_root);
+        self.last_root = pos.hash;
+        self.story.begin(two_on, pos.halfmove);
         self.null_floor = 0;
         if hist_keep() < 100 {
             for e in &mut self.hist.main {
@@ -2906,7 +2922,9 @@ impl Worker {
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
-                        * (hi - lo).max(3.0).sqrt();
+                        * (hi - lo).max(3.0).sqrt()
+                        * if f_v4_clock_fall() != 0 { self.story.stake(score) } else { 1.0 }
+                        * if f_v4_clock_level() != 0 && self.story.level() { 0.5 } else { 1.0 };
                     if self.time_is_up(soft_ms as f64 * scale) {
                         break;
                     }
@@ -2929,6 +2947,11 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
+        // (The only legal move gets a millisecond: a score from so few plies is no
+        // promise that the next one can fall short of.)
+        if result.depth > 0 && !(managed && legal.len == 1) {
+            self.story.note(result.score);
+        }
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }

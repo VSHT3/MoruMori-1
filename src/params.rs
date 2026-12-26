@@ -508,6 +508,32 @@ params! {
     // there puts three times as many right as one at other nodes with an "at most".
     // (Late moves by how far below alpha that "at most" lies: counted, nothing in it.)
     f_h4_contested = 0, 0, 1;
+
+    // ----- The fourth round: what the game has shown (`story.rs`) -----
+    // Counts: 52,000 of our own finished games at 10+0.1 (6.7 million scores with the
+    // result), and 132 of them thought through again move by move with 400,000 and
+    // 1,200,000 nodes (174 million first looks at late moves). "Ratio": how often such
+    // a look beats alpha, over how often others with the same depth, node, history and
+    // evaluations do. How a score came about says nothing in the results: not its
+    // trend, nor how long a lead has stood.
+    // A position that stood on the board before the root, and is no draw yet, is worth
+    // Twenty half-moves without a pawn move or capture at the root, and the last four
+    // scores within 20: as long as neither comes, the evaluation counts 27/32. A lead
+    // was worth 0.81 to 0.86 there if a quiet move followed, 0.9 to 1 after a pawn move.
+    // (`f_fade` and `f_s_locked` ask for the counter in the tree, not for the game.)
+    // (Like idea: Stockfish, Obsidian, Berserk, PlentyChess and others.)
+    f_v4_stood = 0, 0, 1;
+    // Clock: half the time where the last four searches came to scores within 8 of
+    // level. Three times the nodes changed the move there 0.47 (+/- 0.17) times as often
+    // as the clock's own facts promise, and won 0.04 thousandths, not 0.24 (14,500
+    // searches in 236 games). A tenth of all moves. (Overlaps with `f_r3_still`.)
+    f_v4_clock_level = 0, 0, 1;
+    // Clock: a quarter more time where the score is 4 or more below that of our last
+    // search, a fifth less where it is as much above. In the same count three times the
+    // nodes changed the move 1.10 and 0.85 times as often as promised, and won 1.2 and
+    // 0.7 times as much. (That a falling score deserves time is an old, common idea.)
+    // (Like idea: Stockfish, Obsidian, Integral, Reckless and others.)
+    f_v4_clock_fall = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

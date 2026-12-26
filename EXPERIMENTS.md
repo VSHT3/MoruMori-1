@@ -2003,8 +2003,10 @@ marked *uncertain*.
 
   The two at 20+0.2 were stopped by the hour, not by their score. Forecasts before the first game: +4 (-3 to
   +11) for each of the three. **60+0.6 on the
-  real clock, 1,000 pairs in parts on the fork, not read yet:** 51935890932 (300 pairs) and what follows it;
-  51933085699 was stopped unread to free its places.
+  real clock, 1,000 pairs in parts on the fork, still
+  playing:** after 522 pairs +10.0 +/- 8.2, Ptnml [0, 61, 373, 85, 3], an interim reading (51935890932, 51939477362,
+  51943973216 and the finished pieces of 51933085699). Of the match at 10+0.1, 706 pairs were played on a rented
+  machine whose timing was doubted later; without them it reads +0.8 +/- 6.1 (1,294 pairs).
 - **A trap found by the other side:** the nine tuned `se_*` together make the singular margin zero in 3.7% of the
   tests (0.5% before) and hide a mate. So the three that make the margin (`se_margin`, `se_former`,
   `se_trust`) keep the old values in the final set, and so does `null_told`; the other six are tuned.

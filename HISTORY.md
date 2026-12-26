@@ -131,6 +131,11 @@ tables under 0.3.2 are still the newest of that kind.
   it looked at 2.4 +/- 0.3% more positions a second, on ARM servers 6%. The third
   network and the new numbers, whose positions cost a little more each, take it back:
   this version ran at 0.966 of the speed of 0.3.2 in the match between them.
+  - After that match came one more step, for processors with AVX2: the half of the sums that
+    only the pieces themselves change is brought up to date in smaller portions. The same
+    moves in 0.8 +/- 0.2% less time on an EPYC 7763. A model of Intel's processors
+    says a little faster from Skylake on and a little slower on Haswell and Broadwell; there
+    it is not measured yet.
 - **Chess960:** two boards that differ only in which of two rooks may still castle now count
   as different positions in the engine's memory. In normal chess nothing changes.
 - **Castling rights, prepared:** until now our networks could not see whether a side may
@@ -146,8 +151,8 @@ tables under 0.3.2 are still the newest of that kind.
   v5, run 51970544206, fork), Ptnml [0, 128, 636, 202, 0], no time losses.
   The test was passed (LLR 4.36, asked 2.94).
   - Played by `4298f28` with the same three networks as a whole file. What came after it
-    is the smaller form of the file, the two points on castling, texts and the version
-    number. This version then played `4298f28` 200 games from 100 openings with counted
+    is the smaller form of the file, the last step under "Speed", the two points on
+    castling, texts and the version number. This version then played `4298f28` 200 games from 100 openings with counted
     positions in place of a clock: each pair was the same game twice, move by move.
   - 2,000 games were planned. Two of the 40 machines broke off while they sent in a
     report, not in a game; what they had played by then is counted.

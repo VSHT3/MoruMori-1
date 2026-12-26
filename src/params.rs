@@ -465,6 +465,12 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // Two networks of which the root chooses one (`cfg(by_root)`), at the first
+    // search that asks the other: evaluations in the hash table that came from
+    // the one before are asked for anew;
+    f_root_ask = 0, 0, 1;
+    // what the correction tables hold keeps this many 128ths.
+    f_root_corr = 128, 0, 128;
 }
 
 #[cfg(feature = "tune")]

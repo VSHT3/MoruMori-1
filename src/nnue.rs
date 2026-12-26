@@ -89,7 +89,8 @@ pub struct Network {
 }
 
 impl Network {
-    /// The part asked about a board with `men`.
+    /// The part asked about a board with `men`, or, with `cfg(by_root)`, about
+    /// every board of a search whose root has them.
     #[inline(always)]
     fn part(&self, men: u32) -> usize {
         #[cfg(two_nets)]
@@ -213,9 +214,9 @@ fn parse(bytes: &[u8]) -> Result<Box<Part>, String> {
     let body = &bytes[HEADER..];
     // Header word 13: the threat inputs whose rows follow the rest (format 3),
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
-    // distance; bit 14 is for `whole`.
+    // distance; bits 14 and 15 are for `write`.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if (word(13) >> 12) & if PARTS > 1 { !4 } else { !0 } != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    if (word(13) >> 12) & if PARTS > 1 { !12 } else { !0 } != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -952,6 +953,12 @@ fn update_and_activate<const A: usize, const S: usize>(
 }
 
 impl Accumulators {
+    /// The part of the network the last search asked, where its root chose.
+    #[cfg(by_root)]
+    pub fn asked(&self) -> usize {
+        self.part
+    }
+
     pub fn new() -> Accumulators {
         let empty = Entry {
             vals: [[0; HIDDEN]; 2],
@@ -991,6 +998,7 @@ impl Accumulators {
             self.cache_net = net;
         }
         let part = net.part(pos.occ().count_ones());
+        self.part = part;
         let cache = &mut self.cache[part * 4 * INPUT_BUCKETS..];
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {

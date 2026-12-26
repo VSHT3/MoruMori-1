@@ -3,6 +3,8 @@
 //! beside `data`, so a torn write simply fails verification.
 
 use crate::machine::Crew;
+#[cfg(by_root)]
+use crate::params::f_root_ask;
 use crate::types::*;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
@@ -15,6 +17,8 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
+/// No search has asked another part of the network (`TT::since`).
+const NEVER: u8 = 255;
 
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
@@ -185,6 +189,9 @@ impl Drop for Table {
 pub struct TT {
     buckets: Table,
     age: AtomicU8,
+    /// The first search that asked the present part of a network whose root
+    /// chooses (`cfg(by_root)`), or `NEVER`.
+    since: AtomicU8,
     /// The threads that made the table and clear it.
     crew: Crew,
 }
@@ -319,7 +326,7 @@ impl TT {
             let small = SMALL_MB * 1024 * 1024 / std::mem::size_of::<Bucket>();
             Table::new(small, &crew).expect("no memory for the hash table")
         });
-        TT { buckets, age: AtomicU8::new(0), crew }
+        TT { buckets, age: AtomicU8::new(0), since: AtomicU8::new(NEVER), crew }
     }
 
     /// Empties the table. Must not run while a search uses it.
@@ -338,10 +345,31 @@ impl TT {
             });
         }
         self.age.store(0, Relaxed);
+        self.since.store(NEVER, Relaxed);
+    }
+
+    /// From this search on another part of the network answers.
+    #[cfg(by_root)]
+    pub fn other_part(&self) {
+        self.since.store(self.age.load(Relaxed), Relaxed);
+    }
+
+    /// The evaluation in an entry written in search `age` came from the part
+    /// asked now. Half a round of the counter later nothing older is left
+    /// that the count could tell.
+    #[inline(always)]
+    fn same_part(&self, age: u8) -> bool {
+        let since = self.since.load(Relaxed);
+        let now = self.age.load(Relaxed);
+        since == NEVER || now.wrapping_sub(age) & AGE_MASK <= now.wrapping_sub(since) & AGE_MASK
     }
 
     pub fn new_search(&self) {
         self.age.store((self.age.load(Relaxed) + 1) & AGE_MASK, Relaxed);
+        let since = self.since.load(Relaxed);
+        if since != NEVER && self.age.load(Relaxed).wrapping_sub(since) & AGE_MASK > AGE_MASK / 2 {
+            self.since.store(NEVER, Relaxed);
+        }
     }
 
     #[inline(always)]
@@ -365,6 +393,10 @@ impl TT {
             if e[0].load(Relaxed) ^ data == hash {
                 let mut entry = unpack(data);
                 entry.score = score_from_tt(entry.score, ply);
+                #[cfg(by_root)]
+                if f_root_ask() != 0 && !self.same_part((data >> 59) as u8) {
+                    entry.eval = NO_SCORE;
+                }
                 return Some(entry);
             }
         }

@@ -1234,7 +1234,7 @@ impl Worker {
         match self.net {
             Some(net) => {
                 let mut value = self.nnue.evaluate(net, pos, ply);
-                #[cfg(test)]
+                #[cfg(all(test, not(by_root)))]
                 assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
                 let group = (pos.occ().count_ones() as usize - 2) / 4;
                 value = value * (200 * 128 + WORTH_BY_MEN[group.min(7)] * men_share()) / (200 * 128);
@@ -2721,8 +2721,20 @@ impl Worker {
             }
         }
         self.net = self.sh.network(self.id);
+        #[cfg(by_root)]
+        let asked = self.nnue.asked();
         if let Some(net) = self.net {
             self.nnue.reset(net, pos);
+        }
+        // From here on the other of two networks answers, once a game.
+        #[cfg(by_root)]
+        if self.nnue.asked() != asked {
+            if self.id == 0 {
+                self.sh.tt.other_part();
+            }
+            for e in self.hist.corr.iter_mut() {
+                *e = (*e as i32 * f_root_corr() / 128) as i16;
+            }
         }
         let game_len = self.keys.len();
 

@@ -501,7 +501,7 @@ impl Accumulators {
         }
         // The capture that hands over to the other network: nothing of the
         // accumulators above it can be used below.
-        #[cfg(two_nets)]
+        #[cfg(all(two_nets, not(by_root)))]
         if prev.occ().count_ones() == MANY && e.n_sub > e.n_add {
             e.refresh = [true; 2];
         }
@@ -674,7 +674,10 @@ impl Accumulators {
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
-        self.part = net.part(pos.occ().count_ones());
+        #[cfg(not(by_root))]
+        {
+            self.part = net.part(pos.occ().count_ones());
+        }
         let net = &net.parts[self.part];
         let mut l1 = sparse::Input::new();
         let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));

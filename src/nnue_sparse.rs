@@ -1878,7 +1878,7 @@ mod tests {
             let mut l1 = Input::new();
             transform(&a, &mut l1, 0);
             transform(&b, &mut l1, HIDDEN / 2);
-            let head = &net.heads[round % OUTPUT_BUCKETS];
+            let head = &net.parts[0].heads[round % OUTPUT_BUCKETS];
             assert_eq!(layer1::<false>(head, &l1), scalar::layer1(head, &l1));
             // With dot products where the processor has them, and with AVX-512.
             assert_eq!(output(head, &l1), output_by_layers::<false>(head, &l1));

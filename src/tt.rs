@@ -3,6 +3,7 @@
 //! beside `data`, so a torn write simply fails verification.
 
 use crate::machine::Crew;
+use crate::params::f_t4_vouch;
 use crate::types::*;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
@@ -15,6 +16,11 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
+
+/// `f_t4_vouch`: added to the depth of a result that the first thread may count a
+/// ply deeper than it is (`Worker::signed`). No search is this deep, so the bit
+/// is free.
+pub const LENT: i32 = 128;
 
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
@@ -229,6 +235,8 @@ pub struct TTEntry {
     pub depth: i32,
     pub bound: u8,
     pub pv: bool,
+    /// The first thread may borrow a ply here (only under `f_t4_vouch`).
+    pub lent: bool,
 }
 
 impl TTEntry {
@@ -266,13 +274,15 @@ fn pack(mv: Move, score: i32, eval: i32, depth: i32, bound: u8, pv: bool, age: u
 
 #[inline(always)]
 fn unpack(d: u64) -> TTEntry {
+    let marked = f_t4_vouch() != 0;
     TTEntry {
         mv: Move(d as u16),
         score: (d >> 16) as i16 as i32,
         eval: (d >> 32) as i16 as i32,
-        depth: (d >> 48 & 255) as i32,
+        depth: (d >> 48 & if marked { 127 } else { 255 }) as i32,
         bound: (d >> 56 & 3) as u8,
         pv: d >> 58 & 1 != 0,
+        lent: marked && d >> 55 & 1 != 0,
     }
 }
 
@@ -421,6 +431,9 @@ impl TT {
         pv: bool,
         ply: usize,
     ) {
+        // The mark does not count when results are compared.
+        let (depth, lent) = if f_t4_vouch() != 0 { (depth & (LENT - 1), depth & LENT) } else { (depth, 0) };
+        let deep = if f_t4_vouch() != 0 { 127 } else { 255 };
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
         let mut slot = &bucket.0[0];
@@ -457,13 +470,13 @@ impl TT {
             }
             // Otherwise replace the shallowest, oldest entry.
             let old_age = (data >> 59) as u8;
-            let quality = (data >> 48 & 255) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32;
+            let quality = (data >> 48 & deep) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32;
             if quality < worst {
                 worst = quality;
                 slot = e;
             }
         }
-        let data = pack(mv, score_to_tt(score, ply), eval, depth, bound, pv, age);
+        let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);
         slot[0].store(hash ^ data, Relaxed);
         slot[1].store(data, Relaxed);
     }

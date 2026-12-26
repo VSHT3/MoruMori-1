@@ -468,6 +468,39 @@ params! {
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
 
+    // ----- Rules on trial: what several threads save each other -----
+    // None of them concerns a thread that is alone. (They were `f_m_*` on
+    // `rules/threads-m`; now no thread confirms itself by the first two.)
+    //
+    // The test of the hash move against the others takes a seventh of all nodes,
+    // more than half of these tests have been made by another thread already, and
+    // the answer is the one result that never reaches the hash table. Kept in
+    // common, a test is made once. An answer stands for no deeper test, but for
+    // another thread's that lacks one ply and only steers how deep to search.
+    // (Like idea: older Stockfish.)
+    f_t4_told = 0, 0, 1, 1.0;
+    // The first thread takes a helper's result that lacks one ply for its own:
+    // searching on confirms it in 98 of 100 deep nodes. What rests on such a
+    // result goes into the hash table a ply less deep, as it was tested, so that
+    // the threads cannot talk each other into a depth that none has searched.
+    // (Like idea: Coda, Cinder, Ethereal.)
+    f_t4_vouch = 0, 0, 1, 1.0;
+    // Where a helper holds another root move than the first thread, that move
+    // is five to ten times as likely to change in the next doubling of the
+    // search as where all agree. The clock listens: agreement ends the search
+    // sooner, and the time goes where the threads differ.
+    // (Like idea: Stockfish, Coda, Gaia, Triumviratus, Pawnocchio.)
+    f_t4_voices = 0, 0, 1, 1.0;
+    // How wrong the network lately was for a structure or for the last moves is
+    // true for whichever thread meets them, so the threads learn it together, in
+    // tables that grow with their number. What moves are worth stays with each.
+    // As the threads mostly search the same positions, each error is taught
+    // several times: at full steps the common tables cost four threads about 4%
+    // more nodes to the same depth. So they share the step as well, and then
+    // save 1.3 +/- 1.3% of the nodes.
+    // (Like idea: Igel.)
+    f_t4_common = 0, 0, 1, 1.0;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.

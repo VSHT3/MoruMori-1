@@ -99,9 +99,9 @@ impl Ply {
     }
 }
 
-/// The threat rows: from the file (`rows`, one row of THREAT_HIDDEN bytes per
-/// feature), or, for a file without them in a build with `--features
-/// threats`, made up for speed tests: a fixed pseudo-random sequence of small
+/// The threat rows: from the file (`rows`: where they stand, and the bytes),
+/// or, for a file without them in a build with `--features threats`, made up
+/// for speed tests: a fixed pseudo-random sequence of small
 /// values (-6..=6), so that the arithmetic and the memory traffic of a real
 /// network are what is measured while the evaluations mean nothing beyond the
 /// piece part. With `MORUMORI_THREAT_ROWS=zero` they are zeros instead (still
@@ -122,28 +122,29 @@ impl Ply {
 /// Pawn-pair rows (`pairs`) are made up the same way when the file has none
 /// in a build with `--features pawn-pairs` (`MORUMORI_PAIR_ROWS=zero` for
 /// zeros), whether or not the threat rows are.
-pub(super) fn fill_rows(net: &mut Part, rows: Option<&[u8]>, #[cfg(pawn_pairs)] pairs: Option<&[u8]>) -> Result<(), String> {
+pub(super) fn fill_rows(net: &mut Part, rows: Option<(&FileRows, &[u8])>, #[cfg(pawn_pairs)] pairs: Option<&[u8]>) -> Result<(), String> {
     #[cfg(feature = "threats")]
-    let made_up;
-    let rows = match rows {
+    let (made_up, all);
+    let (rows, file) = match rows {
         Some(rows) => rows,
         #[cfg(not(feature = "threats"))]
         None => return Err("this engine is built for a network with threat inputs; the file has none".into()),
         #[cfg(feature = "threats")]
         None => {
             made_up = random_rows(threats::FEATURES, "MORUMORI_THREAT_ROWS", 0x9E37_79B9_7F4A_7C15);
-            &made_up[..]
+            all = FileRows::all(threats::FEATURES, THREAT_HIDDEN);
+            (&all, &made_up[..])
         }
     };
     #[cfg(not(target_feature = "avx2"))]
-    for (row, chunk) in net.threat_weights.iter_mut().zip(rows.chunks_exact(THREAT_HIDDEN)) {
-        row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
+    for (i, row) in net.threat_weights.iter_mut().enumerate() {
+        row.iter_mut().zip(rows.row(file, i)).for_each(|(d, &b)| *d = b as i8);
     }
     #[cfg(target_feature = "avx2")]
     threats::every(|d| {
         let (f, _) = threats::index(WHITE, 0, d);
         let row = &mut net.threat_weights[threats::row(WHITE, 0, d).0];
-        row.iter_mut().zip(&rows[f * THREAT_HIDDEN..]).for_each(|(d, &b)| *d = b as i8);
+        row.iter_mut().zip(rows.row(file, f)).for_each(|(d, &b)| *d = b as i8);
     });
     #[cfg(pawn_pairs)]
     {

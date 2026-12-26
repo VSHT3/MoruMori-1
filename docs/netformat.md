@@ -158,7 +158,9 @@ has one or none has.
 | 4 | heavy pieces: 0 any, 1 only with a queen on the board, 2 only without, 3 only without queen and rook, 4 only without a queen and with a rook |
 | 5-7 | zero |
 | 8-40 | the output layers for each number of men, 0 to 32 |
-| 41-63 | zero |
+| 41-43 | zero |
+| 44-47 | in the lean form (below) the bytes of this network in the file, else zero |
+| 48-63 | zero |
 
 - "With a queen" means at least one, no matter whose, and so for rooks.
 - Exactly one network answers for each number of men from 2 to 32, on each of
@@ -200,6 +202,65 @@ copying: the network says what it said until it is trained on. In the trainer
 the maps are the tensor `maps` of the weights, and `train.py --resume` takes
 them from there.
 
+### The lean form: without the rows that no board can ask
+
+Bit 13 of word 13, only together with bit 12 and with threat rows, says that a
+network leaves out the rows of weights that no board can ask of it. All others follow
+each other in their usual order. Such networks differ in length, so each table says
+its own. All networks of a file have the form or none has. Programs that do not know
+the bit refuse the file: every reader so far demanded that it is zero.
+
+What is left out follows from the rules of chess and from the boards that the
+table gives the network, never from the weights. So a later network of the same
+shape and the same boards always fits, and has the same size.
+
+- **Piece rows** (rows as in the full form: king bucket x 768 + 384 for the
+  opponent's + 64 x type + square, as the view sees them):
+  - the own king on files e to h (a view is mirrored so that it stands on a to d)
+    and on squares that the header gives to another bucket: 480 of 6,144;
+  - both sides' queens in a network that answers only for boards without one, both
+    sides' rooks in one that answers only for boards without them: 128 for each
+    bucket.
+  - **The pawns on the first and the last rank stay, in every network**: castling
+    rights stand in four of these 32 rows of a bucket, and the other 28 are kept
+    free for facts to come.
+- **Threat rows** (`docs/threats-v2.md`):
+  - of two pieces of one type that attack each other the one on the lower square
+    counts, so the rows for a target of the attacker's type on a lower square than
+    the attacker's: 6,496 of 59,808;
+  - targets that are pawns on the first or the last rank: 2,896;
+  - every row with a queen, or a rook, as attacker or target in a network that has
+    no such boards.
+- **Pawn-pair rows, biases and layers** all stay.
+
+| Network for | piece rows | threat rows | bytes |
+|---|---|---|---|
+| any boards, or those with a queen | 5,664 | 50,416 | 15,909,024 |
+| boards without a queen | 4,640 | 24,208 | 9,828,512 |
+| boards without queen and rook | 3,616 | 8,640 | 5,790,880 |
+
+(with the table; in the full form 18,203,808). A file of three, for up to 21 men
+with and without a queen and for 22 and more, has 41,646,560 bytes instead of
+54,611,424. What the engine says does not change by a point, nor does what it needs
+in memory: there the missing rows are zeros, for the layout of the rows is part of
+the speed.
+
+`train.py` and `train/join_nets.py` write the full form. `train/lean_file.py IN OUT`
+makes the lean one of it, reads that back and compares, and with `--engine` and
+`--records` asks a build for both files about 100,000 boards; `--full` goes back.
+The rule stands in `src/threats.rs` (`asked_squares`) and `src/nnue.rs`
+(`piece_asked`), in `train/lean_file.py` and in `galaxy/src/net.js`. A build takes
+both forms, whichever it was made with. Only the programs that read their network from
+beside them (consoles, the hosted build) want exactly the file they were built for.
+
+**For later: an entropy coder.** Measured on the file of three networks and not built:
+rANS with tables of 12 bits, for each part of a file its own and for the rows by
+kind of feature, makes 22,674,542 bytes of it (two networks 16,461,593, one 8,376,225; tables
+of 11 bits: 22,833,568). gzip -9 makes 27.4 MB of the full form and 26.4 MB of the
+lean one, so whoever loads a packed file gains little from the lean form alone.
+Unpacking took 0.25 s on one thread of an Apple M-series processor and 0.07 s with a
+thread for each network, against 0.10 s for a whole start of the engine with three.
+
 ## File format 3
 
 64-byte header as format 2 (`MGNA`, version 3, `HIDDEN`, input buckets,
@@ -208,7 +269,7 @@ centipawn per unit; the high 16 bits of word 3 hold the first layer's
 width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
 follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
 `HIDDEN`; bit 8 of word 13 is set if pawn-pair rows follow the threat rows,
-bits 9-11 are their rank distance R, 0 meaning 5; bit 12 and bits 16-30: the
+bits 9-11 are their rank distance R, 0 meaning 5; bits 12, 13 and 16-30: the
 section above), then, if bit 12 is set, the table, then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights

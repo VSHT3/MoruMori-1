@@ -19,7 +19,7 @@
 
 #define NETWORK_FILE "MORUMORI.NNU"
 /* With a hash table of 1 MB; the default one wants 16 MB more. */
-#define LEAST_MEMORY (NETWORK_BYTES + (18u << 20))
+#define LEAST_MEMORY (NETWORK_MEMORY + (18u << 20))
 
 static w2c_morumori* engine;
 

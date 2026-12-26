@@ -23,7 +23,9 @@
 //! `integer_eval_sparse` in train/train.py reproduces.
 
 pub use super::L1;
-use super::{HIDDEN, INPUT_BUCKETS, Part};
+#[cfg(test)]
+use super::INPUT_BUCKETS;
+use super::{HIDDEN, Part};
 #[cfg(not(avx512))]
 use super::Weight;
 #[cfg(threats)]
@@ -171,19 +173,19 @@ pub fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
 /// The weights of a format 3 file: input weights (8 bits), their biases (16
 /// bits), then each bucket's layers: first-layer weights output by output,
 /// biases (32 bits), second layer the same, last-layer weights (16 bits) and
-/// bias (32 bits). `out_scale` is header word 12.
-pub(super) fn fill(net: &mut Part, body: &[u8], out_scale: u32) -> Result<(), String> {
+/// bias (32 bits). `row` finds the input weights of a feature, `body` is what
+/// follows them, `out_scale` is header word 12.
+pub(super) fn fill<'a>(net: &mut Part, row: impl Fn(usize) -> &'a [u8], body: &[u8], out_scale: u32) -> Result<(), String> {
     if !(1..=1 << 22).contains(&out_scale) {
         return Err(format!("network output scale {out_scale} out of range"));
     }
-    let ft = INPUT_BUCKETS * 768 * HIDDEN;
-    for (row, chunk) in net.ft_weights.iter_mut().zip(body[..ft].chunks_exact(HIDDEN)) {
-        row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
+    for (i, weights) in net.ft_weights.iter_mut().enumerate() {
+        weights.iter_mut().zip(row(i)).for_each(|(d, &b)| *d = b as i8);
     }
-    for (d, b) in net.ft_bias.iter_mut().zip(body[ft..ft + 2 * HIDDEN].chunks_exact(2)) {
+    for (d, b) in net.ft_bias.iter_mut().zip(body[..2 * HIDDEN].chunks_exact(2)) {
         *d = i16::from_le_bytes([b[0], b[1]]);
     }
-    let mut at = ft + 2 * HIDDEN;
+    let mut at = 2 * HIDDEN;
     for head in net.heads.iter_mut() {
         read_head(head, body, &mut at);
     }

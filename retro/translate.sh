@@ -29,6 +29,17 @@ if [ -z "$WASM" ]; then
   WASM=$OUT/rust/wasm32-wasip1/release/MoruMori-1.wasm
 fi
 
+# What the networks take in the engine's memory. In the lean form of the file
+# (bit 13 of header word 13, docs/netformat.md) rows are missing, not there.
+memory() {
+  set -- $(od -An -v -tu4 -N 68 "$NET")
+  if [ $((${15} >> 13 & 1)) = 0 ]; then
+    wc -c < "$NET" | tr -d ' '
+  else
+    echo $(((${17} >> 8 & 255) * (128 + ($4 * 768 + 2) * $3 + ($5 & 65535) * (16 * $3 + 1284) + (59808 + 1488) * ${16})))
+  fi
+}
+
 mkdir -p "$OUT/c"
 wasm-strip "$WASM" -o "$OUT/engine.wasm"
 wasm2c "$OUT/engine.wasm" -n morumori -o "$OUT/engine.c"
@@ -43,6 +54,7 @@ mv "$OUT/engine.h" "$OUT/c/"
 grep -q MEMORY_ADDRESS "$OUT/c/engine.c" || { echo "wasm2c writes other code than this script knows" >&2; exit 1; }
 {
   echo "#define NETWORK_BYTES $(wc -c < "$NET" | tr -d ' ')u"
+  echo "#define NETWORK_MEMORY $(memory)u"
   sed -n 's/.*wasm_rt_allocate_funcref_table(.*, \([0-9]*\), [0-9]*);.*/#define TABLE_ENTRIES \1/p' "$OUT/c/engine.c"
 } > "$OUT/c/sizes.h"
 cp retro/host.c retro/wasm-rt.h LICENSE "$OUT/c/"

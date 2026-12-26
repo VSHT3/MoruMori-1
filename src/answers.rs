@@ -7,6 +7,11 @@ pub const HEADER: usize = 64;
 /// Bit 12 of header word 13: a table of `TABLE` bytes stands behind the header.
 pub const HAS_TABLE: u32 = 1 << 12;
 pub const TABLE: usize = 64;
+/// Bit 13, only together with bit 12: the lean form. The rows of weights that no
+/// board can ask of a network are not in the file (`Heavy`, `nnue::piece_asked`,
+/// `threats::asked`), and bytes 44 to 47 of its table say how long it is.
+pub const IS_LEAN: u32 = 1 << 13;
+pub(crate) const LENGTH: usize = HEADER + 44;
 /// The most networks in one file.
 const MOST: usize = 8;
 
@@ -27,9 +32,47 @@ pub const fn kind(queen: bool, rook: bool) -> usize {
 /// queen, only without, neither queen nor rook, a rook but no queen.
 pub const KINDS: [[bool; 3]; 5] = [[true; 3], [false, false, true], [true, true, false], [true, false, false], [false, true, false]];
 
+/// Which heavy pieces may stand on the boards that a network is asked about.
+/// (Without threat rows there is no lean form, and nobody asks.)
+#[allow(dead_code)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Heavy {
+    pub queens: bool,
+    pub rooks: bool,
+}
+
+#[allow(dead_code)]
+impl Heavy {
+    /// By the kinds of board, in the order of `kind`.
+    pub const fn of(kinds: [bool; 3]) -> Heavy {
+        Heavy { queens: kinds[2], rooks: kinds[1] || kinds[2] }
+    }
+}
+
+/// Those of the network at the front of `net`, by its table.
+#[allow(dead_code)]
+pub fn heavy(net: &[u8]) -> Heavy {
+    Heavy::of(table(net).map_or([true; 3], |t| KINDS[t[4] as usize]))
+}
+
+/// The four bytes of `net` from `at` on.
+const fn number(net: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([net[at], net[at + 1], net[at + 2], net[at + 3]])
+}
+
 /// Word `i` of the header at the front of `net`.
-fn word(net: &[u8], i: usize) -> u32 {
-    u32::from_le_bytes(net[4 + 4 * i..8 + 4 * i].try_into().unwrap())
+const fn word(net: &[u8], i: usize) -> u32 {
+    number(net, 4 + 4 * i)
+}
+
+pub const fn is_lean(net: &[u8]) -> bool {
+    word(net, 13) & IS_LEAN != 0
+}
+
+/// Bytes of the network that begins with `net`, in the lean form; without it
+/// the file is as long as all its networks, which have one size.
+pub const fn length(net: &[u8]) -> Option<usize> {
+    if is_lean(net) && net.len() >= HEADER + TABLE { Some(number(net, LENGTH) as usize) } else { None }
 }
 
 /// The table of the network at the front of `net`, if it has one: 0 its
@@ -44,9 +87,9 @@ pub fn front(net: &[u8]) -> usize {
     if word(net, 13) & HAS_TABLE == 0 { HEADER } else { HEADER + TABLE }
 }
 
-/// How many networks a file holds and which of them each board asks. Every
-/// board has exactly one, or the file is refused.
-pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
+/// The networks of a file, and which of them each board asks. Every board has
+/// exactly one, or the file is refused.
+pub fn networks(file: &[u8]) -> Result<(Vec<&[u8]>, Who), String> {
     if file.len() < HEADER {
         return Err("a network file without a header".into());
     }
@@ -60,6 +103,7 @@ pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
         let size = file.len() / (more + 1);
         let whole = file.len() % (more + 1) == 0 && size >= HEADER;
         if word(file, 13) >> 31 != 0
+            || is_lean(file)
             || rest.iter().any(|&men| men > 0)
             || !used.is_sorted_by(|a, b| a < b)
             || !whole
@@ -72,19 +116,32 @@ pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
                 *part = used.iter().filter(|&&least| men as u32 >= least).count() as u8;
             }
         }
-        return Ok((more + 1, answers));
+        return Ok((file.chunks_exact(size).collect(), answers));
     }
     let parts = table(file).map_or(0, |t| t[1] as usize);
-    if !(1..=MOST).contains(&parts) || file.len() % parts != 0 {
+    if !(1..=MOST).contains(&parts) || (!is_lean(file) && file.len() % parts != 0) {
         return Err(format!("the file's table speaks of {parts} networks, which cannot be"));
+    }
+    let (mut nets, mut rest) = (Vec::with_capacity(parts), file);
+    for i in 0..parts {
+        let front = rest.len() >= HEADER + TABLE && is_lean(rest) == is_lean(file);
+        let size = if front { length(rest).unwrap_or(file.len() / parts) } else { 0 };
+        let Some((net, behind)) = rest.split_at_checked(size).filter(|(net, _)| net.len() >= HEADER + TABLE) else {
+            return Err(format!("network {} of the file is cut off, or not of one form with the first", i + 1));
+        };
+        nets.push(net);
+        rest = behind;
+    }
+    if !rest.is_empty() {
+        return Err(format!("{} bytes behind the last network of the file", rest.len()));
     }
     const NONE: u8 = u8::MAX;
     answers = [[NONE; 33]; 3];
-    for (i, net) in file.chunks_exact(file.len() / parts).enumerate() {
-        let table = (net.len() >= HEADER).then(|| table(net)).flatten().ok_or(format!("network {} of the file has no table, the first has one", i + 1))?;
+    for (i, net) in nets.iter().enumerate() {
+        let table = table(net).ok_or(format!("network {} of the file has no table, the first has one", i + 1))?;
         let (least, most, kinds) = (table[2] as usize, table[3] as usize, KINDS.get(table[4] as usize));
         let known = matches!(table[0], 1 | 2) && table[1] as usize == parts && least >= 2 && least <= most && most <= 32 && kinds.is_some();
-        if !known || word(net, 13) >> 16 != 0 || table[5..8].iter().chain(&table[41..]).any(|&b| b != 0) {
+        if !known || word(net, 13) >> 16 != 0 || table[5..8].iter().chain(&table[41..44]).chain(&table[if is_lean(net) { 48 } else { 44 }..]).any(|&b| b != 0) {
             return Err(format!("the table of network {} of the file cannot be read: {:?}", i + 1, &table[..8]));
         }
         for (row, _) in answers.iter_mut().zip(kinds.unwrap()).filter(|(_, answers)| **answers) {
@@ -103,7 +160,7 @@ pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
         row.copy_within(2..4, 0);
         row[1] = row[0];
     }
-    Ok((parts, answers))
+    Ok((nets, answers))
 }
 
 /// The output layers that the network at the front of `net` asks for each
@@ -143,19 +200,22 @@ mod tests {
     #[test]
     fn every_board_has_one_network() {
         // By queens below 22 men, in any order.
-        let (parts, who) = networks(&file(&[[22, 32, 0], [2, 21, 1], [2, 21, 2]])).unwrap();
-        assert_eq!(parts, 3);
+        let bytes = file(&[[22, 32, 0], [2, 21, 1], [2, 21, 2]]);
+        let (parts, who) = networks(&bytes).unwrap();
+        assert_eq!(parts.len(), 3);
         for men in 2..33 {
             assert_eq!(who.map(|row| row[men]), if men < 22 { [2, 2, 1] } else { [0; 3] });
         }
         // By rooks too where there is no queen, up to another number of men.
-        let (parts, who) = networks(&file(&[[2, 21, 1], [2, 15, 3], [2, 15, 4], [16, 21, 2], [22, 32, 0]])).unwrap();
-        assert_eq!(parts, 5);
+        let bytes = file(&[[2, 21, 1], [2, 15, 3], [2, 15, 4], [16, 21, 2], [22, 32, 0]]);
+        let (parts, who) = networks(&bytes).unwrap();
+        assert_eq!(parts.len(), 5);
         for men in 2..33 {
             let expected = [(2, [1, 2, 0]), (16, [3, 3, 0]), (22, [4; 3])].iter().rfind(|(least, _)| men >= *least).unwrap().1;
             assert_eq!(who.map(|row| row[men]), expected);
         }
-        assert_eq!(networks(&file(&[[2, 32, 0]])).unwrap(), (1, [[0; 33]; 3]));
+        let one = file(&[[2, 32, 0]]);
+        assert_eq!(networks(&one).unwrap(), (vec![&one[..]], [[0; 33]; 3]));
         // Two for a board, none for a board, more men than there are, no such kind.
         for bad in [
             &[[2, 22, 0], [22, 32, 0]][..],
@@ -184,15 +244,47 @@ mod tests {
         assert!(networks(&bytes).is_err(), "a second network without a table");
     }
 
+    /// In the lean form every network has a length of its own, which its table
+    /// says. All have the form or none, and no byte is left over.
+    #[test]
+    fn networks_of_different_lengths() {
+        let lean = |lengths: &[usize]| {
+            let mut bytes = Vec::new();
+            for (net, &length) in file(&[[2, 21, 1], [2, 21, 2], [22, 32, 0]]).chunks_exact_mut(HEADER + TABLE).zip(lengths) {
+                net[57] |= (IS_LEAN >> 8) as u8;
+                net[LENGTH..LENGTH + 4].copy_from_slice(&(length as u32).to_le_bytes());
+                bytes.extend_from_slice(net);
+                bytes.resize(bytes.len() + length.saturating_sub(HEADER + TABLE), 7);
+            }
+            bytes
+        };
+        let mut bytes = lean(&[200, 129, 300]);
+        let (nets, _) = networks(&bytes).unwrap();
+        assert_eq!(nets.iter().map(|net| net.len()).collect::<Vec<_>>(), [200, 129, 300]);
+        assert_eq!([0, 1, 2].map(|i| heavy(nets[i])), [true, false, true].map(|queens| Heavy { queens, rooks: true }));
+        assert_eq!(Heavy::of(KINDS[3]), Heavy { queens: false, rooks: false });
+        assert!(networks(&bytes[..628]).is_err() && networks(&bytes[..200]).is_err());
+        assert!(networks(&lean(&[200, 127, 300])).is_err() && networks(&lean(&[200, 130])).is_err());
+        bytes.push(0);
+        assert!(networks(&bytes).is_err(), "a byte behind the last");
+        bytes.pop();
+        // A length without the form, the form without a table, and one network without it.
+        for (at, value) in [(57, 0x10), (57, 0x20), (200 + 57, 0x10), (LENGTH, 201), (LENGTH + 3, 255)] {
+            let mut bytes = bytes.clone();
+            bytes[at] = value;
+            assert!(networks(&bytes).is_err(), "byte {at}: {value}");
+        }
+    }
+
     /// The older form: least men of the networks after the first in word 13.
     #[test]
     fn borders_in_the_header_still_count() {
         let mut bytes = vec![0; 4 * HEADER];
-        assert_eq!(networks(&bytes).unwrap(), (1, [[0; 33]; 3]));
+        assert_eq!(networks(&bytes).unwrap(), (vec![&bytes[..]], [[0; 33]; 3]));
         bytes[56..60].copy_from_slice(&(14u32 << 16 | 22 << 21).to_le_bytes());
         assert!(networks(&bytes).is_err(), "four networks' bytes, three networks");
         let (parts, who) = networks(&bytes[..3 * HEADER]).unwrap();
-        assert_eq!(parts, 3);
+        assert_eq!(parts.len(), 3);
         for men in 0..33 {
             assert_eq!(who.map(|row| row[men]), [(men >= 14) as u8 + (men >= 22) as u8; 3]);
         }

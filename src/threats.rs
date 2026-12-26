@@ -22,6 +22,7 @@
 //! pieces of one type attacking each other) count once: the one whose
 //! attacker stands on the lower square of the view.
 
+use crate::answers::Heavy;
 use crate::attacks::*;
 use crate::position::Position;
 use crate::types::*;
@@ -190,6 +191,53 @@ const PAIR_BASE: [[u32; 11]; 11] = {
     t[10][10] = next;
     t
 };
+
+/// The rule of the lean form for the threat rows (docs/netformat.md): the
+/// target's squares, of those that attacker `a` reaches from `from`, for which
+/// some board of a network has the feature. Attacker and target as the viewer
+/// sees them. No pawn stands on the first or the last rank, and of two pieces of
+/// one type only the threat from the lower square counts.
+const fn asked_squares(a: usize, from: usize, target: usize, heavy: Heavy) -> u64 {
+    let (at, tt) = (a % 5, target % 5);
+    let queen = at == QUEEN || tt == QUEEN;
+    let rook = at == ROOK || tt == ROOK;
+    if TARGETS[at] >> tt & 1 == 0 || (queen && !heavy.queens) || (rook && !heavy.rooks) {
+        return 0;
+    }
+    let mut squares = PATTERN[kind(a)][from];
+    if tt == PAWN {
+        squares &= 0x00FF_FFFF_FFFF_FF00;
+    }
+    if at == tt {
+        squares &= !1 << from;
+    }
+    squares
+}
+
+/// Whether the lean form has the row of each feature, in their order.
+pub fn asked(heavy: Heavy) -> Vec<bool> {
+    let mut rows = Vec::with_capacity(FEATURES);
+    for pair in (0..100).filter(|pair| TARGETS[pair / 10 % 5] >> (pair % 5) & 1 != 0) {
+        for from in 0..64 {
+            let (mut reach, asked) = (PATTERN[kind(pair / 10)][from], asked_squares(pair / 10, from, pair % 10, heavy));
+            while reach != 0 {
+                rows.push(asked >> pop_lsb(&mut reach) & 1 != 0);
+            }
+        }
+    }
+    debug_assert!(rows.len() == FEATURES);
+    rows
+}
+
+/// How many it has.
+pub const fn count_asked(heavy: Heavy) -> usize {
+    let (mut rows, mut i) = (0, 0);
+    while i < 100 * 64 {
+        rows += asked_squares(i / 640, i % 64, i / 64 % 10, heavy).count_ones() as usize;
+        i += 1;
+    }
+    rows
+}
 
 /// For each view and pair of piece codes (attacker << 4 | target, codes as
 /// in `Position::board`): the pair's first feature (bits 0-23), the

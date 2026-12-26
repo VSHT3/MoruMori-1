@@ -44,6 +44,8 @@ const VERSION: u32 = 2;
 #[cfg(sparse_net)]
 const VERSION: u32 = 3;
 use crate::answers::{self, HEADER};
+#[cfg(threats)]
+use crate::answers::Heavy;
 /// Header word 13 of a file with the threat inputs of docs/threats-v2.md.
 const THREAT_SET: u32 = 2;
 /// Bit 8 of header word 13: pawn-pair rows follow the threat rows. Bits
@@ -230,14 +232,102 @@ const PAIR_BYTES: usize = crate::pawn_pairs::FEATURES * THREAT_HIDDEN;
 #[cfg(not(pawn_pairs))]
 const PAIR_BYTES: usize = 0;
 
+/// Bytes of the rows that the lean form leaves out of a network whose boards may
+/// have these heavy pieces.
+#[cfg(threats)]
+const fn left_out(heavy: Heavy) -> usize {
+    let heavy_rows = (!heavy.queens as usize + !heavy.rooks as usize) * 128 * INPUT_BUCKETS;
+    (heavy_rows + 64 * INPUT_BUCKETS - 32) * HIDDEN + (crate::threats::FEATURES - crate::threats::count_asked(heavy)) * THREAT_HIDDEN
+}
+
 /// The build ends here if its network file is cut off or too long. The program
 /// would refuse the file and play on with the hand-written evaluation.
 const _: () = {
     if let Some((bytes, threats, pairs)) = BUNDLED {
         let whole = BODY + if threats { THREAT_BYTES } else { 0 } + if pairs { PAIR_BYTES } else { 0 };
-        assert!(bytes == whole, "the network file to build with is not whole: its size is not what its header says");
+        let mut part = 0;
+        while part < PARTS {
+            #[cfg(threats)]
+            let whole = whole - if LEAN { left_out(heavy_of(part)) } else { 0 };
+            assert!(bytes[part] == whole, "the network file to build with is not whole: its size is not what its header says");
+            part += 1;
+        }
     }
 };
+
+/// The heavy pieces that may stand on the boards of a `part` of the build.
+#[cfg(threats)]
+const fn heavy_of(part: usize) -> Heavy {
+    let (mut kinds, mut i) = ([false; 3], 0);
+    while i < 3 * 33 {
+        kinds[i / 33] |= ANSWERS[i / 33][i % 33] as usize == part;
+        i += 1;
+    }
+    Heavy::of(kinds)
+}
+
+/// The rule of the lean form for the piece rows (docs/netformat.md): whether some
+/// board of a network with this map of king buckets has the row. Its own king
+/// stands on files a to d and in the row's bucket. The pawns of the first and
+/// the last rank stay: castling rights are there, and room for more.
+#[cfg(threats)]
+fn piece_asked(king: &[u8; 32], heavy: Heavy, row: usize) -> bool {
+    let (bucket, own, sq) = (row / 768, row % 768 < 384, row % 64);
+    match row % 384 / 64 {
+        KING => !own || (sq & 7 < 4 && king[(sq >> 3) * 4 + (sq & 7)] as usize == bucket),
+        QUEEN => heavy.queens,
+        ROOK => heavy.rooks,
+        _ => true,
+    }
+}
+
+#[cfg(sparse_net)]
+const PIECE_ROWS: usize = INPUT_BUCKETS * 768;
+
+/// Where the rows of one kind stand in a file, one behind the other.
+#[cfg(sparse_net)]
+struct FileRows {
+    width: usize,
+    /// How many the file has.
+    count: usize,
+    /// In the lean form the place of each row, `MISSING` if the file has it not.
+    places: Option<Vec<u32>>,
+}
+
+#[cfg(sparse_net)]
+impl FileRows {
+    const MISSING: u32 = u32::MAX;
+
+    fn all(count: usize, width: usize) -> FileRows {
+        FileRows { width, count, places: None }
+    }
+
+    /// Those of which `asked` says that some board has them.
+    #[cfg(threats)]
+    fn lean(asked: impl Iterator<Item = bool>, width: usize) -> FileRows {
+        let mut count = 0;
+        let place = |asked| {
+            count += asked as u32;
+            if asked { count - 1 } else { FileRows::MISSING }
+        };
+        let places = Some(asked.map(place).collect());
+        FileRows { width, count: count as usize, places }
+    }
+
+    fn bytes(&self) -> usize {
+        self.count * self.width
+    }
+
+    /// Row `i` of those in `file`; zeros for one that is not there.
+    #[inline(always)]
+    fn row<'a>(&self, file: &'a [u8], i: usize) -> &'a [u8] {
+        static NOTHING: [u8; HIDDEN] = [0; HIDDEN];
+        match self.places.as_ref().map_or(i as u32, |places| places[i]) {
+            FileRows::MISSING => &NOTHING[..self.width],
+            place => &file[place as usize * self.width..][..self.width],
+        }
+    }
+}
 
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -291,9 +381,10 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
     let body = bytes.get(answers::front(bytes)..).unwrap_or_default();
     // Header word 13: the threat inputs whose rows follow the rest (format 3),
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
-    // distance; bit 12 and the upper half are for `answers`.
+    // distance; bit 12 and the upper half are for `answers`. Bit 13: the lean form.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if word(13) >> 13 & 7 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    let lean = answers::is_lean(bytes);
+    if word(13) >> 14 & 3 != 0 || ((pairs || lean) && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -337,8 +428,13 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
     } else {
         0
     };
-    if body.len() != BODY + threat_bytes + pair_bytes {
-        return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
+    let whole = BODY + threat_bytes + pair_bytes;
+    #[cfg(threats)]
+    let heavy = lean.then(|| answers::heavy(bytes));
+    #[cfg(threats)]
+    let whole = whole - heavy.map_or(0, left_out);
+    if body.len() != whole {
+        return Err(format!("network file holds {} bytes of weights, expected {whole}", body.len()));
     }
     // SAFETY: the caller's room. The struct is plain arrays of numbers, for
     // which zeros are valid; any padding stays zero.
@@ -348,11 +444,27 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
     };
     net.maps = maps;
     #[cfg(sparse_net)]
-    sparse::fill(net, &body[..BODY], word(12))?;
-    #[cfg(all(threats, not(pawn_pairs)))]
-    threat_acc::fill_rows(net, (threat_set != 0).then(|| &body[BODY..]))?;
-    #[cfg(pawn_pairs)]
-    threat_acc::fill_rows(net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
+    {
+        let rows = FileRows::all(PIECE_ROWS, HIDDEN);
+        #[cfg(threats)]
+        let rows = heavy.map_or(rows, |heavy| FileRows::lean((0..PIECE_ROWS).map(|row| piece_asked(&maps.king, heavy, row)), HIDDEN));
+        let (pieces, body) = body.split_at(rows.bytes());
+        // Biases and layers, then the threat rows, then the pawn-pair rows.
+        #[cfg_attr(not(threats), allow(unused_variables))]
+        let (layers, body) = body.split_at(BODY - PIECE_ROWS * HIDDEN);
+        sparse::fill(net, |i| rows.row(pieces, i), layers, word(12))?;
+        #[cfg(threats)]
+        {
+            let rows = heavy.map_or(FileRows::all(crate::threats::FEATURES, THREAT_HIDDEN), |heavy| {
+                FileRows::lean(crate::threats::asked(heavy).into_iter(), THREAT_HIDDEN)
+            });
+            let threats = (threat_set != 0).then_some((&rows, body));
+            #[cfg(not(pawn_pairs))]
+            threat_acc::fill_rows(net, threats)?;
+            #[cfg(pawn_pairs)]
+            threat_acc::fill_rows(net, threats, pairs.then(|| &body[body.len() - pair_bytes..]))?;
+        }
+    }
     #[cfg(not(sparse_net))]
     fill(net, body, word(12) as i32)?;
     Ok(())
@@ -542,19 +654,18 @@ pub fn load(bytes: &[u8]) -> Result<(), String> {
 /// # Safety
 /// `net` has room for a network.
 unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
-    let (parts, who) = answers::networks(bytes)?;
-    let size = bytes.len() / parts;
+    let (nets, who) = answers::networks(bytes)?;
     // Which network of the file takes the place of each of the build's.
     let mut own = [None; PARTS];
     for (&place, &answers) in ANSWERS.as_flattened().iter().zip(who.as_flattened()) {
         if *own[place as usize].get_or_insert(answers) != answers {
-            return Err(format!("the file's {parts} networks part the boards in another way than this build's {PARTS}"));
+            return Err(format!("the file's {} networks part the boards in another way than this build's {PARTS}", nets.len()));
         }
     }
     for (i, own) in own.into_iter().enumerate() {
-        let own = own.unwrap() as usize * size;
+        let own = nets[own.unwrap() as usize];
         // SAFETY: a `Network` is its parts, one behind the other.
-        unsafe { parse(&bytes[own..own + size], net.cast::<Part>().add(i))? };
+        unsafe { parse(own, net.cast::<Part>().add(i))? };
     }
     Ok(())
 }
@@ -585,16 +696,21 @@ pub fn read(file: impl std::io::Read) -> Result<(), String> {
 }
 
 #[cfg(any(feature = "console", feature = "hosted", all(test, pawn_pairs, not(target_feature = "avx2"))))]
-fn read_to(mut file: impl std::io::Read, net: &mut Network) -> Result<(), String> {
+fn read_to(file: impl std::io::Read, net: &mut Network) -> Result<(), String> {
+    use std::io::Read;
     const { assert!(cfg!(all(sparse_net, threats, pawn_pairs)) && !cfg!(target_feature = "avx2")) };
     /// What stands in front of each network this program was built for: its
     /// header, and the table if it has one (else the first weights). The
     /// boards and maps of the later ones are not in the first header.
     const EXPECTED: [[u8; HEADER + answers::TABLE]; PARTS] = {
         let file = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
-        let (mut fronts, mut i) = ([[0; HEADER + answers::TABLE]; PARTS], 0);
+        let (mut fronts, mut i, mut at) = ([[0; HEADER + answers::TABLE]; PARTS], 0, 0);
         while i < PARTS {
-            fronts[i] = *file.split_at(file.len() / PARTS * i).1.first_chunk().unwrap();
+            fronts[i] = *file.split_at(at).1.first_chunk().unwrap();
+            at += match answers::length(&fronts[i]) {
+                Some(length) => length,
+                None => file.len() / PARTS,
+            };
             i += 1;
         }
         fronts
@@ -604,7 +720,24 @@ fn read_to(mut file: impl std::io::Read, net: &mut Network) -> Result<(), String
         // SAFETY: rows of i8 have no padding, and any byte is an i8.
         unsafe { std::slice::from_raw_parts_mut(rows.as_mut_ptr().cast(), std::mem::size_of_val(rows)) }
     }
+    /// Rows from the file to their places. Those that the lean form leaves out
+    /// are zero.
+    fn fill<const N: usize>(file: &mut impl Read, rows: &mut [[i8; N]], asked: impl FnOnce() -> Vec<bool>) -> std::io::Result<()> {
+        if !LEAN {
+            return file.read_exact(bytes(rows));
+        }
+        let mut at = 0;
+        for run in asked().chunk_by(|a, b| a == b) {
+            let rows = bytes(&mut rows[at..at + run.len()]);
+            if run[0] { file.read_exact(rows)? } else { rows.fill(0) }
+            at += run.len();
+        }
+        Ok(())
+    }
     let failed = |e: std::io::Error| format!("cannot read the network: {e}");
+    // The lean form has thousands of short runs of rows; without a buffer each
+    // of them would be a call to the system. What is longer goes past it.
+    let mut file = std::io::BufReader::with_capacity(if LEAN { 1 << 16 } else { 0 }, file);
     // With room for the table behind it.
     let mut header = [0; HEADER + answers::TABLE];
     for (part, expected) in net.parts.iter_mut().zip(&EXPECTED) {
@@ -615,7 +748,8 @@ fn read_to(mut file: impl std::io::Read, net: &mut Network) -> Result<(), String
             return Err("this is another network than the program was built for".into());
         }
         part.maps = Maps::read(&header);
-        file.read_exact(bytes(&mut part.ft_weights)).map_err(failed)?;
+        let heavy = answers::heavy(&header);
+        fill(&mut file, &mut part.ft_weights, || (0..PIECE_ROWS).map(|row| piece_asked(&part.maps.king, heavy, row)).collect()).map_err(failed)?;
         let mut rest = vec![0; BODY - std::mem::size_of_val(&part.ft_weights)];
         file.read_exact(&mut rest).map_err(failed)?;
         for (d, b) in part.ft_bias.iter_mut().zip(rest.chunks_exact(2)) {
@@ -625,7 +759,7 @@ fn read_to(mut file: impl std::io::Read, net: &mut Network) -> Result<(), String
         for head in part.heads.iter_mut() {
             sparse::read_head(head, &rest, &mut at);
         }
-        file.read_exact(bytes(&mut part.threat_weights)).map_err(failed)?;
+        fill(&mut file, &mut part.threat_weights, || crate::threats::asked(heavy)).map_err(failed)?;
         file.read_exact(bytes(&mut part.pair_weights)).map_err(failed)?;
         part.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
         part.castles = threat_acc::castling_rows(&part.ft_weights);
@@ -1585,6 +1719,110 @@ mod nearby_tests {
     }
 }
 
+#[cfg(all(test, threats))]
+mod lean_tests {
+    use super::*;
+
+    /// The lean form of a file that has all rows and tables.
+    fn lean(file: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for net in answers::networks(file).unwrap().0 {
+            let (start, heavy, king) = (out.len(), answers::heavy(net), net[20..52].try_into().unwrap());
+            let (front, body) = net.split_at(answers::front(net));
+            let (pieces, body) = body.split_at(PIECE_ROWS * HIDDEN);
+            let (layers, body) = body.split_at(BODY - PIECE_ROWS * HIDDEN);
+            let (threats, pairs) = body.split_at(THREAT_BYTES);
+            out.extend_from_slice(front);
+            for (row, _) in pieces.chunks_exact(HIDDEN).zip(0..).filter(|(_, i)| piece_asked(king, heavy, *i)) {
+                out.extend_from_slice(row);
+            }
+            out.extend_from_slice(layers);
+            for (row, _) in threats.chunks_exact(THREAT_HIDDEN).zip(crate::threats::asked(heavy)).filter(|(_, asked)| *asked) {
+                out.extend_from_slice(row);
+            }
+            out.extend_from_slice(pairs);
+            out[start + 57] |= (answers::IS_LEAN >> 8) as u8;
+            let length = (out.len() - start) as u32;
+            out[start + answers::LENGTH..][..4].copy_from_slice(&length.to_le_bytes());
+        }
+        out
+    }
+
+    fn made(file: &[u8]) -> Result<Box<Network>, String> {
+        let mut net = Box::<Network>::new_uninit();
+        // SAFETY: `write` fills it or fails.
+        unsafe { write(file, net.as_mut_ptr()).map(|_| net.assume_init()) }
+    }
+
+    /// Without the rows that no board can ask, a file says what it says with
+    /// them, on the boards of random games, move by move as in a search and anew.
+    /// In the full file those rows are random numbers like all others.
+    #[test]
+    fn a_lean_file_answers_like_the_full_one() {
+        crate::attacks::init();
+        let mut seed = 0x1EA4u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 20) as usize % n
+        };
+        let mut checked = [0; PARTS];
+        for net in 0..3 {
+            let full: Vec<u8> = (0..PARTS).flat_map(|i| sparse::random_file(0x7E57 + 16 * net + i as u64, Some(i))).collect();
+            let small = lean(&full);
+            assert_eq!(full.len() - small.len(), (0..PARTS).map(|i| left_out(heavy_of(i))).sum());
+            let nets = [made(&full).unwrap(), made(&small).unwrap()];
+            let mut accs = [Accumulators::new(), Accumulators::new()];
+            for game in 0..300 {
+                let starts = crate::threats::tests::STARTS;
+                let mut pos = Position::from_fen(starts[game % starts.len()]).unwrap();
+                (0..2).for_each(|i| accs[i].reset(&nets[i], &pos));
+                for ply in 1..=110 {
+                    let legal = pos.legal_moves();
+                    if legal.len == 0 {
+                        break;
+                    }
+                    let mv = legal.get(next(legal.len));
+                    (0..2).for_each(|i| accs[i].push(ply, &pos, mv));
+                    pos.make(mv);
+                    if next(3) == 0 {
+                        let [a, b] = [0, 1].map(|i| accs[i].evaluate(&nets[i], &pos, ply));
+                        assert!(a == b && b == evaluate_fresh(&nets[1], &pos), "{}", pos.fen());
+                        checked[Network::part_of(&pos)] += 1;
+                    }
+                }
+            }
+            // Cut off, too long, another length in the table, the form without its rows gone.
+            assert!(made(&small[..small.len() - 1]).is_err() && made(&[&small[..], &[0]].concat()).is_err());
+            let mut bad = small.clone();
+            bad[answers::LENGTH] ^= 1;
+            assert!(made(&bad).is_err());
+            let mut bad = full.clone();
+            bad[57] |= (answers::IS_LEAN >> 8) as u8;
+            assert!(made(&bad).is_err());
+        }
+        eprintln!("{checked:?} boards for each network");
+        assert!(checked.iter().all(|&n| n > 200), "{checked:?}");
+    }
+
+    /// How many rows the rule leaves: counted as by hand, and the same number
+    /// wherever it is asked.
+    #[test]
+    fn rows_that_a_board_can_ask() {
+        crate::attacks::init();
+        for (queens, rooks, threats) in [(true, true, Some(50_416)), (false, true, Some(24_208)), (false, false, None), (true, false, None)] {
+            let heavy = Heavy { queens, rooks };
+            let asked = crate::threats::asked(heavy).into_iter().filter(|&asked| asked).count();
+            assert_eq!(asked, crate::threats::count_asked(heavy));
+            assert!(threats.is_none_or(|n| n == asked), "{asked}");
+            let king: [u8; 32] = std::array::from_fn(|i| (i % INPUT_BUCKETS) as u8);
+            let pieces = (0..PIECE_ROWS).filter(|&row| piece_asked(&king, heavy, row)).count();
+            assert_eq!(left_out(heavy), (PIECE_ROWS - pieces) * HIDDEN + (crate::threats::FEATURES - asked) * THREAT_HIDDEN);
+        }
+    }
+}
+
 #[cfg(all(test, pawn_pairs, not(target_feature = "avx2")))]
 mod read_tests {
     use super::*;
@@ -1620,7 +1858,7 @@ mod read_tests {
             }
         }
         for part in 0..PARTS {
-            let at = file.len() / PARTS * part;
+            let at: usize = answers::networks(&file).unwrap().0[..part].iter().map(|net| net.len()).sum();
             // Scale and king buckets; in a table men, heavy pieces and output layers.
             let front = answers::front(&file[at..]);
             for byte in [52, 20, 51, 66, 68, 104].into_iter().filter(|&b| b < front) {

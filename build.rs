@@ -83,8 +83,9 @@ fn main() {
     // and which of them each board asks.
     let (mut nets, mut who) = (1, [[0; 33]; 3]);
     // Bytes of weights in each of them, and whether threat rows and pawn-pair
-    // rows are among these.
+    // rows are among these; and whether rows that no board can ask are missing.
     let mut weights = None;
+    let mut lean = false;
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
@@ -102,14 +103,18 @@ fn main() {
         pair_ranks = word(13) >> 9 & 7;
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
         assert!(
-            word(13) >> 13 & 7 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
+            word(13) >> 14 & 3 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
             "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11",
             path.display(),
             word(13)
         );
-        // Bits 16 to 30 of word 13, or the tables behind the headers (bit 12).
-        (nets, who) = answers::networks(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let net = |i: usize| &bytes[bytes.len() / nets * i..][..bytes.len() / nets];
+        // Bits 16 to 30 of word 13, or the tables behind the headers (bit 12),
+        // with bit 13 for the lean form.
+        let (each, asked) = answers::networks(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        (nets, who) = (each.len(), asked);
+        lean = answers::is_lean(&bytes);
+        assert!(!lean || threat_set == 2, "{} leaves out rows, which only a network with threat rows can", path.display());
+        let net = |i: usize| each[i];
         // Magic, format, shape, and what follows the layers with its width.
         let alike = |a: &[u8], b: &[u8]| a[..20] == b[..20] && a[56..58] == b[56..58] && a[60..64] == b[60..64];
         assert!(
@@ -134,7 +139,7 @@ fn main() {
         );
         // Whether that is a whole network, src/nnue.rs decides, which knows
         // the sizes; the build fails there if it is not.
-        weights = Some((net(0).len() - answers::front(net(0)), threat_set == 2, pawn_pairs));
+        weights = Some((each.iter().map(|net| net.len() - answers::front(net)).collect::<Vec<_>>(), threat_set == 2, pawn_pairs));
         if std::env::var_os("CARGO_FEATURE_NET_APART").is_none() {
             println!("cargo::rustc-cfg=embedded_net");
         }
@@ -212,7 +217,10 @@ fn main() {
          pub const ANSWERS: [[u8; 33]; 3] = {who:?};\n\
          /// The file, if there is one: bytes of weights in each network, and\n\
          /// whether threat rows and pawn-pair rows are among them.\n\
-         pub const BUNDLED: Option<(usize, bool, bool)> = {weights:?};\n\
+         pub const BUNDLED: Option<([usize; {nets}], bool, bool)> = {weights:?};\n\
+         /// Whether the rows that no board can ask are missing in it.\n\
+         #[cfg_attr(not(threats), allow(dead_code))]\n\
+         pub const LEAN: bool = {lean};\n\
          /// Width of the threat rows: they add to the first THREAT_HIDDEN numbers\n\
          /// of each side's accumulator (header word 14; 0 there means HIDDEN).\n\
          #[cfg_attr(not(threats), allow(dead_code))]\n\

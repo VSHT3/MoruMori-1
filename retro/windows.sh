@@ -2,7 +2,7 @@
 # MoruMori-1 for every Windows from 95 and NT 4 on: repository ->
 # $OUT/MoruMori-1-win95.exe (default target/retro), one file with the network in
 # it that asks for nothing but KERNEL32.DLL. It needs a 486 with an arithmetic
-# unit or better and 64 MB of memory.
+# unit or better and, by count, 96 MB of memory.
 #
 # Needs MinGW-w64 for 32 bits (apt: gcc-mingw-w64-i686, Homebrew: mingw-w64) or
 # another GCC or Clang for Windows, named by CC.

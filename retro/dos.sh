@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # MoruMori-1 for MS-DOS: repository -> $OUT/MORUMORI.EXE (default target/retro),
 # one file with the network and the DOS extender in it. It needs a 486 with an
-# arithmetic unit or better and 64 MB of memory (less if there is room for a
-# swap file on the disk).
+# arithmetic unit or better and 80 MB of memory (64 if there is room for a swap
+# file on the disk).
 #
 # Needs what translate.sh needs, and
 #   DJGPP    GCC for DOS (GPL), https://github.com/andrewwutw/build-djgpp:

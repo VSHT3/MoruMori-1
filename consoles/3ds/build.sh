@@ -8,7 +8,15 @@ cd "$(dirname "$0")/.."
 export DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
 export DEVKITARM=$DEVKITPRO/devkitARM
 export PATH=$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
-export MORUMORI_BUNDLE=${MORUMORI_BUNDLE:-../nets/MoruMori-1.nnue}
+# Each network takes 18 MB, and the first model leaves a program some 60 MB: enough
+# for two, not for the three of the bundled file. So somebody has to choose.
+net=../nets/MoruMori-1.nnue
+if [ -z "${MORUMORI_BUNDLE:-}" ] && [ "$(wc -c <$net)" -gt 40000000 ]; then
+  echo "$net holds three networks, and the first 3DS has hardly room for them. Set" >&2
+  echo "MORUMORI_BUNDLE to a file with two (git show v0.3.2:nets/MoruMori-1.nnue)." >&2
+  exit 1
+fi
+export MORUMORI_BUNDLE=${MORUMORI_BUNDLE:-$net}
 # The processor is the console's, not this computer's (../.cargo).
 export RUSTFLAGS="-L$DEVKITPRO/libctru/lib -lctru"
 target=${CARGO_TARGET_DIR:-target}

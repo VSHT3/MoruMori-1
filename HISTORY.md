@@ -49,6 +49,137 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ## Versions
 
+### 0.3.3 (2026-12-26)
+
+Three networks instead of two: one for boards with 22 men and more, and for emptier
+boards one as long as a queen is there and one when there is none. 131 numbers of the
+search were tuned again, the shortcut that goes wrong in zugzwang has a check of our own,
+and the engine got back some of the speed that a second network had cost.
+
+**It reads 13.3 +/- 6.4 Elo above 0.3.2 at 60+0.6.** It has not met other engines yet: the
+tables under 0.3.2 are still the newest of that kind.
+
+- **Three networks, chosen by men and queens** (the division by queens and the engine for
+  it: Damián's side; training and networks: Alexander's side). Up to 21 men one network
+  had to know boards with queens and boards without, and it was the weaker of the two in
+  0.3.2. Now each kind has its own. It does not matter whose queen it is. Each position
+  still pays for one evaluation.
+  - All three come from one new training run on 5.89B positions of our own games
+    (`pp1024g8g`). A third of its looks went to games of 0.3.0 and 0.3.1, in the run
+    before only 8%. Its last stage was run three times: with the positions of 20 to 32
+    men, with those of 2 to 23 men and a queen, and with those of 2 to 23 men without.
+  - Against the two networks of 0.3.2, the same engine on both sides, real clock 60+0.6,
+    Hash 256, book v5: **+11.8 +/- 6.5** (2,000 games, Ptnml [0, 147, 640, 211, 2], run
+    51953738367, fork). The test was passed (LLR 3.76, asked 2.94).
+  - Where that comes from, node clock 10+0.1, 4,000 games each: the division by queens
+    alone **+7.2 +/- 4.8** (Ptnml [7, 327, 1244, 420, 2]), the new run with two networks
+    against the two of 0.3.2 +4.1 +/- 4.9 (Ptnml [6, 364, 1215, 407, 8]).
+  - When the last queen goes, another network takes over, and both have to mean the same
+    by a lead. At first a lead kept 0.80 of its size there, in one single network it
+    keeps 0.87. So both were sized at 52,167 queen trades of our own games, and now it
+    keeps 0.88.
+  - The price: the third network costs 2.5% of the speed, which all these results have
+    in them. The engine needs about 18 MB more memory. The file has 41.6 MB, before 36.4: it
+    leaves out rows of numbers that no board can ask for, such as those for queens in
+    the network without queens. Whole it would have 54.6 MB. Older versions refuse this
+    form. For a PSP or a 3DS the engine is built with fewer networks
+    (`consoles/README.md`).
+  - Others have like ideas. Caissa chooses the layers after the first by the number of
+    pieces and by whether queens are there; Triumviratus 8.0 chooses its input weights by
+    the number of men, 8.1 and 9.0 by material; Stockfish 16.1 to 18 choose a whole network
+    by the balance of material. Three whole networks by men and queens, the form of the
+    file and the way they are kept ready near a border are ours.
+- **131 numbers tuned again** (Alexander's side), our largest tune so far: 135 numbers of
+  the search by SPSA, more than 80,000 games at 20+0.2 on the node clock.
+  - The new values against the old ones, real clock 60+0.6, Hash 256, book v5:
+    **+4.9 +/- 6.1** (2,004 games, Ptnml [0, 146, 685, 168, 3], five runs, fork). No bound was
+    reached (LLR 1.17, asked 2.94); we had said before that they go in if it ends above
+    zero with an LLR above zero. At 20+0.2, the clock they were tuned at, +8.9 +/- 4.6
+    (4,144 games). So a small gain, and not a certain one.
+  - Four numbers kept their old values. With the tuned ones a test that looks for the
+    only good move had lost its margin in 3.7% of the cases, and a mate was missed.
+- **Zugzwang: a check of our own.** Under 0.3.2 we wrote that the check of the pass is not
+  perfect yet. (The engine lets a side pass; if it stands well even then, the position is
+  left. In zugzwang that is wrong, because there every move makes things worse.) The old
+  check asked by depth. The new one asks where such a thing is possible: the side has one
+  piece beside its pawns, at most twelve moves that lose nothing, and no pawn move
+  among them. Then a real move has to show the same, at three quarters of the depth.
+  - On our 73 positions, searched at every depth from 3 to 20:
+
+    | | Wrong, of 1,314 | Wrong at depth 20, of 73 |
+    |---|---|---|
+    | 0.3.2 | 654 | 17 |
+    | with the new check | 298 | 8 |
+    | also with tuned numbers | 314 | 7 |
+
+    All three with the networks of 0.3.2; the tuned numbers are those of an earlier stage
+    of the tune. The count moves by about 10 from run to run.
+  - In games it is level: node clock 60+0.6, Hash 256, book v5, one network,
+    **+1.0 +/- 6.6** (2,000 games, Ptnml [1, 181, 629, 189, 0], run 51873027574, fork).
+    The rule before it: in, if it is not worse.
+  - Checking such a pass by a real search is a known idea (Stockfish and others; Incipit
+    also looks at the lone piece). When to ask and how deep comes from our own positions.
+- **The hash table believes itself less.** The engine remembers what it found, and in two
+  places it took its own guess for a proof. A score that was only the evaluation once more
+  could sharpen that same evaluation, and a note "at most so good" could count as a word
+  for a lead. We compared every place that writes with every place that reads: such
+  answers were wrong in 31% and 46% of the cases, but only 120 times in a million
+  positions. Level in games, as expected: node clock 20+0.2, Hash 128, book v5,
+  **-0.2 +/- 5.2** (3,200 games, Ptnml [2, 297, 1003, 297, 1], run 51896028047, fork).
+- **Speed:** with several networks the engine finds the same moves sooner, by better use of
+  the processor's memory. In 800 games on eleven machines, with the two networks of 0.3.2,
+  it looked at 2.4 +/- 0.3% more positions a second, on ARM servers 6%. The third
+  network and the new numbers, whose positions cost a little more each, take it back:
+  this version ran at 0.966 of the speed of 0.3.2 in the match between them.
+- **Chess960:** two boards that differ only in which of two rooks may still castle now count
+  as different positions in the engine's memory. In normal chess nothing changes.
+- **Castling rights, prepared:** until now our networks could not see whether a side may
+  still castle. Engine and trainer can now tell them. In short trainings that won 5.8 +/-
+  4.9 Elo (4,000 games at 10+0.1, node clock), but no network has had a full training
+  with it, so the three of this version do not know it yet. TODO(castling-network)
+- **Clock, the last 20 moves of a period:** TODO(clock-period)
+- Networks: `pp1024g8g-many`, `pp1024g8g-fewq` and `pp1024g8g-fewn` in one file, trained on
+  5.89B positions of our own games.
+  SHA-256 ba8992a124b728a4ea950027a10b2d78689892f5ed3bfd1d082e7172d0f70ca7.
+- Bench 1253804 (1011736 with the two networks of 0.3.2, 1046611 with the one of 0.3.1).
+- Against 0.3.2 on the clock: **+13.3 +/- 6.4 Elo** (449 wins, 375
+  losses, 1108 draws; 1932 games at 60+0.6, real clock, Hash 256, book
+  v5, run 51970544206, fork), Ptnml [0, 128, 636, 202, 0], no time losses.
+  The test was passed (LLR 4.36, asked 2.94).
+  - Played by `4298f28` with the same three networks as a whole file. What came after it
+    is the smaller form of the file, the two points on castling, texts and the version
+    number. This version then played `4298f28` 200 games from 100 openings with counted
+    positions in place of a clock: each pair was the same game twice, move by move.
+  - 2,000 games were planned. Two of the 40 machines broke off while they sent in a
+    report, not in a game; what they had played by then is counted.
+  - **The parts fit the whole this time:** networks +11.8, numbers +4.9, the new check +1.0
+    and the hash table -0.2 make +17.5 +/- 12.2.
+- Runs marked "fork" are in `damiankovac0-pixel/MoruMori-1` on GitHub, Damián's copy of
+  this repository.
+- **Not measured:** this version against other engines, with more than one thread, in
+  Chess960, and at any clock but 60+0.6.
+- **Tried and not taken** (each has its record in `EXPERIMENTS.md`):
+  - Less time for the first moves and more patience when no move looks good, the best two
+    of sixteen clock rules in an earlier test: +0.5 +/- 5.5 (3,040 games at 20+0.2, real
+    clock).
+  - Thirteen changes for long searches, played at up to 500,000 positions a move: none
+    reads above zero beyond its margin there.
+  - Teaching a network the difference between two positions of a game beside their level:
+    -12.2 +/- 7.2 (2,000 games).
+  - Castling rights as four fixed numbers beside the network: +3.6 +/- 4.8 (4,000 games).
+  - The network for few men trained on boards with up to 26 men: better at 18 to 21 men,
+    worse at 14 to 17.
+  - A fourth network for boards without queens and rooks, asked from the root on: only 6%
+    of our games are still open when they get there. Not trained.
+- What we learned:
+  - Divide where the boards differ, not where a number does. More men at the border only
+    moved the weak place; the division by queens won at every number of men.
+  - A tune of many numbers at once promises more than it keeps. Six smaller tunes had
+    promised 35 Elo together and won 30. This one promised 24 and won 8.8 +/- 5.4 in the
+    engine it was made in.
+  - The best of many is partly lucky, once more: two clock rules that had read +3.8 and
+    +2.7 +/- 3.0 among sixteen won nothing in a match of their own.
+
 ### 0.3.2 (2026-12-26)
 
 Two networks instead of one, the first for up to 21 men on the board, the second for

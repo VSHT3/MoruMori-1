@@ -7,7 +7,7 @@ nodes), many times slower.
 
 | Script | Makes |
 |---|---|
-| `dos.sh` | `MORUMORI.EXE` for MS-DOS: a 486 with an arithmetic unit or better, 48 MB of memory, 64 with a file of two networks (it starts with less and a swap file, but may then hardly move) |
+| `dos.sh` | `MORUMORI.EXE` for MS-DOS: a 486 with an arithmetic unit or better, 80 MB of memory (with 64 it plays only by a swap file and may hardly move; with a file of one network 48 are enough, of two 64) |
 | `windows.sh` | `MoruMori-1-win95.exe` for 32-bit Windows from 95 on: only `KERNEL32.DLL` |
 | `cc.sh` | a program for any system with POSIX, big-endian ones too (`CC=...` for a cross compiler) |
 | `translate.sh` | the C alone, for a compiler elsewhere; the others start it |

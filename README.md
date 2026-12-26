@@ -24,25 +24,20 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 
 ## How good is it?
 
-Version 0.3.2 played 2,000 games against 0.3.1, one minute a game and 0.6 seconds more
-for each move. It won 514, drew 1,140 and lost 346. That is about **29 Elo stronger**,
+Version 0.3.3 played 1,932 games against 0.3.2, one minute a game and 0.6 seconds more
+for each move. It won 449, drew 1,108 and lost 375. That is about **13 Elo stronger**,
 give or take 6.
 
-What changed: 0.3.1 had one network for the whole game. 0.3.2 has two, one for boards
-with 22 men or more and one for emptier ones, and asks the one that fits. Against the
-same engine with one network that won 22 Elo, give or take 7 (2,000 games). 0.3.1 also
-often had time left when a game was over. 0.3.2 plans its clock over the moves that
-will probably come, and keeps a little back for a slow moment. It has six new rules
-for which moves to look at and how far, and 51 of its numbers were tuned again in
-games against itself.
+What changed: 0.3.2 had two networks, one for boards with 22 men or more and one for
+emptier ones. 0.3.3 has three. It asks the first on full boards as before, and on emptier
+ones there is one for boards with a queen and one for boards without. With nothing but
+the new networks the engine won 12 Elo, give or take 7 (2,000 games). 131 numbers of the
+search were tuned again in games against itself. And in our test positions in which
+every move makes things worse it is now wrong half as often.
 
-Before it had the second network it played 2,000 games against 0.3.1: 451 won, 1,140
-drawn, 409 lost, about 7 Elo stronger, give or take 6. After those games we also mended
-a fault of ours: in some endings every move makes things worse, and there one of the
-engine's checks had stopped working.
-
-The finished version also played 2,744 games against 16 engines from the CCRL lists,
-some of the strongest among them. The answer depends on who sits on the other side:
+0.3.3 has not played other engines yet. 0.3.2 played 2,744 games against 16 engines from
+the CCRL lists, some of the strongest among them. The answer depends on who sits on the
+other side:
 
 | Opponents | Games | Won, drawn, lost | On the CCRL Blitz scale |
 |---|---|---|---|
@@ -50,17 +45,12 @@ some of the strongest among them. The answer depends on who sits on the other si
 | Eight about as strong as we are, such as Quanticade, Hobbes, Igel and Berserk | 960 | 154, 661, 145 | about **3751** |
 | Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | 314, 349, 41 | about **3799** |
 
-Each number can be off by 11 to 18 points. 0.3.1 had 3737, 3742 and 3774 against the
-same engines in games from the same openings. Over all games 0.3.2 has about 15 points
-more, give or take 8: so it plays better against others too, and not only against our
-own older version.
+Each number can be off by 11 to 18 points. These are our own estimates: CCRL has not
+tested these versions yet. On 24 December 2026 its 40/15 list had our version 0.2.7 at
+3527, give or take 35.
 
-These are our own estimates: CCRL has tested neither version yet. On 24 December 2026
-its 40/15 list had our version 0.2.7 at 3527, give or take 35.
-
-Before that, 0.3.1 was about 33 Elo stronger than 0.3.0, give or take 6 (2,040
-games, measured in a slightly different way). [HISTORY.md](HISTORY.md) says what each
-version changed.
+Before that, 0.3.2 was about 29 Elo stronger than 0.3.1, give or take 6 (2,000 games).
+[HISTORY.md](HISTORY.md) says what each version changed.
 
 In a chess app the engine can show several lines, think while it is your turn, and
 cope with apps that are slow. [Where it runs](docs/platforms.md)
@@ -92,8 +82,8 @@ Chess or Arena. It plays Chess960 too. [All commands and options](docs/using.md)
 
 On one core of a laptop the engine searches about a million positions a second.
 A small neural network gives each position a score, and the search goes deeper
-into the moves that score best. There are two such networks, one for full boards and
-one for emptier ones.
+into the moves that score best. There are three such networks: one for full
+boards, one for emptier ones with a queen and one for emptier ones without.
 
 The first network was trained on games played with a simple evaluation we wrote
 by hand. Later networks were trained on games of later versions.

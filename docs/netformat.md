@@ -2,12 +2,14 @@
 
 The format of every release since 0.2.7. Engine: `src/nnue.rs` (accumulators,
 shared with format 2) and `src/nnue_sparse.rs` (everything after them).
-Trainer: `train/train.py --arch sparse` (`SparseNet`). Since 0.3.2 the bundled
-file holds two networks, one for up to 21 men on the board and one for 22 and
-more, joined by `train/join_nets.py`: 36,407,488 bytes. Each is 1,024 wide with
-eight king buckets and threat rows 192 wide (`docs/threats-v2.md`), with
-pawn-pair rows of the same width: 18,203,744 bytes, of which the threat rows are
-11.5 MB, the pawn-pair rows 0.3 MB and the piece rows 6.3 MB.
+Trainer: `train/train.py --arch sparse` (`SparseNet`). Since 0.3.3 the bundled
+file holds three networks, one for 22 men and more on the board and two for up to 21
+men, with a queen and without, joined by `train/join_nets.py` in the lean form ("The
+lean form" below): 41,646,560 bytes. In 0.3.2 there were two, for up to 21 men and for
+more. Each is 1,024 wide with eight king buckets and threat rows 192 wide
+(`docs/threats-v2.md`), with pawn-pair rows of the same width: in the full form
+18,203,744 bytes, of which the threat rows are 11.5 MB, the pawn-pair rows 0.3 MB and
+the piece rows 6.3 MB.
 
 ## Why
 

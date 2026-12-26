@@ -82,6 +82,9 @@ fn main() {
     // How many networks of one shape stand in the file one behind the other,
     // and which of them each board asks.
     let (mut nets, mut who) = (1, [[0; 33]; 3]);
+    // Whether one of them has a king bucket for a side that may castle, and
+    // how many rows for the castling rights each has.
+    let (mut rights_bucket, mut right_rows) = (false, 0);
     // Bytes of weights in each of them, and whether threat rows and pawn-pair
     // rows are among these.
     let mut weights = None;
@@ -117,6 +120,14 @@ fn main() {
             "{} promises {nets} networks of one shape, which are not there",
             path.display()
         );
+        rights_bucket = (0..nets).any(|i| answers::rights(net(i)).0 != 0);
+        right_rows = if answers::rights(net(0)).1 { 4 } else { 0 };
+        assert!(
+            (0..nets).all(|i| answers::rights(net(i)).1 == (right_rows > 0) && answers::rights(net(i)).0 as usize <= shape.1)
+                && (threat_set == 2 || !rights_bucket && right_rows == 0),
+            "{} says of the castling rights what this source cannot read",
+            path.display()
+        );
         threat_hidden = word(14);
         assert!(threat_hidden == 0 || threat_set != 0, "{} has a threat row width but no threat rows", path.display());
         let (hidden, inputs, outputs) = shape;
@@ -134,7 +145,7 @@ fn main() {
         );
         // Whether that is a whole network, src/nnue.rs decides, which knows
         // the sizes; the build fails there if it is not.
-        weights = Some((net(0).len() - answers::front(net(0)), threat_set == 2, pawn_pairs));
+        weights = Some((net(0).len() - answers::front(net(0)) - right_rows * hidden, threat_set == 2, pawn_pairs));
         if std::env::var_os("CARGO_FEATURE_NET_APART").is_none() {
             println!("cargo::rustc-cfg=embedded_net");
         }
@@ -210,6 +221,10 @@ fn main() {
          /// Which of them each board asks, by the men on it (0 to 32): without\n\
          /// queen and rook, with a rook alone, with a queen.\n\
          pub const ANSWERS: [[u8; 33]; 3] = {who:?};\n\
+         /// Whether a network of the file has a king bucket for a side that may\n\
+         /// still castle, and how many rows each has for the castling rights.\n\
+         pub const RIGHTS_BUCKET: bool = {rights_bucket};\n\
+         pub const RIGHT_ROWS: usize = {right_rows};\n\
          /// The file, if there is one: bytes of weights in each network, and\n\
          /// whether threat rows and pawn-pair rows are among them.\n\
          pub const BUNDLED: Option<(usize, bool, bool)> = {weights:?};\n\

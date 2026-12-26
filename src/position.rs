@@ -425,6 +425,19 @@ impl Position {
         rights
     }
 
+    /// `castling` after `mv`.
+    #[inline(always)]
+    pub fn castling_after(&self, mv: Move) -> u8 {
+        let (from, to) = (mv.from(), mv.to());
+        if self.castling == 0 {
+            0
+        } else if self.apart == 0 {
+            self.castling & CASTLE_MASK[from] & CASTLE_MASK[to]
+        } else {
+            self.rights_after(type_of(self.board[from] as usize), from, to)
+        }
+    }
+
     /// Put king and rook where castling leads in Chess960, whatever `make`
     /// has done with the king: either may stay, or go to the other's square.
     #[cold]

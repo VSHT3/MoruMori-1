@@ -125,18 +125,22 @@ struct Maps {
     king: [u8; 32],
     /// Output layers by men, without a queen on the board and with one.
     head: answers::ByBoard,
+    /// 1 + the king bucket of a side that may still castle, 0 for none.
+    rights: u8,
 }
 
 impl Maps {
     /// The maps of the network at the front of `net`: its header, and what
     /// follows the header if there is a table.
     fn read(net: &[u8]) -> Maps {
-        Maps { king: net[20..52].try_into().unwrap(), head: answers::heads(net, OUTPUT_BUCKETS) }
+        Maps { king: net[20..52].try_into().unwrap(), head: answers::heads(net, OUTPUT_BUCKETS), rights: answers::rights(net).0 }
     }
 
     /// Whether the build has every bucket and every layer the maps name.
     fn fit(&self) -> bool {
-        self.king.iter().all(|&b| (b as usize) < INPUT_BUCKETS) && self.head.iter().flatten().all(|&b| (b as usize) < OUTPUT_BUCKETS)
+        self.king.iter().all(|&b| (b as usize) < INPUT_BUCKETS)
+            && self.head.iter().flatten().all(|&b| (b as usize) < OUTPUT_BUCKETS)
+            && (self.rights == 0 || RIGHTS_BUCKET && self.rights as usize <= INPUT_BUCKETS)
     }
 
     /// The output layers that answer for `pos`.
@@ -177,6 +181,9 @@ struct Part {
     /// The same for each pawn-pair feature.
     #[cfg(pawn_pairs)]
     pair_weights: [[i8; THREAT_HIDDEN]; crate::pawn_pairs::FEATURES],
+    /// The same as wide as a piece row for each castling right as a view sees
+    /// it (`right_row`), if the build's file has such rows.
+    right_weights: [[i8; HIDDEN]; RIGHT_ROWS],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
     maps: Maps,
@@ -225,6 +232,9 @@ const THREAT_BYTES: usize = 0;
 const PAIR_BYTES: usize = crate::pawn_pairs::FEATURES * THREAT_HIDDEN;
 #[cfg(not(pawn_pairs))]
 const PAIR_BYTES: usize = 0;
+/// Whether any computation has to know the castling rights.
+const RIGHTS_ASK: bool = RIGHTS_BUCKET || RIGHT_ROWS > 0;
+const RIGHT_BYTES: usize = RIGHT_ROWS * HIDDEN;
 
 /// The build ends here if its network file is cut off or too long. The program
 /// would refuse the file and play on with the hand-written evaluation.
@@ -333,9 +343,15 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
     } else {
         0
     };
-    if body.len() != BODY + threat_bytes + pair_bytes {
-        return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
+    // Rows for the castling rights; without them they are zeros.
+    let right_bytes = if answers::rights(bytes).1 { RIGHT_BYTES } else { 0 };
+    if answers::rights(bytes).1 && RIGHT_ROWS == 0 {
+        return Err("the network has rows for the castling rights: build the engine with it bundled (MORUMORI_BUNDLE=<file>)".into());
     }
+    if body.len() != BODY + threat_bytes + pair_bytes + right_bytes {
+        return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes + right_bytes));
+    }
+    let (body, _rights) = body.split_at(body.len() - right_bytes);
     // SAFETY: the caller's room. The struct is plain arrays of numbers, for
     // which zeros are valid; any padding stays zero.
     let net = unsafe {
@@ -345,6 +361,10 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
     net.maps = maps;
     #[cfg(sparse_net)]
     sparse::fill(net, &body[..BODY], word(12))?;
+    #[cfg(sparse_net)]
+    for (row, chunk) in net.right_weights.iter_mut().zip(_rights.chunks_exact(HIDDEN)) {
+        row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
+    }
     #[cfg(all(threats, not(pawn_pairs)))]
     threat_acc::fill_rows(net, (threat_set != 0).then(|| &body[BODY..]))?;
     #[cfg(pawn_pairs)]
@@ -623,6 +643,9 @@ fn read_to(mut file: impl std::io::Read, net: &mut Network) -> Result<(), String
         }
         file.read_exact(bytes(&mut part.threat_weights)).map_err(failed)?;
         file.read_exact(bytes(&mut part.pair_weights)).map_err(failed)?;
+        if answers::rights(&header).1 {
+            file.read_exact(bytes(&mut part.right_weights)).map_err(failed)?;
+        }
         part.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
     }
     Ok(())
@@ -649,13 +672,18 @@ impl View {
     }
 }
 
-/// The view of `persp` with its king on `ksq`, in the buckets of `maps`.
+/// The view of `persp` with its king on `ksq`, in the buckets of `maps`, while
+/// the castling `rights` are these (bits as in `Position::castling`).
 #[inline(always)]
-fn view(maps: &Maps, persp: usize, ksq: usize) -> View {
+fn view(maps: &Maps, persp: usize, ksq: usize, rights: u8) -> View {
     let k = ksq ^ (persp * 56);
     let mirror = if k & 7 >= 4 { 7 } else { 0 };
     let k = k ^ mirror;
-    View { flip: (persp * 56) ^ mirror, bucket: maps.king[(k >> 3) * 4 + (k & 7)] as usize }
+    let mut bucket = maps.king[(k >> 3) * 4 + (k & 7)] as usize;
+    if RIGHTS_BUCKET && maps.rights != 0 && rights >> (2 * persp) & 3 != 0 {
+        bucket = maps.rights as usize - 1;
+    }
+    View { flip: (persp * 56) ^ mirror, bucket }
 }
 
 /// Feature offset of each piece code as seen by each side: own pieces
@@ -811,7 +839,7 @@ fn add2_sub2(
 /// `pos` and copy it out.
 #[cfg(not(threats))]
 fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let v = view(&net.maps, persp, pos.king_sq(persp));
+    let v = view(&net.maps, persp, pos.king_sq(persp), 0);
     let c = &mut cache[v.slot(persp)];
     // A board has at most 32 pieces, so at most 32 are added and 32 removed.
     let (mut added, mut removed) = ([0usize; 32], [0usize; 32]);
@@ -1151,7 +1179,7 @@ impl Accumulators {
         }
         #[cfg(not(threats))]
         if type_of(piece) == KING {
-            e.refresh[us] = view(&self.maps, us, from) != view(&self.maps, us, to);
+            e.refresh[us] = view(&self.maps, us, from, 0) != view(&self.maps, us, to, 0);
         }
         #[cfg(threats)]
         self.push_threats(ply, prev, mv);
@@ -1245,7 +1273,7 @@ impl Accumulators {
                 }
             };
             if incremental {
-                let v = view(&net.maps, persp, pos.king_sq(persp));
+                let v = view(&net.maps, persp, pos.king_sq(persp), 0);
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
@@ -1289,7 +1317,7 @@ impl Accumulators {
                 }
             };
             if incremental {
-                let v = view(&net.maps, persp, pos.king_sq(persp));
+                let v = view(&net.maps, persp, pos.king_sq(persp), 0);
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
@@ -1369,6 +1397,10 @@ fn with_random_maps(mut net: Vec<u8>, mut seed: u64, part: Option<usize>) -> Vec
         table[1..5].copy_from_slice(&[PARTS as u8, men[0] as u8, men[men.len() - 1] as u8, kinds as u8]);
     }
     table[8..41].iter_mut().for_each(|b| *b = below(OUTPUT_BUCKETS.min(16)) | below(OUTPUT_BUCKETS.min(16)) << 4);
+    if RIGHTS_BUCKET {
+        table[6] = 1 + below(INPUT_BUCKETS);
+    }
+    table[7] = (RIGHT_ROWS > 0) as u8;
     net.splice(HEADER..HEADER, table);
     net
 }
@@ -1407,8 +1439,8 @@ mod maps_tests {
         assert_eq!(queens, 30);
         for sq in 0..64 {
             let mirrored = if sq & 7 > 3 { sq ^ 7 } else { sq };
-            assert_eq!(view(&new, WHITE, sq).bucket, king[20 + (mirrored >> 3) * 4 + (mirrored & 7)] as usize);
-            assert!(view(&new, WHITE, sq) == view(&old, WHITE, sq) && view(&new, WHITE, sq).bucket == view(&new, BLACK, sq ^ 56).bucket);
+            assert_eq!(view(&new, WHITE, sq, 0).bucket, king[20 + (mirrored >> 3) * 4 + (mirrored & 7)] as usize);
+            assert!(view(&new, WHITE, sq, 0) == view(&old, WHITE, sq, 0) && view(&new, WHITE, sq, 0).bucket == view(&new, BLACK, sq ^ 56, 0).bucket);
         }
         assert!(old.fit() && new.fit());
         for (at, missing) in [(20, INPUT_BUCKETS as u8), (HEADER + 40, OUTPUT_BUCKETS as u8), (HEADER + 8, (OUTPUT_BUCKETS as u8) << 4)] {

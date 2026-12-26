@@ -63,6 +63,8 @@ pub(super) struct Ply {
     pawns: Skeletons,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
+    /// The castling rights after the move, if a network asks (`RIGHTS_ASK`).
+    rights: u8,
 }
 
 impl Ply {
@@ -93,6 +95,7 @@ impl Ply {
             self.pawns = Skeletons::new();
         }
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
+        self.rights = pos.castling;
     }
 }
 
@@ -164,20 +167,21 @@ pub(super) fn fill_rows(net: &mut Part, rows: Option<&[u8]>, #[cfg(pawn_pairs)] 
     #[cfg(not(pawn_pairs))]
     let all_rows = || net.threat_weights.iter();
     // The trainer writes no weight below -127.
-    if net.ft_weights.iter().flatten().chain(all_rows().flatten()).any(|&w| w == i8::MIN) {
+    if net.ft_weights.iter().chain(&net.right_weights).flatten().chain(all_rows().flatten()).any(|&w| w == i8::MIN) {
         return Err("network input weight -128 (the trainer writes -127..=127)".into());
     }
     let pieces = top_sums(&net.ft_weights, 32);
     let threats = top_sums(all_rows(), 256);
+    let rights = top_sums(&net.right_weights, 4);
     for i in 0..HIDDEN {
         let threats = threats.get(i).copied().unwrap_or(0);
-        if net.ft_bias[i].unsigned_abs() as u64 + pieces[i] + threats > i16::MAX as u64 {
+        if net.ft_bias[i].unsigned_abs() as u64 + pieces[i] + rights[i] + threats > i16::MAX as u64 {
             return Err(format!("network threat rows could overflow accumulator value {i}"));
         }
     }
     if sparse::stored(8) != 8 {
         // Within each 32 bytes, so a row of THREAT_HIDDEN keeps its own bytes.
-        for row in net.ft_weights.iter_mut() {
+        for row in net.ft_weights.iter_mut().chain(&mut net.right_weights) {
             let natural = *row;
             for i in 0..HIDDEN {
                 row[sparse::stored(i)] = natural[i] ^ sparse::OFFSET;
@@ -379,12 +383,12 @@ fn sync(net: &Part, c: &mut Cached, board: &[u8; 64], persp: usize, v: View) {
 
 /// Rebuild one view of `pos`: the cached piece part plus every threat.
 pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let v = view(&net.maps, persp, pos.king_sq(persp));
+    let v = view(&net.maps, persp, pos.king_sq(persp), pos.castling);
     let c = &mut cache[v.slot(persp)];
     sync(net, c, &pos.board, persp, v);
     let mut active = [0u32; MAX_ACTIVE];
     let n = threats::active(pos, persp, v.flip, &mut active);
-    let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE];
+    let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE + RIGHT_ROWS];
     for i in 0..n {
         add[i].write(threat_row(net, active[i] as usize));
     }
@@ -398,14 +402,21 @@ pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN],
         n + m
     };
     count!(REFRESH_ROWS, n);
-    let add = unsafe { add[..n].assume_init_ref() };
+    // The rows of the rights follow, as wide as piece rows.
+    let mut m = n;
+    for r in rights_in(pos.castling) {
+        add[m].write(right_row(net, persp, v, r));
+        m += 1;
+    }
+    let add = unsafe { add[..m].assume_init_ref() };
     sparse::apply_rows(out, &c.vals, add, &[], (n, 0));
 }
 
-/// The view `v` of `persp` after a king move that changed its bucket from
-/// that of `was` but not its mirror, from `src` before it: `boards` are those
-/// before and after, `add` and `sub` the rows of the move's threat and pair
-/// changes, with room for `PIECES` and one more.
+/// The view `v` of `persp` after a move that changed its bucket from that of
+/// `was` but not its mirror (its king moved, or its side may no longer
+/// castle), from `src` before it: `boards` are those before and after, `add`
+/// and `sub` the rows of the move's threat and pair changes, with room for
+/// `PIECES` and one more.
 ///
 /// Those reach only the first THREAT_HIDDEN numbers: the others are the
 /// cache's for the new bucket as they stand. So of the old bucket only the
@@ -452,6 +463,32 @@ fn pair_row(net: &Part, f: usize) -> *const i8 {
     unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
 }
 
+/// The row for castling right `r` (a bit of `Position::castling`) as the view
+/// `v` of `persp` sees it: its own side's first, and of each side the one
+/// towards file h of the view, which is mirrored like the pieces.
+#[inline(always)]
+fn right_row(net: &Part, persp: usize, v: View, r: usize) -> *const i8 {
+    net.right_weights[((r / 2) ^ persp) * 2 + ((r & 1) ^ (v.flip & 1))].as_ptr()
+}
+
+/// The rights there are among `rights`; none if the build has no rows for them.
+#[inline(always)]
+fn rights_in(rights: u8) -> impl Iterator<Item = usize> {
+    (0..RIGHT_ROWS).filter(move |r| rights >> r & 1 != 0)
+}
+
+/// After `rebucket`, which knows the men alone: the first THREAT_HIDDEN
+/// numbers still hold the rights that the move has `lost`, the others none.
+#[inline(never)]
+fn rebucket_rights(net: &Part, out: &mut [i16; HIDDEN], persp: usize, v: View, lost: u8, rights: u8) {
+    for r in rights_in(lost) {
+        sparse::add_rows::<0, THREAT_HIDDEN>(out, &[], &[right_row(net, persp, v, r)]);
+    }
+    for r in rights_in(rights) {
+        sparse::add_rows::<THREAT_HIDDEN, HIDDEN>(out, &[right_row(net, persp, v, r)], &[]);
+    }
+}
+
 impl Accumulators {
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
@@ -463,6 +500,7 @@ impl Accumulators {
         let us = prev.stm;
         let from = mv.from();
         e.th.ksq = [prev.king_sq(WHITE) as u8, prev.king_sq(BLACK) as u8];
+        e.th.rights = if RIGHTS_ASK { prev.castling_after(mv) } else { 0 };
         if type_of(prev.board[from] as usize) == KING {
             let to = mv.to();
             e.th.ksq[us] = to as u8;
@@ -485,7 +523,7 @@ impl Accumulators {
 
     #[inline(always)]
     pub(super) fn push_null_threats(&mut self, ply: usize) {
-        let ksq = self.memory.stack[ply - 1].th.ksq;
+        let Ply { ksq, rights, .. } = self.memory.stack[ply - 1].th;
         let e = &mut self.memory.stack[ply];
         e.th.waiting = false;
         e.th.deltas.n = 0;
@@ -494,6 +532,7 @@ impl Accumulators {
             e.th.pawns = Skeletons::new();
         }
         e.th.ksq = ksq;
+        e.th.rights = rights;
     }
 
     /// Compute ply `ply` of the views `persps` from ply `ply - 1`; with
@@ -507,7 +546,7 @@ impl Accumulators {
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
         let (before, e) = (&before[ply - 1], &mut after[0]);
-        let views = persps.map(|p| view(&net.maps, p, e.th.ksq[p] as usize));
+        let views = persps.map(|p| view(&net.maps, p, e.th.ksq[p] as usize, e.th.rights));
         if sparse::AHEAD > 0 {
             for k in 0..N {
                 let ask = |(piece, sq): (u8, u8)| {
@@ -527,7 +566,9 @@ impl Accumulators {
         // stay in registers.
         const { assert!(N <= 2) };
         let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
-        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1 + RIGHT_ROWS]; N];
+        // Castling rights are only ever lost.
+        let lost = if RIGHT_ROWS > 0 { before.th.rights & !e.th.rights } else { 0 };
         let (mut na, mut ns) = ([0usize; N], [0usize; N]);
         #[cfg(target_feature = "avx2")]
         for k in 0..N {
@@ -579,10 +620,11 @@ impl Accumulators {
             let own = 2 * *part + persp;
             e.computed[own] = true;
             let out = &mut e.vals[own];
-            let was = view(&net.maps, persp, before.th.ksq[persp] as usize);
+            let was = view(&net.maps, persp, before.th.ksq[persp] as usize, before.th.rights);
             if was != v {
                 count!(THREAT_ROWS, na[k] + ns[k]);
-                // SAFETY: the king of `persp` moved, so `push_threats` wrote it.
+                // SAFETY: a move, for a null move changes neither kings nor
+                // rights; and `push_threats` wrote it.
                 let board = unsafe { e.th.prev.assume_init_ref() }.board;
                 let mut now = board;
                 for &(_, sq) in &e.sub[..e.n_sub as usize] {
@@ -592,6 +634,9 @@ impl Accumulators {
                     now[sq as usize] = piece;
                 }
                 rebucket(net, cache, out, &before.vals[own], &[board, now], persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
+                if RIGHT_ROWS > 0 {
+                    rebucket_rights(net, out, persp, v, lost, e.th.rights);
+                }
                 if let Some((l1, stm)) = &mut fuse {
                     sparse::transform(out, l1, (persp ^ *stm) * (HIDDEN / 2));
                 }
@@ -609,6 +654,10 @@ impl Accumulators {
             }
             for i in 0..e.n_sub as usize {
                 sub[ns].write(w(e.sub[i]));
+                ns += 1;
+            }
+            for r in rights_in(lost) {
+                sub[ns].write(right_row(net, persp, v, r));
                 ns += 1;
             }
             count!(PIECE_ROWS, e.n_add + e.n_sub);
@@ -678,6 +727,7 @@ impl Accumulators {
                 pos.board[sq] = piece as u8;
             }
         }
+        pos.castling = self.memory.stack[at].th.rights;
         let e = &mut self.memory.stack[at];
         refresh(net, &mut self.memory.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[2 * self.part + persp], &pos, persp);
         e.computed[2 * self.part + persp] = true;
@@ -744,7 +794,7 @@ mod tests {
     /// bucket and every threat row (into the first THREAT_HIDDEN values),
     /// with no cache or bookkeeping.
     fn scratch(net: &Part, pos: &Position, persp: usize) -> Vec<i16> {
-        let v = view(&net.maps, persp, pos.king_sq(persp));
+        let v = view(&net.maps, persp, pos.king_sq(persp), pos.castling);
         let mut acc = net.ft_bias.to_vec();
         let mut occ = pos.occ();
         while occ != 0 {
@@ -768,6 +818,11 @@ mod tests {
                 let r = &net.pair_weights[f as usize];
                 acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
             }
+        }
+        for r in rights_in(pos.castling) {
+            let (wing, own) = (r & 1 ^ (pos.king_sq(persp) % 8 / 4), r / 2 == persp);
+            let r = &net.right_weights[2 * !own as usize + wing];
+            acc.iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
         }
         acc
     }
@@ -825,7 +880,7 @@ mod tests {
                     };
                     if pos.piece_on(mv.from()) % 6 == KING {
                         let mirror = (mv.from() ^ mv.to()) & 4 != 0;
-                        let changed = net.parts.each_ref().map(|p| view(&p.maps, pos.stm, mv.from()) != view(&p.maps, pos.stm, mv.to()));
+                        let changed = net.parts.each_ref().map(|p| view(&p.maps, pos.stm, mv.from(), 0) != view(&p.maps, pos.stm, mv.to(), 0));
                         mirrors += mirror as usize;
                         buckets += (!mirror && changed[0]) as usize;
                         apart += (!mirror && changed[0] != changed[PARTS - 1]) as usize;

@@ -34,7 +34,9 @@ fn word(net: &[u8], i: usize) -> u32 {
 
 /// The table of the network at the front of `net`, if it has one: 0 its
 /// version, 1 how many networks the file holds, 2 and 3 the least and the most
-/// men this one answers for, 4 on which kinds of board (`KINDS`), from 8 on the output layers for each number of men.
+/// men this one answers for, 4 on which kinds of board (`KINDS`), 6 and 7 what
+/// it sees of the castling rights (`rights`), from 8 on the output layers for
+/// each number of men.
 fn table(net: &[u8]) -> Option<&[u8]> {
     if word(net, 13) & HAS_TABLE == 0 { None } else { net.get(HEADER..HEADER + TABLE) }
 }
@@ -84,7 +86,7 @@ pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
         let table = (net.len() >= HEADER).then(|| table(net)).flatten().ok_or(format!("network {} of the file has no table, the first has one", i + 1))?;
         let (least, most, kinds) = (table[2] as usize, table[3] as usize, KINDS.get(table[4] as usize));
         let known = matches!(table[0], 1 | 2) && table[1] as usize == parts && least >= 2 && least <= most && most <= 32 && kinds.is_some();
-        if !known || word(net, 13) >> 16 != 0 || table[5..8].iter().chain(&table[41..]).any(|&b| b != 0) {
+        if !known || word(net, 13) >> 16 != 0 || table[5] != 0 || table[7] > 1 || table[41..].iter().any(|&b| b != 0) {
             return Err(format!("the table of network {} of the file cannot be read: {:?}", i + 1, &table[..8]));
         }
         for (row, _) in answers.iter_mut().zip(kinds.unwrap()).filter(|(_, answers)| **answers) {
@@ -104,6 +106,13 @@ pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
         row[1] = row[0];
     }
     Ok((parts, answers))
+}
+
+/// How the network at the front of `net` sees the castling rights: 1 + the king
+/// bucket of a side that may still castle, wherever its king stands, or 0; and
+/// whether four rows of input weights for the rights follow all others.
+pub fn rights(net: &[u8]) -> (u8, bool) {
+    table(net).map_or((0, false), |t| (t[6], t[7] == 1))
 }
 
 /// The output layers that the network at the front of `net` asks for each

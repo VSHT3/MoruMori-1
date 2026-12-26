@@ -1742,6 +1742,9 @@ pub(super) fn random_file(mut seed: u64, part: Option<usize>) -> Vec<u8> {
     for _ in 0..crate::pawn_pairs::FEATURES * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
     }
+    for _ in 0..super::RIGHT_BYTES {
+        bytes.push(uniform(60) as i8 as u8);
+    }
     super::with_random_maps(bytes, start, part)
 }
 

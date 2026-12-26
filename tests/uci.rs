@@ -140,7 +140,7 @@ fn networks_replace_each_other() {
     let bundled = concat!(env!("CARGO_MANIFEST_DIR"), "/nets/MoruMori-1.nnue");
     let mut bytes = std::fs::read(bundled).unwrap();
     // In each half, as a file may hold two networks.
-    for at in [bytes.len() / 4, bytes.len() * 3 / 4] {
+    for at in [bytes.len() / 8, bytes.len() * 5 / 8] {
         bytes[at..at + 100_000].reverse();
     }
     let other = std::env::temp_dir().join(format!("MoruMori-1-test-{}.nnue", std::process::id()));

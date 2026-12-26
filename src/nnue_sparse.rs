@@ -1666,7 +1666,12 @@ mod neon {
 #[cfg(test)]
 pub fn random_network(seed: u64) -> Box<super::Network> {
     let bytes: Vec<u8> = (0..super::PARTS as u64).flat_map(|i| random_file(seed + i, i + 1 < super::PARTS as u64)).collect();
-    super::whole(&bytes).unwrap()
+    let mut net = Box::<super::Network>::new_uninit();
+    // SAFETY: `write` fills it or fails.
+    unsafe {
+        super::write(&bytes, net.as_mut_ptr()).unwrap();
+        net.assume_init()
+    }
 }
 
 /// The file of such a network; `followed`: the first of two in one file.

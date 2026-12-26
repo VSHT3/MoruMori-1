@@ -647,6 +647,59 @@ params! {
     // thirds of a ply for a queen. In 3,071 cases one answer changed, for the worse. The
     // order of moves and the exchange test know it already. Tree -0.3%.
     f_y4_danger = 0, 0, 1;
+
+    // ----- The fourth round: the end of a line (`f_q4_*`, FourQs) -----
+    // Counted on 419 of our own games that had no part in choosing the rules, at
+    // 1,000,000 nodes a move: 3.5 million nodes with 0 to 4 plies left, each searched
+    // with and without the rule, and where the answers part a search eight plies
+    // deeper from an empty table. "Net" is right less wrong answers in 10,000 nodes
+    // with 1 to 4 plies left, less what the nodes would have bought as a ply more.
+    // (No measure of Elo: it finds `f_qs_recapture` good and `f_t_bite` bad, as the
+    // games did, but it finds `f_t_near_hash` bad, the best rule of all.)
+    // In check, one quiet evasion more where the path expects this side to find a
+    // move: 67% of the answers it changes come right. Net +0.56 +/- 0.25.
+    f_q4_evade_hoped = 0, 0, 1;
+    // One quiet evasion more against quiescence's own quiet check: a check that works
+    // only because we look at so few answers proves nothing. Net +0.42 +/- 0.25.
+    f_q4_evade_own = 0, 0, 1;
+    // A capture led into quiescence, a cut was expected, the evaluation lies at most
+    // 30 below alpha, and the answer is no: a real ply, once on a path. (Of quiet
+    // moves the node before asks so itself, `f_l_confirm`.) Net +0.22 +/- 0.20.
+    // (Like idea: Incipit, older Reckless.)
+    f_q4_trade_ply = 0, 0, 1;
+    // After such a capture, whatever was expected, the best sound quiet move behind the
+    // captures: four in five of the wrong "no" have a quiet answer. Net +0.64 +/- 0.35.
+    f_q4_trade_quiet = 0, 0, 1;
+    // The quiet check of `f_t_check` also where a capture of the search led into
+    // quiescence, not only after quiet moves. Net +0.24 +/- 0.29.
+    // (Like idea: older Stockfish, Obsidian, Berserk.)
+    f_q4_trade_check = 0, 0, 1;
+    // The table answers no with what quiescence said before, a cut is expected and the
+    // evaluation lies at most 30 below alpha: a real ply. Net +0.19 +/- 0.13.
+    // (Like idea: older Reckless, Incipit.)
+    f_q4_old_no = 0, 0, 1;
+    // The quiet check only where a cut is expected. Elsewhere the "yes" it brings are
+    // seldom right, and they cost 1.5% of the nodes. Net +0.98 +/- 0.43.
+    f_q4_check_hoped = 0, 0, 1;
+    // At the first node of quiescence, where no cut is expected, the evaluation counts
+    // 10 less: a wrong "no" is asked again by the node before, a wrong "yes" never.
+    // (10 more lost 10.0 +/- 3.8 on the games that chose the rule.) Not below a second
+    // look of `f_l_confirm`, or level endings go on without end. Net +3.05 +/- 1.05.
+    f_q4_pat_unhoped = 0, 0, 1;
+    // `f_l_confirm` asks again only up to 10 above alpha, not 20, where the cut was
+    // expected: 2.7% fewer nodes, 1.5 to 2.8 more wrong answers in
+    // 10,000. Net +0.53 +/- 0.49.
+    // (Like idea: Incipit.)
+    f_q4_confirm_less = 0, 0, 1;
+    // "At least" from quiescence moves the evaluation the whole way if a move made it,
+    // half the way (`f_n_half_trust`) if the side stood pat. `f_a3_half_upper` holds
+    // this one. Net +0.17 +/- 0.12.
+    f_q4_shown = 0, 0, 1;
+    // Quiescence leaves an entry of a real search in the table: today it overwrites one
+    // of one to three plies at 1.5% of its nodes. (Not in the count above, which
+    // stores nothing: 3.5 +/- 5.4% fewer nodes to depth 14.)
+    // (Like idea: Altair.)
+    f_q4_spare_table = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

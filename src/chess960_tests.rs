@@ -452,6 +452,43 @@ fn chess960_castling_by_hand() {
     }
 }
 
+/// Which of two rooks on one side of the king may castle is a part of the
+/// position: the keys differ as long as the right lasts, and are the same as
+/// soon as it is gone. However a right is written, the key is one.
+#[test]
+fn chess960_keys_tell_the_rook() {
+    init();
+    let at = |board: &str, rest: &str| Position::from_fen(&format!("{board} {rest} - 0 1")).unwrap();
+    for (board, rights) in [
+        ("1k6/pppppppp/8/8/8/8/PPPPPPP1/RR2K3", ["w A", "w B", "w -"]),
+        ("rr2k1rr/p6p/8/8/8/8/P6P/4K3", ["b a", "b b", "b g"]),
+        ("4k3/p6p/8/8/8/8/P6P/1RR1K1RR", ["b GC", "b HC", "b GB"]),
+        // The rook at home, and one beside it.
+        ("4k3/p6p/8/8/8/8/P6P/R3K1RR", ["w HA", "w GA", "w G"]),
+    ] {
+        let of = rights.map(|r| at(board, r));
+        for i in 0..3 {
+            let (a, b) = (&of[i], &of[(i + 1) % 3]);
+            assert!(a.board == b.board && a.castling_rooks() != b.castling_rooks());
+            assert_ne!(a.hash, b.hash, "{} and {}", a.fen(), b.fen());
+            assert_eq!((a.pawn_hash, a.minor_hash, a.nonpawn_hash), (b.pawn_hash, b.minor_hash, b.nonpawn_hash));
+            for &m in a.legal_moves().as_slice() {
+                if b.parse_move(&a.uci(m, true)).is_none() {
+                    continue; // castling with a rook that may do so in one of them only
+                }
+                let (mut x, mut y) = (*a, *b);
+                x.make(m);
+                y.make(b.parse_move(&a.uci(m, true)).unwrap());
+                assert_eq!(x.hash == y.hash, x.fen() == y.fen(), "{} and {}", x.fen(), y.fen());
+            }
+        }
+    }
+    // The outermost rook as K, Q or as a letter.
+    let board = "1k6/pppppppp/8/8/8/8/PPPPPPP1/RR2K3";
+    assert_eq!(at(board, "w Q").hash, at(board, "w A").hash);
+    assert_eq!(at("r3k2r/8/8/8/8/8/8/R3K2R", "w KQkq").hash, at("r3k2r/8/8/8/8/8/8/R3K2R", "w HAha").hash);
+}
+
 /// Which name of castling is understood where, and what KQkq mean.
 #[test]
 fn chess960_notation() {

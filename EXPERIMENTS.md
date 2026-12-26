@@ -186,6 +186,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The count of cutoffs starts anew at the root (`2de839d`) |  | adopted |
 | The static evaluation corrected by how the node was reached: place and kind of the last four moves, their |  | rejected |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path | `exp/path-mean`, `f_x_path` | rejected |
+| A lead fades faster where nothing happens, by the counter of quiet moves and the men (`f_t5_quiet_fade`, | `rules/night-five` | open |
 | A seventh correction table asked only by which pieces are left, kept from move to move (offline, |  | rejected |
 | A constant for the side on move, added where a node holds its evaluation against the window (`on_move`, | `rules/on-move` | open |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, |  | measured |
@@ -289,6 +290,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A memory for trades: a seventh correction table by the bare pieces (`count/trade-memory`, 2026-12-26) |  | rejected |
 | What it is worth to be on move, inside the tree (`on_move`, `rules/on-move`, 2026-12-26) | `f_e_tempo` | open |
 | What the memories of quiet moves say (`f_t5_*`, `rules/night-five`, 2026-12-26) |  | open |
+| A lead fades faster where nothing happens (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26) |  | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 
 **Time management**
@@ -802,6 +804,7 @@ marked *uncertain*.
 | 0.3.0 without the depth rule of its ProbCut (`test/drop-probcut`) | **-1.6 +/- 6.7**, 10+0.1 with the same nodes per millisecond for both (2,000 games) | a measurement: nothing shown |
 | The static evaluation corrected by how the node was reached: place and kind of the last four moves, their history, reduction, losses, checks, null moves (offline, 60,000 nodes) | beyond score, window, node type and what can be won at once it takes +0.9% +/- 0.7 off the squared error near the window (needed: 3%), nothing where nothing can be won; a constant for the mover does not mend verdicts either | rejected before games |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | not taken, closed: `f_x_path`, the same rule with the same numbers, **+0.41 +/- 2.4** in the first night's factorial (11,620 pairs, 20+0.2, 168 switches); the fourth tune set its two weights to 15 and -1, and with these it is in 0.3.1 |
+| A lead fades faster where nothing happens, by the counter of quiet moves and the men (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26) | counted on 83,000 own games: after 20 to 29 quiet half-moves a lead is worth 0.75 to 0.9 of itself, `fade` leaves 0.94; right after the run ends all of it. No games yet | open: in round five |
 | What the memories of quiet moves say: praise and blame by pawn structure, the lessons of the evaluation, the from-to table above and below zero (`f_t5_*`, `rules/night-five`, 2026-12-26) | counted, 72,000 nodes: the sum of the memories errs 0.9 to 2.5% less about which of two quiets is good with each of three rules; the network's bare answer as teacher errs more (+0.08, +0.16%). No games yet | open: in round five; the bare answer rejected (offline) |
 | A seventh correction table asked only by which pieces are left, kept from move to move (offline, `count/trade-memory`, 2026-12-26) | beyond a constant for the side to move it takes 0.2 to 0.4% (+/- 0.3 to 0.7) off the error the six tables leave, -0.6% +/- 0.5 in endings with unequal pieces; dead under 0.7% | rejected (offline) |
 | A constant for the side on move, added where a node holds its evaluation against the window (`on_move`, `rules/on-move`, 2026-12-26) | nodes of the tree are worth 20 centipawns more to the side on move than their evaluation says, 10 to 18 where nothing hangs and no check is at hand; at equal nodes 3 to 10 change nothing, 15 and more do harm. No games | open: default 0, for the next tune |
@@ -4182,6 +4185,46 @@ none is left there under its old name.
 - Verdict: open, three switches in round five. Guesses +1, +1.5 and +1.
 - Like idea: that praise and blame by pawn structure are not worth the same, Igel.
 - Code: `rules/night-five` (`963318e`); the counting build `count/five-memory`.
+
+### A lead fades faster where nothing happens (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26)
+
+- What and why: the network does not see the counter of half-moves without a capture or
+  pawn move. `fade` takes 0.25% a half-move off the evaluation, for all boards alike.
+- **Before:** `f_halfmove` (-0.5 +/- 11.1 and +1.4 +/- 4.6) was that plain line, now tuned as
+  `fade`. This one bends: nothing new below 14 half-moves, then two to three times as steep,
+  by the men on the board, and only on the first 300 centipawns of a lead.
+- Counted on 6.3 million quiet rows of 83,000 of our own games: what a lead of the network
+  is worth by the results, beside counter 0 to 3 (95% by games).
+
+  | Men | 14-19 | 20-29 | 30-39 | 40-59 | 60-100 |
+  |---|---|---|---|---|---|
+  | 2-7 | 0.98 | 0.88 | 0.80 | 0.69 | 0.41 (+/- 0.03 to 0.07) |
+  | 8-13 | 0.98 | 0.91 | 0.83 | 0.69 | 0.43 (0.03 to 0.07) |
+  | 14-21 | 0.92 | 0.83 | 0.65 | 0.54 | 0.32 (0.03 to 0.16) |
+  | 22-32 | 0.90 | 0.75 | 0.67 | 0.48 | 0.16 (0.07 to 0.25) |
+  | `fade` today | 0.96 | 0.94 | 0.91 | 0.88 | 0.80 |
+
+- **Is it the counter, or are such boards stuck for good?** Right after a pawn move that ends
+  a run of 20 to 29 the lead is worth 0.95 +/- 0.08, 1.07 +/- 0.06 and 1.05 +/- 0.09 of itself
+  (2-7, 8-13, 14-21 men), after a capture 1.12, 0.99 and 0.84 (+/- 0.09 to 0.20). So the loss
+  goes with the run. But the side that ended it had found a way, so this is no proof, and the
+  rule goes only about half of the way.
+- A search of 2,000 nodes finds a part by itself: its score is worth 0.84, 0.98, 0.90, 0.82
+  at 20 to 29.
+- Form: 0.8% a half-move from the tenth on with 14 men and more, 0.6% from the twelfth with
+  fewer, never less than `fade`. Error against the result, all rows, x1e-5: +6.2 +/- 1.2
+  better than `fade` alone for the lines by themselves, +3.2 and +5.9 on two halves of the
+  games. Below 20 half-moves they are 0.95 worse, so `fade` stays there. 1.5 times as steep
+  would give +10.5 +/- 2.4. The cap at 300 costs nothing (+6.17 against +6.26).
+- **Feared and looked for:** pawn moves only to turn the counter back. On 1,000 boards in a
+  run the leader makes pawn moves and captures in 24.8% (24.5% without the rule), the side
+  behind in 14.7% (18.7%). 312 moves differ, worth +0.24 +/- 0.50 and +0.30 +/- 0.43 points of
+  a hundred by a million nodes each, judged without and with the rule.
+- The hash table keeps the bare evaluation and changes its key every ten half-moves from the
+  twentieth on, so an evaluation is never faded twice; a score may be off by the fading of
+  nine half-moves, 7% of a lead at most (2% today).
+- Verdict: open, in round five. Guess +0.5 to +1 Elo.
+- Code: `rules/night-five` (`c9bf700`).
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

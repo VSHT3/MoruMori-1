@@ -4576,8 +4576,8 @@ entry.map_or(Move::NONE, |e| e.mv)
                     self.keep_answer(pos, best_score, full_depth, bound);
                 }
             }
-            let best_score = if f_h4_whole_least() != 0 && bound == BOUND_LOWER { whole } else { best_score };
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
+            let told = if f_h4_whole_least() != 0 && bound == BOUND_LOWER { whole } else { best_score };
+            self.sh.tt.store(pos.table_key(), best_move, told, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             // How much of a lesson the result is, in 1/256.

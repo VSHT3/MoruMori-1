@@ -496,6 +496,54 @@ fn pair_row(net: &Part, f: usize) -> *const i8 {
     unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
 }
 
+/// The second file at one step: the network that answers beside `net`, and its
+/// accumulators.
+struct Twin<'a> {
+    net: &'a Part,
+    cache: &'a mut [Cached],
+    vals: &'a mut [[[i16; HIDDEN]; 2 * PARTS]; MAX_PLY + 8],
+    /// How many bytes behind the first file's network it lies.
+    apart: usize,
+}
+
+impl<'a> Twin<'a> {
+    #[inline(always)]
+    fn of(second: &'a mut Option<Second>, part: usize, net: &Part) -> Option<Twin<'a>> {
+        let second = second.as_mut()?;
+        // SAFETY: `reset_second` put it there, and whoever frees a network lets
+        // the accumulators forget it first (`forget_network`).
+        let own = unsafe { &(*second.net).parts[part] };
+        let apart = std::ptr::from_ref(own).addr().wrapping_sub(std::ptr::from_ref(net).addr());
+        let Beside { cache, vals } = &mut *second.memory;
+        Some(Twin { net: own, cache: &mut cache[part * 4 * INPUT_BUCKETS..], vals, apart })
+    }
+
+    /// The first file's `rows` turned into this one's.
+    ///
+    /// # Safety
+    /// All of `rows` are written.
+    #[inline(always)]
+    unsafe fn rows<'r>(&self, rows: &'r mut Rows) -> &'r [*const i8] {
+        for r in rows.iter_mut() {
+            // SAFETY: the caller's promise. A row of the same number in a
+            // network that `reset_second` has exposed.
+            unsafe {
+                let first = r.assume_init_read().addr();
+                r.write(std::ptr::with_exposed_provenance(first.wrapping_add(self.apart)));
+            }
+        }
+        unsafe { rows.assume_init_ref() }
+    }
+
+}
+
+/// The accumulators `own` of the ply above `ply` and of `ply`.
+#[inline(always)]
+fn plies(vals: &mut [[[i16; HIDDEN]; 2 * PARTS]; MAX_PLY + 8], ply: usize, own: usize) -> (&[i16; HIDDEN], &mut [i16; HIDDEN]) {
+    let (before, after) = vals.split_at_mut(ply);
+    (&before[ply - 1][own], &mut after[0][own])
+}
+
 impl Accumulators {
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
@@ -544,9 +592,18 @@ impl Accumulators {
     /// `fuse` (the products and the side to move), also the pairwise products
     /// of the result. Both views together turn the move's changes into rows
     /// in one pass.
+    /// With `F` = 2 the second file takes the step as well: it has the same
+    /// rows, a fixed distance away from the first's.
     #[inline(always)]
-    fn step<const N: usize>(&mut self, net: &Part, ply: usize, persps: [usize; N], mut fuse: Option<(&mut sparse::Input, usize)>) {
-        let Accumulators { memory, part, .. } = self;
+    fn step<const N: usize, const F: usize>(
+        &mut self,
+        net: &Part,
+        ply: usize,
+        persps: [usize; N],
+        mut fuse: Option<(&mut [sparse::Input; F], usize)>,
+    ) {
+        let Accumulators { memory, part, second, .. } = self;
+        let mut twin = if F == 2 { Twin::of(second, *part, net) } else { None };
         let Memory { stack, cache } = &mut **memory;
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
@@ -557,6 +614,9 @@ impl Accumulators {
                 let ask = |(piece, sq): (u8, u8)| {
                     let r = row(net, feature(persps[k], views[k], piece as usize, sq as usize));
                     sparse::prefetch_lines::<{ sparse::AHEAD }>(r.as_ptr());
+                    if let Some(twin) = &twin {
+                        sparse::prefetch_lines::<{ sparse::AHEAD }>(r.as_ptr().wrapping_byte_add(twin.apart));
+                    }
                 };
                 // (Not a castling rook's, and in vain after a null move.)
                 ask(e.add[0]);
@@ -617,6 +677,14 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
+        if let Some(twin) = &twin {
+            for (rows, n) in adds.iter().chain(&subs).zip(na.iter().chain(&ns)) {
+                // SAFETY: so many are written.
+                for r in unsafe { rows[..*n].assume_init_ref() } {
+                    sparse::prefetch_narrow(r.wrapping_byte_add(twin.apart));
+                }
+            }
+        }
         // The rooks that may no longer castle.
         let lost = if net.castles && e.n_sub > 0 {
             // SAFETY: not a null move, so `push_threats` wrote it.
@@ -643,9 +711,22 @@ impl Accumulators {
                 for &(piece, sq) in &e.add[..e.n_add as usize] {
                     now[sq as usize] = piece;
                 }
-                rebucket(net, cache, out, &before.vals[own], [(&prev.board, rooks), (&now, rooks & !lost)], persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
+                let boards = [(&prev.board, rooks), (&now, rooks & !lost)];
+                rebucket(net, cache, out, &before.vals[own], boards, persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
                 if let Some((l1, stm)) = &mut fuse {
-                    sparse::transform(out, l1, (persp ^ *stm) * (HIDDEN / 2));
+                    sparse::transform(out, &mut l1[0], (persp ^ *stm) * (HIDDEN / 2));
+                }
+                if let Some(twin) = &mut twin {
+                    // SAFETY: so many are written, the threat rows before all others.
+                    unsafe {
+                        twin.rows(&mut adds[k][..na[k]]);
+                        twin.rows(&mut subs[k][..ns[k]]);
+                    }
+                    let (src, out) = plies(twin.vals, ply, own);
+                    rebucket(twin.net, twin.cache, out, src, boards, persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
+                    if let Some((l1, stm)) = &mut fuse {
+                        sparse::transform(out, &mut l1[1], (persp ^ *stm) * (HIDDEN / 2));
+                    }
                 }
                 continue;
             }
@@ -670,13 +751,24 @@ impl Accumulators {
                 ns += 1;
             }
             count!(PIECE_ROWS, na - threat.0 + ns - threat.1);
-            let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
+            let (added, gone) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
             match &mut fuse {
                 // The side to move's products come first.
                 Some((l1, stm)) => {
-                    sparse::update_transform_rows(out, src, add, sub, threat, l1, (persp ^ *stm) * (HIDDEN / 2))
+                    sparse::update_transform_rows(out, src, added, gone, threat, &mut l1[0], (persp ^ *stm) * (HIDDEN / 2))
                 }
-                None => sparse::apply_rows(out, src, add, sub, threat),
+                None => sparse::apply_rows(out, src, added, gone, threat),
+            }
+            if let Some(twin) = &mut twin {
+                // SAFETY: so many are written.
+                let (added, gone) = unsafe { (twin.rows(&mut add[..na]), twin.rows(&mut sub[..ns])) };
+                let (src, out) = plies(twin.vals, ply, own);
+                match &mut fuse {
+                    Some((l1, stm)) => {
+                        sparse::update_transform_rows(out, src, added, gone, threat, &mut l1[1], (persp ^ *stm) * (HIDDEN / 2))
+                    }
+                    None => sparse::apply_rows(out, src, added, gone, threat),
+                }
             }
         }
     }
@@ -742,17 +834,59 @@ impl Accumulators {
                 (pos.castling, pos.apart) = (prev.castling, prev.apart);
             }
         }
+        let own = 2 * self.part + persp;
         let e = &mut self.memory.stack[at];
-        refresh(net, &mut self.memory.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[2 * self.part + persp], &pos, persp);
-        e.computed[2 * self.part + persp] = true;
+        refresh(net, &mut self.memory.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[own], &pos, persp);
+        if let Some(twin) = Twin::of(&mut self.second, self.part, net) {
+            refresh(twin.net, twin.cache, &mut twin.vals[at][own], &pos, persp);
+        }
+        e.computed[own] = true;
+    }
+
+    /// The root as the second file sees it, whose memory is made or given back
+    /// here as the file comes and goes.
+    pub(super) fn reset_second(&mut self, pos: &Position, part: usize) {
+        let Some(net) = second() else {
+            self.second = None;
+            return;
+        };
+        let _ = std::ptr::from_ref(net).expose_provenance();
+        // SAFETY: numbers and truth values, for which zeros are valid.
+        let own = self.second.get_or_insert_with(|| Second { memory: unsafe { zeros() }, net: std::ptr::null() });
+        if !std::ptr::eq(own.net, net) {
+            for (cache, part) in own.memory.cache.chunks_exact_mut(4 * INPUT_BUCKETS).zip(&net.parts) {
+                cache.fill(Cached::empty(part.ft_bias));
+            }
+            own.net = net;
+        }
+        for persp in [WHITE, BLACK] {
+            let cache = &mut own.memory.cache[part * 4 * INPUT_BUCKETS..];
+            refresh(&net.parts[part], cache, &mut own.memory.vals[0][2 * part + persp], pos, persp);
+        }
     }
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let cp = if self.second.is_none() { self.units::<1>(net, pos, ply) / (sparse::UNIT << 10) } else { self.mean(net, pos, ply) };
+        // Never a score the search could mistake for a forced mate.
+        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+    }
+
+    /// The mean of both files, taken before the division.
+    #[cold]
+    #[inline(never)]
+    fn mean(&mut self, net: &Network, pos: &Position, ply: usize) -> i64 {
+        self.units::<2>(net, pos, ply) / (2 * (sparse::UNIT << 10))
+    }
+
+    /// The answers of the first `F` files, added up, before they are scaled to
+    /// centipawns.
+    #[inline(always)]
+    fn units<const F: usize>(&mut self, net: &Network, pos: &Position, ply: usize) -> i64 {
         self.part = Network::part_of(pos);
         let net = &net.parts[self.part];
         let bucket = net.maps.head(pos);
-        let mut l1 = sparse::Input::new();
+        let mut l1: [_; F] = std::array::from_fn(|_| sparse::Input::new());
         // Four times in five the ply above has both views, and nothing else is
         // to be looked at.
         let both = 2 * self.part..2 * self.part + 2;
@@ -763,33 +897,39 @@ impl Accumulators {
         if from[0] == from[1] && from[0] < ply {
             count!(VIEWS, 2);
             for i in from[0] + 1..ply {
-                self.step(net, i, [WHITE, BLACK], None);
+                self.step::<2, F>(net, i, [WHITE, BLACK], None);
             }
-            self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
+            self.step::<2, F>(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
         } else {
             for persp in [WHITE, BLACK] {
                 self.evaluate_view(net, pos, ply, persp, from[persp], &mut l1);
             }
         }
-        let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
-        // Never a score the search could mistake for a forced mate.
-        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+        let mut units = sparse::output(&net.heads[bucket], &l1[0]) * net.out_scale;
+        if F == 2 && let Some(twin) = Twin::of(&mut self.second, self.part, net) {
+            units += sparse::output(&twin.net.heads[twin.net.maps.head(pos)], &l1[1]) * twin.net.out_scale;
+        }
+        units
     }
 
     /// One view's half of `evaluate`, when the two do not go together.
     #[cold]
     #[inline(never)]
-    fn evaluate_view(&mut self, net: &Part, pos: &Position, ply: usize, persp: usize, from: usize, l1: &mut sparse::Input) {
+    fn evaluate_view<const F: usize>(&mut self, net: &Part, pos: &Position, ply: usize, persp: usize, from: usize, l1: &mut [sparse::Input; F]) {
         if from == ply {
             count!(READY, 1);
-            sparse::transform(&self.memory.stack[ply].vals[2 * self.part + persp], l1, (persp ^ pos.stm) * (HIDDEN / 2));
+            let (own, base) = (2 * self.part + persp, (persp ^ pos.stm) * (HIDDEN / 2));
+            sparse::transform(&self.memory.stack[ply].vals[own], &mut l1[0], base);
+            if F == 2 && let Some(second) = &self.second {
+                sparse::transform(&second.memory.vals[ply][own], &mut l1[1], base);
+            }
             return;
         }
         count!(VIEWS, 1);
         for i in from + 1..ply {
-            self.step(net, i, [persp], None);
+            self.step::<1, F>(net, i, [persp], None);
         }
-        self.step(net, ply, [persp], Some((l1, pos.stm)));
+        self.step::<1, F>(net, ply, [persp], Some((l1, pos.stm)));
     }
 
     /// The accumulator of one view at `ply`, for tests.
@@ -932,6 +1072,79 @@ mod tests {
         assert!(PARTS == 1 || INPUT_BUCKETS == 1 || apart > 300, "{apart}");
         assert!((PARTS == 1 || hands > 200) && (!QUEENS_ASK || back > 50), "{hands} {back}");
         assert!(cfg!(not(pawn_pairs)) || pairs > 50_000, "{pairs}");
+    }
+
+    /// With a second file every answer is the mean of the two, taken before the
+    /// division, wherever a game or a search asks: the accumulators of both kept
+    /// move by move against each network asked alone. The same file twice answers
+    /// as once. With MORUMORI_SECOND_TEST=<file> the program's own network and
+    /// that file, else random ones.
+    #[test]
+    fn a_second_opinion_is_the_mean() {
+        crate::attacks::init();
+        let real = std::env::var("MORUMORI_SECOND_TEST").ok();
+        let nets: [&'static Network; 2] = match &real {
+            // SAFETY: `make` made them, and nobody gives them back.
+            Some(path) => [std::fs::read(env!("MORUMORI_BUNDLED_NET")).unwrap(), std::fs::read(path).unwrap()].map(|file| unsafe { &*make(&file).unwrap() }),
+            None => {
+                let first = random_network(0x5EED);
+                let mut second = random_network(0xA11E);
+                for (a, b) in first.parts.iter().zip(&mut second.parts) {
+                    b.maps.king = a.maps.king;
+                }
+                [Box::leak(first), Box::leak(second)]
+            }
+        };
+        assert!(nets[0].alike(nets[1]));
+        const WHOLE: i64 = sparse::UNIT << 10;
+        let alone = |net: &Network, pos: &Position| {
+            TEST_SECOND.set(None);
+            let mut acc = Accumulators::new();
+            acc.reset(net, pos);
+            acc.units::<1>(net, pos, 0)
+        };
+        let mut rng = Rng(777);
+        let (mut acc, mut same) = (Accumulators::new(), Accumulators::new());
+        let (mut checked, mut apart) = (0, 0);
+        for game in 0..300 {
+            let mut pos = Position::from_fen(crate::threats::tests::STARTS[game % crate::threats::tests::STARTS.len()]).unwrap();
+            for (acc, second) in [(&mut acc, nets[1]), (&mut same, nets[0])] {
+                TEST_SECOND.set(Some(second));
+                acc.reset(nets[0], &pos);
+            }
+            for ply in 1..=110 {
+                let legal = pos.legal_moves();
+                if legal.len == 0 {
+                    break;
+                }
+                let pick = |f: &dyn Fn(&Move) -> bool| -> Vec<Move> { legal.as_slice().iter().copied().filter(|m| f(m)).collect() };
+                let king = pick(&|m| pos.piece_on(m.from()) % 6 == KING);
+                if ply > 1 && !pos.in_check() && rng.next() % 16 == 0 {
+                    acc.push_null(ply);
+                    same.push_null(ply);
+                    pos.make_null();
+                } else {
+                    let mv = if !king.is_empty() && rng.next() % 3 == 0 {
+                        king[rng.next() as usize % king.len()]
+                    } else {
+                        legal.get(rng.next() as usize % legal.len)
+                    };
+                    acc.push(ply, &pos, mv);
+                    same.push(ply, &pos, mv);
+                    pos.make(mv);
+                }
+                if rng.next() % 3 == 0 {
+                    let [a, b] = nets.map(|net| alone(net, &pos));
+                    assert_eq!(acc.evaluate(nets[0], &pos, ply) as i64, (a + b) / (2 * WHOLE), "{}", pos.fen());
+                    assert_eq!(same.evaluate(nets[0], &pos, ply) as i64, a / WHOLE, "{}", pos.fen());
+                    apart += (a / WHOLE != b / WHOLE) as usize;
+                    checked += 1;
+                }
+            }
+        }
+        TEST_SECOND.set(None);
+        eprintln!("{checked} positions, the two networks differ on {apart}");
+        assert!(checked > 5_000 && apart > checked / 2, "{checked} {apart}");
     }
 
     /// The rows of the rooks that may still castle, whichever way a right goes:

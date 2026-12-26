@@ -101,6 +101,13 @@ pub struct Network {
 }
 
 impl Network {
+    /// Whether a move changes the same rows of both (`load_second`).
+    #[cfg(threats)]
+    pub fn alike(&self, other: &Network) -> bool {
+        let alike = |(a, b): (&Part, &Part)| a.maps.king == b.maps.king && a.castles == b.castles;
+        self.parts.iter().zip(&other.parts).all(alike)
+    }
+
     /// The part asked about a board with `men`, with or without a `queen` and a `rook`.
     /// (Like idea: Triumviratus 8.0 chooses its input weights by the number of
     /// men, 8.1 and 9.0 by material; Stockfish 16.1 to 18 choose a whole network
@@ -330,6 +337,10 @@ impl FileRows {
 }
 
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
+/// A whole second file of the same shape, if one is asked for a second
+/// opinion (`load_second`): every answer is then the mean of both.
+#[cfg(threats)]
+static SECOND: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
 #[cfg(embedded_net)]
 static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
@@ -338,6 +349,9 @@ static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
 thread_local! {
     /// A network for the test on this thread alone: the others go on without.
     pub static TEST_NETWORK: std::cell::Cell<Option<&'static Network>> = const { std::cell::Cell::new(None) };
+    /// The same for `second`.
+    #[cfg(threats)]
+    pub static TEST_SECOND: std::cell::Cell<Option<&'static Network>> = const { std::cell::Cell::new(None) };
 }
 
 /// The active network, if one is loaded.
@@ -348,6 +362,49 @@ pub fn network() -> Option<&'static Network> {
         return Some(net);
     }
     unsafe { NETWORK.load(Relaxed).as_ref() }
+}
+
+/// The second file's networks, if one is loaded.
+#[cfg(threats)]
+pub fn second() -> Option<&'static Network> {
+    #[cfg(test)]
+    if let Some(net) = TEST_SECOND.get() {
+        return Some(net);
+    }
+    unsafe { SECOND.load(Relaxed).as_ref() }
+}
+
+/// The default of the option `SecondFile`.
+#[cfg(threats)]
+pub const DEFAULT_SECOND: &str = if cfg!(embedded_second) { "<built-in>" } else { "<none>" };
+
+/// Ask the networks of the file `name` as well (`<built-in>`: of the one in the
+/// program), or nobody else again (`<none>`).
+/// The file must part the boards, choose king buckets and know castling rights as
+/// the first does: then a move changes the same rows of both. The output layers
+/// it chooses may be others.
+/// As with `install`, the one before it is the caller's to `free`.
+#[cfg(threats)]
+pub fn load_second(name: &str) -> Result<(), String> {
+    let net = match name {
+        "<none>" | "" => {
+            SECOND.store(std::ptr::null_mut(), Relaxed);
+            return Ok(());
+        }
+        #[cfg(embedded_second)]
+        "<built-in>" => make(include_bytes!(env!("MORUMORI_BUNDLED_SECOND")))?,
+        path => make(&std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?)?,
+    };
+    let first = network().ok_or("a second network needs a first one")?;
+    // SAFETY: `make` made it.
+    let two = unsafe { &*net };
+    if !first.alike(two) {
+        // SAFETY: nobody has seen it yet.
+        unsafe { free(two) };
+        return Err("the second network file has other king buckets than the first, or one of them alone has castling rows".into());
+    }
+    SECOND.store(net, Relaxed);
+    Ok(())
 }
 
 /// Checks one network of a file and lays it out at `net`.
@@ -556,6 +613,24 @@ pub unsafe fn free(net: &'static Network) {
     unsafe { std::alloc::dealloc(net.cast(), room()) };
 }
 
+/// What a second file's accumulators need beside `Memory`: the numbers alone.
+/// Which plies are computed and which rows a move changes is the same for both.
+#[cfg(threats)]
+#[cfg_attr(target_os = "linux", repr(C, align(0x20_0000)))]
+#[cfg_attr(not(target_os = "linux"), repr(C, align(64)))]
+struct Beside {
+    cache: [Cached; 4 * INPUT_BUCKETS * PARTS],
+    vals: [[[i16; HIDDEN]; 2 * PARTS]; MAX_PLY + 8],
+}
+
+/// The second file as one thread sees it.
+#[cfg(threats)]
+struct Second {
+    memory: Box<Beside>,
+    /// The file the cache was filled from.
+    net: *const Network,
+}
+
 /// The active network once more, in the memory next to the thread that made
 /// the copy: a machine with several memories reads its own much faster.
 #[derive(Default)]
@@ -625,12 +700,28 @@ pub fn init() {
     }
 }
 
+/// The second file named by the MORUMORI_SECOND environment variable, or the one
+/// in the program.
+#[cfg(threats)]
+pub fn init_second() {
+    if let Err(e) = load_second(std::env::var("MORUMORI_SECOND").as_deref().unwrap_or(DEFAULT_SECOND)) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
 pub fn load_file(path: &str) -> Result<(), String> {
     load(&std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?)
 }
 
 /// The network of a file whose bytes are here already.
 pub fn load(bytes: &[u8]) -> Result<(), String> {
+    install(make(bytes)?);
+    Ok(())
+}
+
+/// The same, not yet the active one.
+fn make(bytes: &[u8]) -> Result<*mut Network, String> {
     let net = place();
     if net.is_null() {
         std::alloc::handle_alloc_error(room());
@@ -642,8 +733,7 @@ pub fn load(bytes: &[u8]) -> Result<(), String> {
             return Err(e);
         }
     }
-    install(net);
-    Ok(())
+    Ok(net)
 }
 
 /// Every part of a file, one after the other, to where the network is to be.
@@ -897,17 +987,25 @@ struct Memory {
 
 impl Memory {
     fn new() -> Box<Memory> {
-        let layout = std::alloc::Layout::new::<Memory>();
         // SAFETY: all fields are numbers and truth values, for which zero bytes
-        // are valid, or not yet anything; the memory is the global
-        // allocator's, with the type's own layout.
-        unsafe {
-            let p = crate::tt::zeroed(layout).cast::<Memory>();
-            if p.is_null() {
-                std::alloc::handle_alloc_error(layout);
-            }
-            Box::from_raw(p)
+        // are valid, or not yet anything.
+        unsafe { zeros() }
+    }
+}
+
+/// A box full of zeros, made where it is to be.
+///
+/// # Safety
+/// Zeros are a valid `T`.
+unsafe fn zeros<T>() -> Box<T> {
+    let layout = std::alloc::Layout::new::<T>();
+    // SAFETY: the memory is the global allocator's, with the type's own layout.
+    unsafe {
+        let p = crate::tt::zeroed(layout).cast::<T>();
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout);
         }
+        Box::from_raw(p)
     }
 }
 
@@ -917,6 +1015,8 @@ pub struct Accumulators {
     part: usize,
     /// The network the cache was filled from.
     cache_net: *const Network,
+    #[cfg(threats)]
+    second: Option<Second>,
     /// Its maps, for `push`, which does not see it.
     #[cfg(not(threats))]
     maps: Maps,
@@ -1228,6 +1328,8 @@ impl Accumulators {
             memory: Memory::new(),
             part: 0,
             cache_net: std::ptr::null(),
+            #[cfg(threats)]
+            second: None,
             #[cfg(not(threats))]
             maps: Maps::read(&[0; HEADER]),
         }
@@ -1237,6 +1339,10 @@ impl Accumulators {
     /// the one the cache was filled from.
     pub fn forget_network(&mut self) {
         self.cache_net = std::ptr::null();
+        #[cfg(threats)]
+        {
+            self.second = None;
+        }
     }
 
     /// Start a search: compute both views of the root position.
@@ -1265,7 +1371,10 @@ impl Accumulators {
         e.refresh = [false; 2];
         e.hand = false;
         #[cfg(threats)]
-        e.th.reset(pos);
+        {
+            e.th.reset(pos);
+            self.reset_second(pos, part);
+        }
     }
 
     /// Record how `mv`, played in `prev`, changes the features. `ply` is the

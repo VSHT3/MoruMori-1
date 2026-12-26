@@ -83,6 +83,8 @@ pub fn main() {
     position::init_cuckoo();
     search::init_tables();
     nnue::init();
+    #[cfg(threats)]
+    nnue::init_second();
     #[cfg(target_os = "uefi")]
     return boot::main();
     #[cfg(not(target_os = "uefi"))]

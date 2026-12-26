@@ -191,6 +191,30 @@ impl Engine {
             // for the network between searches, and the workers forgot it.
             unsafe { nnue::free(old) };
         }
+        #[cfg(threats)]
+        if let Some(second) = nnue::second() && !nnue::network().is_some_and(|net| net.alike(second)) {
+            println!("info string the second network does not go with this one and is put away");
+            self.load_second("<none>");
+        }
+    }
+
+    /// The option `SecondFile`: another file of networks, whose answers are
+    /// averaged with the first's.
+    #[cfg(threats)]
+    fn load_second(&mut self, name: &str) {
+        self.new_game();
+        let old = nnue::second();
+        if let Err(e) = nnue::load_second(name) {
+            println!("info string {e}");
+            return;
+        }
+        if let Some(old) = old {
+            for w in self.workers.lock().unwrap().iter_mut() {
+                w.forget_network();
+            }
+            // SAFETY: as in `load_network`; nobody copies the second file.
+            unsafe { nnue::free(old) };
+        }
     }
 
     pub fn set_position(&mut self, fen: &str, moves: &[&str]) -> Result<(), String> {
@@ -607,6 +631,8 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 println!("option name UCI_ShowWDL type check default false");
                 println!("option name UCI_Chess960 type check default false");
                 println!("option name EvalFile type string default <built-in>");
+                #[cfg(threats)]
+                println!("option name SecondFile type string default {}", nnue::DEFAULT_SECOND);
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
                 crate::params::print_uci_options();
@@ -648,6 +674,11 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 }
                 if name == "evalfile" {
                     engine.load_network(&value);
+                    continue;
+                }
+                #[cfg(threats)]
+                if name == "secondfile" {
+                    engine.load_second(&value);
                     continue;
                 }
                 #[cfg(feature = "tune")]

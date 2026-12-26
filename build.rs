@@ -22,6 +22,9 @@
 //   MORUMORI_BUNDLE=nets/plain3.nnue MORUMORI_THREAT_HIDDEN=384 \
 //       cargo build --release --features threats --target-dir target/thr384
 //
+// A bundle of two whole files (train/second_opinion.py) builds an engine that
+// asks both and plays by the mean of their answers (`SecondFile`).
+//
 // Pawn pairs (bit 8 of header word 13) build the pawn-pair engine, as does
 // --features pawn-pairs, whose rows are made up for a file without them.
 // Bits 9-11 of word 13 are their rank distance R (1-5; 0 means 5, any two
@@ -44,6 +47,7 @@ fn main() {
     println!("cargo::rerun-if-env-changed=MORUMORI_THREAT_HIDDEN");
     println!("cargo::rerun-if-env-changed=MORUMORI_PAIR_RANKS");
     println!("cargo::rustc-check-cfg=cfg(embedded_net)");
+    println!("cargo::rustc-check-cfg=cfg(embedded_second)");
     println!("cargo::rustc-check-cfg=cfg(sparse_net)");
     println!("cargo::rustc-check-cfg=cfg(threats)");
     println!("cargo::rustc-check-cfg=cfg(avx512)");
@@ -54,10 +58,26 @@ fn main() {
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
-    let path = root.join(chosen.as_deref().unwrap_or(DEFAULT));
+    let mut path = root.join(chosen.as_deref().unwrap_or(DEFAULT));
     if chosen.is_some() {
         println!("cargo::rerun-if-changed={}", path.display());
         assert!(path.exists(), "MORUMORI_BUNDLE names {}, which does not exist", path.display());
+    }
+
+    // Two whole files in one: 64 bytes that begin with MGNB and say from byte 8
+    // on how long the first is, then the first and the second.
+    if path.exists() {
+        let bytes = std::fs::read(&path).unwrap();
+        if bytes.starts_with(b"MGNB") && std::env::var_os("CARGO_FEATURE_NET_APART").is_none() {
+            let first = u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize;
+            let (first, second) = bytes[64..].split_at(first);
+            let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+            path = out.join("first.nnue");
+            std::fs::write(&path, first).unwrap();
+            std::fs::write(out.join("second.nnue"), second).unwrap();
+            println!("cargo::rustc-env=MORUMORI_BUNDLED_SECOND={}", out.join("second.nnue").display());
+            println!("cargo::rustc-cfg=embedded_second");
+        }
     }
 
     // (hidden, input buckets, output buckets)

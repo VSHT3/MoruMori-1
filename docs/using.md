@@ -85,6 +85,7 @@ UCI options, as a chess app shows them:
 | `UCI_Chess960` | Plays Chess960 (Fischer random chess): the king and rooks castle from wherever they start, castling is written as the king taking its own rook (`f1h1`), and `KQkq` in a position mean the outermost rooks. Chess apps set it themselves (default off). Normal chess is the same with it, but for the way castling is written. |
 | `Move Overhead` | Milliseconds kept back on every move for the app and the system (default 30, at most 5000). What a slow app takes beyond that, the engine measures during the game and plans with, so there is no need to raise it. |
 | `EvalFile` | A network file to use instead of the built-in one; `<none>` switches to the hand-written evaluation. |
+| `SecondFile` | A second network file, asked beside the first: every evaluation is the mean of both answers. It must have the shape and the king buckets of the first. It costs about a third of the speed and is off (`<none>`), unless the engine was built with two networks in one file. |
 | `NodeTime` | For testing only: when set, the engine counts that many nodes as one millisecond and keeps its own clock for the game, so a match on the clock is immune to machine load. Leave it at 0. |
 
 ## For programmers

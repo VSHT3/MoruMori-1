@@ -468,11 +468,14 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
 | Half the rate for the inputs and 144M more new rows at full size: `pp1024g8f` (2026-12-25) |  | rejected |
 | A correction of the label in the last stages only (2026-12-26) |  | rejected |
-| `few` once more, on other rows: up to 26 men, and divided by queens (2026-12-26) | `exp/own-drawers`, `--only` | open |
+| `few` once more, on other rows: up to 26 men, and divided by queens (2026-12-26) | `exp/own-drawers`, `--only` | rejected |
+| A third of all looks on newer games: the two halves of `pp1024g8g` (2026-12-26) |  | inconclusive |
+| Last stages of specialists at 5e-4 instead of 2e-4 (2026-12-26) |  | adopted |
+| A network that only the root calls, for boards without queen and rook (`exp/fourth-by-root`, 2026-12-26) |  | rejected |
 | How much of an added correction a network takes in, and how long a specialist should train (2026-12-26) |  | measured |
-| Two networks by number of men, one last stage each (2026-12-25) | `exp/two-nets`, `net/next`, `--piece-mix` | open |
+| Two networks by number of men, one last stage each (2026-12-25) | `exp/two-nets`, `net/next`, `--piece-mix` | adopted |
 | What the network misjudges with 22 to 27 men: no kind of position, and a trap in rows from games (2026-12-26) | `--piece-mix` | measured |
-| Two networks by number of men, played: one for up to 21 men, one for 22 and more (`exp/nets-by-men`, 2026-12-26) | `exp/nets-by-men-032`, `exp/nets-by-men-mended`, `exp/nets-by-root-032` | open |
+| Two networks by number of men, played: one for up to 21 men, one for 22 and more (`exp/nets-by-men`, 2026-12-26) | `exp/nets-by-men-032`, `exp/nets-by-men-mended`, `exp/nets-by-root-032` | adopted |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | `exp/train-ideas`, `--inside`, `--fate` | adopted |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
 
@@ -8131,7 +8134,7 @@ Recipe, loss, schedule.
 
 - What it teaches: the higher rate helps where most rows are and hurts at the upper
   edge of `fewn`, where rows are few.
-- Verdict: taken for the last stages of `pp1024g8h`; no match of its own.
+- Verdict: adopted for the last stages of `pp1024g8h`; no match of its own.
 - Limits: one seed each. A gain of half a percent of error is too small for a match to
   show.
 

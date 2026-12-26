@@ -19,7 +19,7 @@ use crate::attacks::{
 };
 use crate::eval;
 use crate::machine::Crew;
-use crate::menace::{ANSWERS, LEAVES, Menace};
+use crate::menace::Menace;
 use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
@@ -630,14 +630,14 @@ fn meets(pos: &Position, mv: Move, threat: Move) -> bool {
 /// pawns, by pawns or minor pieces, by those or rooks, and by anything; our
 /// pieces standing where something cheaper hits them; and, per piece type,
 /// the squares from which it would give check.
-struct Danger {
-    by_any: u64,
-    threatened: u64,
+pub struct Danger {
+    pub by_any: u64,
+    pub threatened: u64,
     /// Per piece type, the squares hit by something cheaper, where such a
     /// piece has something to lose (never for pawns and kings).
     /// (The maps have room for eight types, so that `score_quiets` can read
     /// each into two registers.)
-    cheaper: [u64; 8],
+    pub cheaper: [u64; 8],
     checks: [u64; 8],
     /// Per piece type, the squares from which it would attack a dearer piece
     /// and where nothing cheaper attacks it.
@@ -645,7 +645,7 @@ struct Danger {
 }
 
 impl Danger {
-    fn new(pos: &Position) -> Danger {
+    pub fn new(pos: &Position) -> Danger {
         let us = pos.stm;
         let them = us ^ 1;
         let occ = pos.occ();
@@ -713,12 +713,12 @@ impl Danger {
     /// A piece of type `pt` on `to` attacks a dearer one and nothing cheaper
     /// than itself attacks it there.
     #[inline(always)]
-    fn attacks_dearer(&self, pt: usize, to: usize) -> bool {
+    pub fn attacks_dearer(&self, pt: usize, to: usize) -> bool {
         self.attacks[pt] >> to & 1 != 0
     }
 
     #[inline(always)]
-    fn gives_check(&self, pt: usize, to: usize) -> bool {
+    pub fn gives_check(&self, pt: usize, to: usize) -> bool {
         self.checks[pt] >> to & 1 != 0
     }
 
@@ -742,9 +742,6 @@ struct Lookup {
     /// Row of the table for the first plies, if this node is among them.
     low: Option<usize>,
 }
-
-/// Not asked yet.
-const NO_DEED: u8 = u8::MAX;
 
 const ST_HASH: u8 = 0;
 const ST_GEN_NOISY: u8 = 1;
@@ -2321,24 +2318,6 @@ impl Worker {
         self.keys.push(pos.hash);
         // Pieces that hang here, built when the first quiet move asks.
         let mut menace: Option<Menace> = None;
-        let ask_deed = |menace: &mut Option<Menace>, mv: Move| {
-            let danger = &at.danger;
-            let menace = menace.get_or_insert_with(|| Menace::new(pos, danger.by_any, danger.threatened));
-            let (pt, to) = (type_of(pos.piece_on(mv.from())), mv.to());
-            // Most quiets touch none of it.
-            if menace.is_far(pt, mv, danger.by_any) {
-                return 0;
-            }
-            menace.deed(
-                pos,
-                pt,
-                mv,
-                danger.by_any,
-                danger.cheaper[pt] >> to & 1 != 0,
-                danger.attacks_dearer(pt, to),
-                danger.gives_check(pt, to),
-            )
-        };
         while let Some(mv) = picker.next(pos, self, Some(at)) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
@@ -2370,7 +2349,6 @@ impl Worker {
                 0
             };
             let few = few + (few * unseen / promise_unit()).min(few * promise_most());
-            let mut known_deed = NO_DEED;
             if quiet && count > few && !praised && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
                 continue;
@@ -2466,8 +2444,8 @@ impl Worker {
                     // move is searched in vain. (At the last ply 1.2% of them beat
                     // alpha, of the other quiets 10%. Like idea: Triumviratus.)
                     if !in_check && reach <= 4 * PLY {
-                        known_deed = ask_deed(&mut menace, mv);
-                        if known_deed & LEAVES != 0 {
+                        let menace = menace.get_or_insert_with(|| Menace::new(pos, &at.danger));
+                        if menace.leaves(pos, &at.danger, pt, mv) {
                             continue;
                         }
                     }
@@ -2483,13 +2461,6 @@ impl Worker {
                         continue;
                     }
                 }
-            }
-
-            // What a quiet move does about the threats of either side. (Not asked of
-            // the first move: most nodes end there.)
-            let mut deed = 0;
-            if quiet && seen > 1 && !in_check {
-                deed = if known_deed == NO_DEED { ask_deed(&mut menace, mv) } else { known_deed };
             }
 
             // The hash entry of the next move arrives while this one is searched.
@@ -2565,8 +2536,11 @@ impl Worker {
                 }
                 // Something of ours hung, and after it nothing does. (Like idea:
                 // Stockfish 6 to 13, Coda, Triumviratus.)
-                if deed & ANSWERS != 0 {
-                    spared -= PLY / 2;
+                if quiet && !in_check {
+                    let menace = menace.get_or_insert_with(|| Menace::new(pos, &at.danger));
+                    if menace.answered(pos, &at.danger, pt, mv) {
+                        spared -= PLY / 2;
+                    }
                 }
 
                 let two = self.stack[s - 2];

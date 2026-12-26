@@ -1,37 +1,27 @@
 //! What of ours stands attacked, and what a quiet move does about it. Built from
-//! the attack maps a node has anyway, and only when the first late move asks.
+//! the attack maps a node has anyway, and only when the first late move asks. Few
+//! moves touch any of it: one test of a bit or two sends the others on their way,
+//! and what else a question needs is worked out for the move that asks it.
 
 use crate::attacks::*;
 use crate::position::Position;
+use crate::search::Danger;
 use crate::types::*;
 
-/// What hangs on either side, as maps that answer most questions about a quiet
-/// move by one bit. A piece of ours hangs if something cheaper attacks it, or if it
-/// is attacked and guarded by nothing. No pawns, no king.
+/// What hangs on our side. A piece of ours hangs if something cheaper attacks it,
+/// or if it is attacked and guarded by nothing. No pawns, no king.
 pub struct Menace {
-    pub hung: u64,
+    /// Men whose quiet moves can leave a piece hanging: where one hangs already all
+    /// of them, else the attacked, which may give cover, and the only guards.
+    stirs: u64,
+    hung: u64,
+    /// Attacked pieces of ours with a single guard, and those guards.
+    lean: u64,
+    posts: u64,
     /// Per type of man, the squares from which it guards or shields all that hangs.
     /// (A guard helps only against attackers that are not cheaper.)
     cures: [u64; 6],
-    /// Per type of man, the squares from which it attacks a piece of theirs that
-    /// nothing guards.
-    strikes: [u64; 6],
-    /// Men that alone guard an attacked piece of ours, and what each guards.
-    posts: u64,
-    wards: [(u64, u64); SLOTS],
-    n_wards: usize,
 }
-
-const SLOTS: usize = 6;
-
-// What a quiet move does (`Menace::deed`).
-/// Leaves a piece of ours hanging, or takes its guard or its cover away, and
-/// neither checks nor attacks anything for it.
-pub const LEAVES: u8 = 1;
-/// Something of ours hung, and after it nothing does.
-pub const ANSWERS: u8 = 2;
-/// Attacks a piece of theirs that nothing guards, and attacked none before.
-pub const STRIKES: u8 = 4;
 
 /// The squares a man of side `c` attacks from `sq`, pawns included.
 #[inline(always)]
@@ -58,22 +48,20 @@ fn cheaper_than(pos: &Position, sq: usize) -> u64 {
 }
 
 impl Menace {
-    /// `hit` and `threatened` as for `hangs`.
     #[inline(never)]
-    pub fn new(pos: &Position, hit: u64, threatened: u64) -> Menace {
+    pub fn new(pos: &Position, danger: &Danger) -> Menace {
         let (us, occ) = (pos.stm, pos.occ());
         let (ours, theirs) = (pos.colors[us], pos.colors[us ^ 1]);
-        let plain = pos.pieces[PAWN] | pos.pieces[KING];
-        let sliders = pos.pieces[BISHOP] | pos.pieces[ROOK] | pos.pieces[QUEEN];
-        let mut m = Menace { hung: 0, cures: [!0; 6], strikes: [0; 6], posts: 0, wards: [(0, 0); SLOTS], n_wards: 0 };
-        let mut men = ours & hit & !plain;
+        let mut m = Menace { stirs: ours & danger.by_any, hung: 0, lean: 0, posts: 0, cures: [!0; 6] };
+        let mut men = m.stirs & !(pos.pieces[PAWN] | pos.pieces[KING]);
         while men != 0 {
             let sq = pop_lsb(&mut men);
             let near = pos.attackers_to(sq, occ);
             let (guards, foes) = (near & ours, near & theirs);
-            let bitten = threatened >> sq & 1 != 0;
+            let bitten = danger.threatened >> sq & 1 != 0;
             if bitten || guards == 0 {
                 m.hung |= bit(sq);
+                let sliders = pos.pieces[BISHOP] | pos.pieces[ROOK] | pos.pieces[QUEEN];
                 let shut = if foes.is_power_of_two() && foes & sliders != 0 {
                     between(foes.trailing_zeros() as usize, sq)
                 } else {
@@ -83,66 +71,78 @@ impl Menace {
                 for (cure, from) in m.cures.iter_mut().zip(guarding) {
                     *cure &= shut | from;
                 }
-            } else if guards.is_power_of_two() && m.n_wards < SLOTS {
+            } else if guards.is_power_of_two() {
+                m.lean |= bit(sq);
                 m.posts |= guards;
-                m.wards[m.n_wards] = (guards, bit(sq));
-                m.n_wards += 1;
             }
         }
-        // (Their attacks reach their own men too: what they do not reach is loose.)
-        let mut loose = theirs & !hit & !plain;
-        while loose != 0 {
-            for (strike, from) in m.strikes.iter_mut().zip(sources(us, pop_lsb(&mut loose), occ)) {
-                *strike |= from;
-            }
-        }
-        m.strikes[KING] = 0;
+        m.stirs = if m.hung != 0 { !0 } else { m.stirs | m.posts };
         m
     }
 
-    /// The quiet move does nothing about a threat of either side: nothing hangs, its
-    /// man neither guards alone nor stands attacked, and it attacks nothing loose.
+    /// The quiet move leaves a piece of ours hanging, or takes its guard or its
+    /// cover away, and neither checks nor attacks anything for it. Never in check.
     #[inline(always)]
-    pub fn is_far(&self, pt: usize, mv: Move, hit: u64) -> bool {
-        self.hung == 0 && (self.posts | hit) & bit(mv.from()) == 0 && self.strikes[pt] & bit(mv.to()) == 0
+    pub fn leaves(&self, pos: &Position, danger: &Danger, pt: usize, mv: Move) -> bool {
+        self.stirs >> mv.from() & 1 != 0 && self.leaves_any(pos, danger, pt, mv)
     }
 
-    /// What the quiet move does: `LEAVES`, `ANSWERS`, `STRIKES`. `bitten` says
-    /// that something cheaper attacks the mover on its new square, `dearer`
-    /// that it attacks something dearer from there. Never in check.
-    #[inline(always)]
-    pub fn deed(&self, pos: &Position, pt: usize, mv: Move, hit: u64, bitten: bool, dearer: bool, checks: bool) -> u8 {
-        let (from, to) = (bit(mv.from()), bit(mv.to()));
-        let others = self.hung & !from;
-        // (One that goes while another hangs does not cure both.)
-        let left = others != 0 && (others != self.hung || self.cures[pt] & to == 0);
-        let bares = (self.posts | hit) & from != 0 && self.bares(pos, pt, mv, hit);
-        let strikes = self.strikes[pt] & to != 0 && self.strikes[pt] & from == 0;
-        let answers = self.hung != 0 && !left && !bares;
-        // The mover would hang where it goes.
-        let falls = (strikes || answers)
-            && pt != KING
-            && (bitten
-                || hit & to != 0 && pos.attackers_to(mv.to(), pos.occ() ^ from) & pos.colors[pos.stm] & !from == 0);
-        let strikes = strikes && !falls;
-        let vain = (left || bares) && !strikes && !dearer && !checks;
-        vain as u8 * LEAVES | (answers && !falls) as u8 * ANSWERS | strikes as u8 * STRIKES
-    }
-
-    /// A move of a man that is attacked or guards, after which an attacked piece
-    /// has lost its only guard, or a line is open on a piece that is dearer than
-    /// the attacker or unguarded.
     #[inline(never)]
-    fn bares(&self, pos: &Position, pt: usize, mv: Move, hit: u64) -> bool {
-        let from = bit(mv.from());
-        if self.posts & from != 0 {
-            let there = reach(pos.stm, pt, mv.to(), pos.occ() ^ from);
-            if self.wards[..self.n_wards].iter().any(|&(post, ward)| post == from && there & ward == 0) {
-                return true;
-            }
-        }
-        hit & from != 0 && opens(pos, mv)
+    fn leaves_any(&self, pos: &Position, danger: &Danger, pt: usize, mv: Move) -> bool {
+        !danger.gives_check(pt, mv.to())
+            && !danger.attacks_dearer(pt, mv.to())
+            && (self.stays(pt, mv) || self.bares(pos, danger, pt, mv))
+            && !strikes(pos, danger, pt, mv)
     }
+
+    /// Something of ours hung, and after the quiet move nothing does. Never in check.
+    #[inline(always)]
+    pub fn answered(&self, pos: &Position, danger: &Danger, pt: usize, mv: Move) -> bool {
+        self.hung != 0 && !self.stays(pt, mv) && self.cures_all(pos, danger, pt, mv)
+    }
+
+    #[inline(never)]
+    fn cures_all(&self, pos: &Position, danger: &Danger, pt: usize, mv: Move) -> bool {
+        !falls(pos, danger, pt, mv) && !self.bares(pos, danger, pt, mv)
+    }
+
+    /// Something hangs still. (One that goes while another hangs does not cure
+    /// both.)
+    #[inline(always)]
+    fn stays(&self, pt: usize, mv: Move) -> bool {
+        let others = self.hung & !bit(mv.from());
+        others != 0 && (others != self.hung || self.cures[pt] >> mv.to() & 1 == 0)
+    }
+
+    /// A move after which an attacked piece has lost its only guard, or a line is
+    /// open on a piece that is dearer than the attacker or unguarded.
+    #[inline(always)]
+    fn bares(&self, pos: &Position, danger: &Danger, pt: usize, mv: Move) -> bool {
+        let (from, occ) = (mv.from(), pos.occ());
+        self.posts >> from & 1 != 0
+            && self.lean & reach(pos.stm, pt, from, occ) & !reach(pos.stm, pt, mv.to(), occ ^ bit(from)) != 0
+            || danger.by_any >> from & 1 != 0 && opens(pos, mv)
+    }
+}
+
+/// The piece attacks one of theirs that nothing guards, attacked none before, and
+/// does not hang where it goes. (Their attacks reach their own men too: what they
+/// do not reach is loose.)
+#[inline(always)]
+fn strikes(pos: &Position, danger: &Danger, pt: usize, mv: Move) -> bool {
+    let loose = pos.colors[pos.stm ^ 1] & !danger.by_any & !(pos.pieces[PAWN] | pos.pieces[KING]);
+    let hits = |sq: usize| reach(pos.stm, pt, sq, pos.occ()) & loose != 0;
+    loose != 0 && pt != KING && hits(mv.to()) && !hits(mv.from()) && !falls(pos, danger, pt, mv)
+}
+
+/// The mover would hang where it goes.
+#[inline(always)]
+fn falls(pos: &Position, danger: &Danger, pt: usize, mv: Move) -> bool {
+    let (from, to) = (bit(mv.from()), mv.to());
+    pt != KING
+        && (danger.cheaper[pt] >> to & 1 != 0
+            || danger.by_any >> to & 1 != 0
+                && pos.attackers_to(to, pos.occ() ^ from) & pos.colors[pos.stm] & !from == 0)
 }
 
 /// Whether the man that leaves `mv.from()` uncovers a piece of ours to a slider.
@@ -172,31 +172,31 @@ fn opens(pos: &Position, mv: Move) -> bool {
 mod tests {
     use super::*;
 
-    fn menace(pos: &Position) -> (Menace, u64) {
-        let them = pos.stm ^ 1;
-        let hit = pos.attacks_by(them);
-        // Pawns are the only cheaper attackers in these positions.
-        let mut bitten = 0;
-        let mut pawns = pos.pieces[PAWN] & pos.colors[them];
-        while pawns != 0 {
-            bitten |= pawn_attacks(them, pop_lsb(&mut pawns));
-        }
-        (Menace::new(pos, hit, bitten & pos.colors[pos.stm] & !(pos.pieces[PAWN] | pos.pieces[KING])), hit)
+    /// Whether the move leaves a piece hanging, and whether it answers a threat.
+    fn deed(pos: &Position, mv: Move) -> (bool, bool) {
+        let danger = Danger::new(pos);
+        let menace = Menace::new(pos, &danger);
+        let pt = pos.piece_on(mv.from()) % 6;
+        (menace.leaves(pos, &danger, pt, mv), menace.answered(pos, &danger, pt, mv))
     }
 
     #[test]
     fn deeds_are_told_apart() {
         crate::tests::init();
+        const LEAVES: (bool, bool) = (true, false);
+        const ANSWERS: (bool, bool) = (false, true);
+        const NEITHER: (bool, bool) = (false, false);
         let deed = |fen: &str, mv: &str| {
             let pos = Position::from_fen(fen).unwrap();
-            let mv = pos.parse_move(mv).unwrap();
-            let (menace, hit) = menace(&pos);
-            menace.deed(&pos, pos.piece_on(mv.from()) % 6, mv, hit, false, false, false)
+            deed(&pos, pos.parse_move(mv).unwrap())
         };
         // A pawn attacks the knight.
         let bitten = "4k3/8/8/8/6p1/5N2/8/4K2R w - - 0 1";
-        assert_eq!(deed(bitten, "h1h5"), LEAVES);
+        assert_eq!(deed(bitten, "h1h6"), LEAVES);
         assert_eq!(deed(bitten, "f3d4"), ANSWERS);
+        // (To where a pawn attacks it again; and with a check.)
+        assert_eq!(deed("4k3/8/8/4p3/6p1/5N2/8/4K2R w - - 0 1", "f3d4"), NEITHER);
+        assert_eq!(deed(bitten, "h1h8"), NEITHER);
         // The bishop attacks a knight that nothing guards: guard it, or shut the line.
         let loose = "4k3/6b1/8/8/4P3/2N5/8/1K2R3 w - - 0 1";
         assert_eq!(deed(loose, "e1e3"), ANSWERS);
@@ -205,10 +205,10 @@ mod tests {
         // The rook is the only guard of the knight, and stays one on its rank.
         let guarded = "4k3/6b1/8/8/8/2NR4/8/4K3 w - - 0 1";
         assert_eq!(deed(guarded, "d3d2"), LEAVES);
-        assert_eq!(deed(guarded, "d3f3"), 0);
+        assert_eq!(deed(guarded, "d3f3"), NEITHER);
         // The knight stands between their bishop and our queen.
         assert_eq!(deed("4k3/8/7b/8/8/4N3/8/2Q1K3 w - - 0 1", "e3c2"), LEAVES);
-        // A rook attacks a knight that nothing guards.
-        assert_eq!(deed("4k3/7n/8/8/8/8/8/R3K3 w - - 0 1", "a1a7"), STRIKES);
+        // The queen leaves the knight, but attacks a rook that nothing guards.
+        assert_eq!(deed("4k3/8/r7/8/6p1/5N2/3Q4/4K3 w - - 0 1", "d2d3"), NEITHER);
     }
 }

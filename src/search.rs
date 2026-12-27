@@ -2566,7 +2566,9 @@ impl Worker {
             // ----- Is it worth a search at all? -----
             if prunable && best_score > -MATE_IN_MAX {
                 // The depth the move would get, in 1/1024 ply.
-                let reach = (depth * PLY - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
+                // (`f_s7_loud_out`: the history once more, for this question alone, less its mean.)
+                let louder = if quiet { f_s7_loud_out() * (hist * PLY / eff_hist_quiet() + 424) } else { 0 };
+                let reach = (depth * PLY - own + louder - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
                 if quiet {

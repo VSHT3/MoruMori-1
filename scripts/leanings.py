@@ -96,12 +96,14 @@ PRODUCTS = {("count", "history"): (-1.8, 1), ("null", "test"): (1.2, 1), ("count
 RULE_AND_GROUP = [("f_s7_loud_out", "history"), ("f_v_known_near", "test")]
 
 # How far a rider moves what a group moves, in steps of the group (4 quarters), above zero as less effort does: mean of
-# 100,000 and 400,000 nodes, counted before the games. Every group is read with each rider on for half of the sides, so
-# a sum far from zero means that its best value is read from a wrong place. At most a fifth each, a tenth together.
+# 400,000 and 1,600,000 nodes, counted before the games, by looks. Every group is read with each rider on for half of the
+# sides, so a sum far from zero means that its best value is read from a wrong place. At most a fifth each was allowed.
+# f_far_raise acts on few looks with a fifth of the nodes below them: by nodes it does 0.18 (400,000) and 0.28 (1,600,000)
+# of what a step of late_quiet does.
 LEANS_ON = {
-    "late_quiet": {"f_same_reply": -0.015, "f_dr_cap": -0.015, "f_dr_lost": 0.015, "f_v_graded": 0.01, "f_pat_no_vote": -0.005, "f_p4_after": 0.015},
-    "late_quiet_deep": {"f_same_reply": 0.11, "f_dr_cap": 0.01, "f_dr_lost": -0.015, "f_dr_new": 0.055, "f_v_graded": -0.03, "f_pat_no_vote": 0.01,
-                        "f_d3_hard_won": -0.015, "f_p4_after": 0.03, "f_far_raise": 0.025},
+    "late_quiet": {"f_same_reply": -0.06, "f_dr_cap": -0.025, "f_dr_lost": -0.085, "f_dr_new": 0.02, "f_v_graded": 0.03, "f_p4_after": 0.025},
+    "late_quiet_deep": {"f_same_reply": 0.15, "f_dr_cap": -0.04, "f_dr_lost": 0.005, "f_dr_new": 0.06, "f_v_graded": -0.015, "f_pat_no_vote": 0.01,
+                        "f_d3_hard_won": -0.04, "f_p4_after": -0.09, "f_far_raise": 0.055},
     "history": {"f_s7_loud_out": 0.06},
 }
 

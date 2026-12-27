@@ -497,6 +497,10 @@ params! {
     // What the hash table says of the position after a late move counts for the depth of the
     // look by its distance from alpha and by the depth it comes from, not yes or no.
     f_v_graded = 0, 0, 1;
+    // A late move gets no less depth for a bound of the position after it that
+    // quiescence got by standing pat: the evaluation after the move, which has
+    // had its say already, in other words.
+    f_pat_no_vote = 0, 0, 1;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

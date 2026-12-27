@@ -2123,7 +2123,7 @@ impl Worker {
         let estimate = |own: i32| {
             // (Not by a score that quiescence got by standing pat: that is the
             // evaluation once more, as another path leaned it.)
-            let pat = entry.is_some_and(|e| e.depth == 0 && e.bound == BOUND_LOWER && e.mv.is_none());
+            let pat = entry.is_some_and(|e| e.stood_pat());
             let sharp = if pat { own } else { entry.map_or(own, |e| e.sharpen(own)) };
             // A score that only quiescence stands behind moves the estimate
             // part of the way: it saw captures alone.
@@ -2723,7 +2723,7 @@ impl Worker {
                     } else if let Some(e) = child {
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
                             spared -= eff_child_good();
-                        } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
+                        } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha && !(f_pat_no_vote() != 0 && e.stood_pat()) {
                             spared += eff_child_bad();
                         }
                     }
@@ -3664,6 +3664,31 @@ mod count_tests {
         };
         assert_eq!(nodes(take), 1);
         assert!(nodes(Move::NONE) > 1);
+    }
+
+    /// What standing pat leaves in the table is known from what a capture, a
+    /// search or an upper bound leaves there.
+    #[test]
+    fn standing_pat_is_told_from_a_search() {
+        crate::tests::init();
+        let pos = Position::from_fen("6k1/5ppp/8/8/8/3p4/4P1PP/6K1 w - - 0 1").unwrap();
+        let take = pos.parse_move("e2d3").unwrap();
+        let sh = Shared::new(1, 1);
+        let left = |mv: Move, depth: i32, bound: u8| {
+            sh.tt.clear();
+            sh.tt.store(pos.table_key(), mv, 40, 30, depth, bound, false, 1);
+            sh.tt.probe(pos.table_key(), 1).unwrap().stood_pat()
+        };
+        assert!(left(Move::NONE, 0, BOUND_LOWER));
+        assert!(!left(take, 0, BOUND_LOWER));
+        assert!(!left(Move::NONE, 1, BOUND_LOWER));
+        assert!(!left(Move::NONE, 0, BOUND_UPPER));
+        // And quiescence itself leaves it so.
+        sh.tt.clear();
+        let mut w = Worker::new(0, sh.clone());
+        let eval = w.evaluate(&pos, 1);
+        w.qsearch(&pos, eval - 400, eval - 399, 1);
+        assert!(sh.tt.probe(pos.table_key(), 1).unwrap().stood_pat());
     }
 
     /// A lead that only the correction makes cuts nothing, and an upper bound in

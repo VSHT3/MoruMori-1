@@ -1904,6 +1904,11 @@ marked *uncertain*.
   eighth, the rule nearest to `eff_deep`, `f_x_deep`, **-0.95 +/- 2.4**.
 - Verdict: not taken, closed (the teaching): level twice. The weights, `eff_deep`
   among them, are for the next SPSA.
+- 2026-12-27: the weights were never played. They stood in the list of
+  `tune/v5-hist` and `tune/fifth`, and the tune that was played as the fifth was
+  `tune/five-final`, without them. `prune_hist` at twice its neutral size, with the level
+  put back by `prune_quiet`, is now one switch, `f_s7_loud_out` on `rules/riders-four`, to be
+  played on against off at 400,000 and 1,600,000 nodes a move.
 - To extend: judge a rule of teaching by tables that steer the search. Learning
   beside it is not enough.
 

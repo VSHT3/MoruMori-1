@@ -472,6 +472,14 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+
+    // ----- What a search takes over from the game and the search before (CarryMind) -----
+    // The last moves of the game stand before the root, with their evaluations: the first
+    // plies ask the histories and corrections of moves after moves, and see the evaluation rise or fall.
+    f_c6_before = 0, 0, 1;
+    // The mark of a former main line counts only if this search left it: older ones
+    // are of lines that the game has mostly left.
+    f_c6_marks = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

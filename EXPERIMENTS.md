@@ -327,6 +327,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Three places where our own rules might judge a late move or a capture twice (`f_pat_no_vote`), 2026-12-27 |  | open |
 | Do the null move and the test of the hash move stand in for each other? 2026-12-27 |  | measured |
 | Rules that were written and never played: what became of each, 2026-12-27 | `exp/root-window`, `rules/four-adapt`, `rules/night-four`, `rules/belief`, `rules/tactic` | measured |
+| Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 |  | rejected |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
@@ -919,6 +920,7 @@ marked *uncertain*.
 | Three places where our own rules might judge a late move or a capture twice (`f_pat_no_vote`), 2026-12-27 | a bound of standing pat costs a late move its depth in 6 cases for 1,000 nodes; without it 0.5% of the looks turn, 240 of 316 rightly; the history of a capture is right the second time as well, an early lesson turns nothing | open: `f_pat_no_vote` is to ride in the long match, the two others rejected before games |
 | Do the null move and the test of the hash move stand in for each other? 2026-12-27 | without the test 3.3 to 4.5% of the null cuts fall where it would have been made, without the null move the test cuts x1.14 to x1.24 as often: they hardly do | a measurement; why both out cost more than the two single losses stays unexplained |
 | Rules that were written and never played: what became of each, 2026-12-27 | 71 switches: 16 were played after all, 28 left out for a reason, 27 never played, 14 of these for several threads; two late-move rules may be worth a seat | noted: no forgotten treasure |
+| Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 | the first is wrong in 0.26 and 0.20% of its cuts, in its worst corners up to 1.4%, never enough for the nodes; the second finds twice as much as other late looks and makes the tree 8% [1, 16] larger | rejected before games |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -5445,6 +5447,33 @@ in 0.3.3 are rejected.
   hidden among them; one worth +1 or +2 may be, for in a round a rule fell for want of proof.
 - Verdict: noted.
 - Code: `rules/four-adapt` (`f_d3_*`), `rules/night-four` (`f_u4_corr_even`), `rules/belief` (`f_b_*`), `rules/tactic` (`f_t_chain`).
+
+### Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27
+
+- Date: 2026-12-27. Damián's agent. `5157459`, one thread, the bundled network, boards of our own games, tables carried from move to
+  move as in a game, 100,000 nodes a move. No games between two forms.
+- What and why: two places where our search answers after little work. Is a rule that looks closer there worth its nodes?
+- How: such nodes were looked at again in full. "Found" is the number of wrong answers put right for 1,000 nodes of these looks. For
+  comparison: a full look at a late move finds 0.4 at 8 to 10 plies and 0.1 at 11 to 14. The bar for a rule was 0.5.
+- **The cut because others are as good** (the test of the hash move finds other moves that beat beta too, and the node ends):
+
+  | | 5 to 7 plies | 8 to 10 | 11 to 14 |
+  |---|---|---|---|
+  | all such cuts: wrong / found | not recorded | 0.26% / 0.03 | 0.20% / 0.01 |
+  | the others at most 1 cp over beta | 1.4% / 0.32 | 0.7% / 0.09 | 0.7% / 0.05 |
+  | the table's entry shallower and not over beta | 0.9% / 0.18 | 0.9% / 0.10 | 0.5% / 0.03 |
+
+  Too many right ones stand beside each wrong one. The age of the entry and the lead of the evaluation were not counted.
+- **A late move whose reply was cut by its evaluation alone, by less than 30 cp,** gets the whole depth at once (`f_dr_glance`). The reply had
+  nothing but its evaluation to show. Such looks are wrong in 1.9 to 2.6% at 7 to 9 plies and find 1.0 to 1.4, against 0.4 to 0.5 for all late looks,
+  and the large errors (25 cp) gather there as well. But the tree to depth 14 grows by 8% [1, 16], and of the wrong root moves
+  that could be traced to single decisions at most 5 of 153 had such a look, 1 of 35 at 1,600,000 nodes (that trace was still
+  running when this was written). Within 20 cp the tree does not grow for certain, x1.01 [0.94, 1.08]; what such looks find is not recorded.
+- Learned: a high rate of wrong nodes is not yet a rate of wrong moves.
+- What it does not say: right and wrong come from our own deeper search with the same evaluation. The rates come from 17 to 101
+  boards, by the place; which place had how many is not recorded.
+- Verdict: rejected before games, both. Neither became a commit.
+- Code: none in the repository.
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

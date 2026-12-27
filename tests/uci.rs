@@ -566,28 +566,29 @@ fn a_shortened_search_names_its_bound() {
         let (head, tail) = (line.find(" nps ").unwrap(), line.find(" pv ").unwrap());
         format!("{}{}", &line[..head], &line[tail..])
     };
-    let openings = ["", "e2e4", "e2e4 e7e5", "e2e4 c7c5", "e2e4 e7e6", "e2e4 c7c6", "d2d4", "d2d4 d7d5", "d2d4 g8f6", "c2c4", "c2c4 e7e5", "g1f3"];
-    // Few searches are cut short, none to four of these twelve by the rules of the search: other
-    // clocks until there were two.
+    let first = ["", "e2e4", "e2e4 e7e5", "e2e4 c7c5", "e2e4 e7e6", "e2e4 c7c6", "d2d4", "d2d4 d7d5", "d2d4 g8f6", "c2c4", "c2c4 e7e5", "g1f3"];
+    // By the rules of the search none to four of these twelve are cut short, and another clock
+    // changes little, for the tree is the same: more openings until there were two.
+    let more = ["e7e5", "c7c5", "e7e6", "c7c6", "d7d5", "g8f6", "d7d6", "g7g6", "b7b6", "b8c6"].into_iter().flat_map(|reply| {
+        ["d2d4", "c2c4", "g1f3", "e2e4", "e2e3", "d2d3", "b2b3", "g2g3", "b1c3", "f2f4"].map(|mv| format!("{mv} {reply}"))
+    });
     let mut shortened = 0;
-    for clock in [10000, 9000, 8000, 7000, 6000] {
-        if shortened > 1 {
+    for (n, moves) in first.map(String::from).into_iter().chain(more).enumerate() {
+        if n >= first.len() && shortened > 1 {
             break;
         }
-        for moves in openings {
-            let position = format!("ucinewgame\nposition startpos moves {moves}\ngo ");
-            let mut hurried = app.ask(&format!("{position}wtime {clock} btime {clock} winc 100 binc 100"), "bestmove");
-            let best = hurried.pop().unwrap();
-            let last = hurried.last().unwrap();
-            assert_eq!(first_move(&best), first_move(last), "{moves}");
-            let calm: Vec<_> = app.ask(&format!("{position}depth {}", number(last, "depth")), "bestmove");
-            let calm: Vec<_> = calm.iter().filter(|l| l.starts_with("info depth")).map(|l| said(l)).collect();
-            for line in &hurried {
-                if line.contains(" lowerbound ") {
-                    shortened += 1;
-                } else {
-                    assert!(calm.contains(&said(line)), "{moves}: '{line}' is not in {calm:#?}");
-                }
+        let position = format!("ucinewgame\nposition startpos moves {moves}\ngo ");
+        let mut hurried = app.ask(&format!("{position}wtime 10000 btime 10000 winc 100 binc 100"), "bestmove");
+        let best = hurried.pop().unwrap();
+        let last = hurried.last().unwrap();
+        assert_eq!(first_move(&best), first_move(last), "{moves}");
+        let calm: Vec<_> = app.ask(&format!("{position}depth {}", number(last, "depth")), "bestmove");
+        let calm: Vec<_> = calm.iter().filter(|l| l.starts_with("info depth")).map(|l| said(l)).collect();
+        for line in &hurried {
+            if line.contains(" lowerbound ") {
+                shortened += 1;
+            } else {
+                assert!(calm.contains(&said(line)), "{moves}: '{line}' is not in {calm:#?}");
             }
         }
     }

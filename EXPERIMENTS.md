@@ -205,6 +205,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
 | What a search takes over from the one before it (`f_c6_*`, `rules/carry`) | `experiment/game-before-root` | open |
+| What each part that a search takes over is worth, part by part (2026-12-27) | `f_c6_marks` | rejected |
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26) |  | measured |
 | Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26) | `tune/deep-late`, `f_d5_stride`, `f_d5_capture_level`, `f_d5_bar`, `f_d5_contested` | rejected |
@@ -950,6 +951,7 @@ marked *uncertain*.
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
 | What a search takes over from the one before it: marks of former main lines only from this search (`f_c6_marks`), the game's moves before the root, the last search's move and score first (2026-12-27) | marks: nodes to a depth x0.91 [0.87, 0.94] at 1,000,000 a move, answers level (+0.05 +/- 0.08% of winning chance); the others save nothing there | marks open, no game played; the others rejected by their counts |
+| What each part that a search takes over is worth, part by part (2026-12-27) | everything emptied costs the score as much as 1.19 [1.02, 1.40] halvings of the nodes, the table alone 0.30, all move histories 0.20, corrections 0.09 (not sure); no part does harm | no rule |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 
@@ -1136,6 +1138,53 @@ marked *uncertain*.
   position, as in our usual check, no mark survives and the rule cannot act.) Instructions a node in games -0.1%, on an equal tree +0.23%.
 - Verdict: `f_c6_marks` open, no game played. Expected at 60+0.6: 0 (-3 to +3). The others rejected.
 - Code: `rules/carry`; the moves before the root `experiment/game-before-root`; the counts `count/carry`.
+
+### What each part that a search takes over is worth, part by part (2026-12-27)
+
+- Date: 2026-12-27. Damián's agent. `5157459`, one thread, Hash 32, 100,000 nodes a move. No games against each other.
+- What and why: do we live too little on what we carry from move to move, or does an old part of it do harm? The
+  match with whole tables emptied is in "Our search without one of its parts"; here every table is emptied or half kept alone.
+- Method: 373 stretches of 18 own moves from 265 of our own games, the moves really played, each of the 28 variants with its own
+  carried state; the last 14 count, 5,206 positions within 400 centipawns. The judge searches 1,600,000 nodes from empty tables. Half and
+  double the nodes give the scale. Error: the distance of the score from the judge's, in points of winning chance (2.51 as it is;
+  a doubling takes off 0.51). 95%, by games. Forecast and lines were set before the run, the count was read once.
+
+  | Emptied before every move | score, in doublings of the nodes | picks the judge's move, in points of 100 |
+  |---|---|---|
+  | (half the nodes, nothing emptied) | -1.14 [-1.30, -0.99] | -2.50 [-3.58, -1.35] |
+  | (twice the nodes, nothing emptied) | +0.86 [+0.70, +1.01] | +2.57 [+1.48, +3.70] |
+  | everything | **-1.19 [-1.40, -1.02]** | +0.23 [-1.13, +1.49] |
+  | hash table and move histories | -0.61 [-0.77, -0.46] | +0.06 [-1.00, +1.18] |
+  | hash table and corrections | -0.59 [-0.77, -0.42] | -0.28 [-1.45, +0.84] |
+  | move histories and corrections | -0.24 [-0.41, -0.09] | -0.91 [-2.00, +0.23] |
+  | hash table | **-0.30 [-0.48, -0.17]** | -0.38 [-1.57, +0.75] |
+  | .. only its scores | -0.18 [-0.32, -0.05] | +0.50 [-0.61, +1.55] |
+  | .. only its moves | -0.04 [-0.19, +0.10] | -0.04 [-1.25, +1.12] |
+  | .. only its marks of former main lines | +0.10 [-0.05, +0.24] | +0.50 [-0.52, +1.53] |
+  | all move histories | **-0.20 [-0.38, -0.05]** | +0.06 [-1.08, +1.23] |
+  | .. moves after moves | -0.13 [-0.29, +0.01] | -0.46 [-1.72, +0.62] |
+  | .. by pawns | -0.12 [-0.29, +0.03] | +0.85 [-0.17, +1.90] |
+  | .. captures | 0.00 [-0.16, +0.14] | +0.35 [-0.79, +1.41] |
+  | .. from-to (88% stays today) | 0.00 [-0.18, +0.14] | +0.44 [-0.68, +1.51] |
+  | all corrections | -0.09 [-0.27, +0.05] | +0.33 [-0.81, +1.50] |
+  | .. by moves, by minor pieces, by pieces, by pawns | -0.08, -0.05, -0.03, +0.06, each +/- 0.17 | -0.44, +0.23, -0.46, -0.08, each +/- 1.2 |
+  | the plan of the last search | +0.08 [-0.07, +0.22] | +0.42 [-0.64, +1.55] |
+
+  Kept in part, or longer: from-to at 50% and at 100% 0.00 +/- 0.17; the other histories at 50% -0.09 [-0.24, +0.06]; corrections at 50%
+  -0.15 [-0.33, -0.01]; how long the best move has stood, kept over the move, +0.11 [-0.03, +0.23]. A variant without meaning (from-to
+  at 87% for 88%) reads +0.05 [-0.10, +0.18] and +0.60 [-0.42, +1.65] points: so large is chance here.
+- The parts stand in for one another: one by one they cost 0.60 doublings, all at once 1.19.
+- The two measures disagree. With everything emptied the score is as bad as with half the nodes, and yet the judge's move is picked as often.
+  The judge begins from empty tables itself and may side with a search that does the same; not tested. In games the table was
+  worth +38 +/- 8 Elo and the move histories +21 +/- 8 at these nodes, so the count of moves does not see what games see.
+- Nodes to the common depth say nothing about the table here: x1.35 without it, but x0.83 without only its moves and x0.91 without its marks.
+  The marks agree with x0.93 of `f_c6_marks`, which found the answers level.
+- Limits: the margin of one part is 0.15 to 0.18 doublings in the score and about 1.2 points in the moves, half a doubling. This finds a table we
+  live on, not a gain of 5 Elo. Positions at 100,000 nodes; 61 games gave a stretch to both halves, so the halves are not quite apart.
+- Verdict: no rule. No part does harm by two errors in either measure, and none is shown to be without use: the moves are too coarse for that.
+  Nearest to a gain were the marks (open as `f_c6_marks`) and how long the best move has stood (+0.79 [-0.20, +1.77] points, but
+  -0.7 in one half and +2.3 in the other), the best of 24 looks.
+- Code: none in the repository.
 
 ### What moves with the length of a search, and whether it hurts (2026-12-25)
 

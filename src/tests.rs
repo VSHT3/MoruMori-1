@@ -419,8 +419,8 @@ fn hash_table_keeps_what_matters() {
     assert!(there().is_empty());
 }
 
-/// A deep result of the last search is not written over by a shallow one of this search,
-/// one of the search before that is.
+/// A deeper result of this search or the two before is not written over by a shallower
+/// one, an older one is.
 #[test]
 fn hash_table_keeps_what_the_last_search_knew() {
     let tt = TT::new(1);
@@ -428,17 +428,19 @@ fn hash_table_keeps_what_the_last_search_knew() {
     let put = |depth: i32| tt.store(hash, Move::NONE, depth, 20, depth, BOUND_LOWER, false, 0);
     let depth = || tt.probe(hash, 0).unwrap().depth;
     put(12);
-    tt.new_search();
-    put(8);
+    put(11);
     assert_eq!(depth(), 12);
-    // Kept, it belongs to this search, so the next one keeps it too.
-    tt.new_search();
-    put(3);
-    assert_eq!(depth(), 12);
-    put(9);
-    assert_eq!(depth(), 9);
-    tt.new_search();
-    tt.new_search();
+    // Kept, it belongs to the search that kept it, so two more keep it too.
+    for _ in 0..2 {
+        tt.new_search();
+        tt.new_search();
+        put(11);
+        assert_eq!(depth(), 12);
+    }
+    put(12);
+    for _ in 0..3 {
+        tt.new_search();
+    }
     put(1);
     assert_eq!(depth(), 1);
 }

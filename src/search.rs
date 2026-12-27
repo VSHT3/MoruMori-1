@@ -2687,6 +2687,7 @@ impl Worker {
                 // above alpha a late quiet gets a ply back: such looks refuse a good move 3 to
                 // 5 times as often as others. Where none is expected and the evaluation stands
                 // far below it loses half a ply: there next to none is refused wrongly.
+                // (Like idea: Clover, Stockfish, Reckless, Triumviratus, Koivisto.)
                 if quiet && !in_check && tried > 3 && alpha.abs() < MATE_IN_MAX {
                     if cut_node && static_eval >= alpha + 25 {
                         spared -= PLY;

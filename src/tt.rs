@@ -15,6 +15,8 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
+/// The two lowest bits of the key hold `TTEntry::times`; the others tell positions apart.
+const TIMES: u64 = 3;
 
 /// Added to the depth of a result that the first thread may count a ply deeper
 /// than it is (`Worker::signed`). No search is this deep, so the bit is free.
@@ -235,6 +237,8 @@ pub struct TTEntry {
     pub pv: bool,
     /// The first thread may borrow a ply here.
     pub lent: bool,
+    /// How many shallower results in a row had said the same before, up to 3.
+    pub times: i32,
 }
 
 impl TTEntry {
@@ -280,6 +284,7 @@ fn unpack(d: u64) -> TTEntry {
         bound: (d >> 56 & 3) as u8,
         pv: d >> 58 & 1 != 0,
         lent: d >> 55 & 1 != 0,
+        times: 0,
     }
 }
 
@@ -407,9 +412,11 @@ impl TT {
             if data == 0 {
                 break;
             }
-            if e[0].load(Relaxed) ^ data == hash {
+            let times = e[0].load(Relaxed) ^ data ^ hash;
+            if times <= TIMES {
                 let mut entry = unpack(data);
                 entry.score = score_from_tt(entry.score, ply);
+                entry.times = times as i32;
                 return Some(entry);
             }
         }
@@ -428,6 +435,7 @@ impl TT {
         pv: bool,
         ply: usize,
     ) {
+        let mut times = 0;
         // The mark does not count when results are compared.
         let (depth, lent) = (depth & (LENT - 1), depth & LENT);
         let age = self.age.load(Relaxed);
@@ -440,7 +448,8 @@ impl TT {
                 slot = e;
                 break;
             }
-            if e[0].load(Relaxed) ^ data == hash {
+            let before = e[0].load(Relaxed) ^ data ^ hash;
+            if before <= TIMES {
                 // An evaluation is never worth more than what is already known.
                 if bound == BOUND_NONE {
                     return;
@@ -456,10 +465,13 @@ impl TT {
                 {
                     if mv != old.mv {
                         let patched = (data & !0xFFFF) | mv.0 as u64;
-                        e[0].store(hash ^ patched, Relaxed);
+                        e[0].store(hash ^ before ^ patched, Relaxed);
                         e[1].store(patched, Relaxed);
                     }
                     return;
+                }
+                if old.bound & bound != 0 {
+                    times = (before + (depth > old.depth) as u64).min(TIMES);
                 }
                 slot = e;
                 break;
@@ -473,7 +485,7 @@ impl TT {
             }
         }
         let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);
-        slot[0].store(hash ^ data, Relaxed);
+        slot[0].store(hash ^ times ^ data, Relaxed);
         slot[1].store(data, Relaxed);
     }
 

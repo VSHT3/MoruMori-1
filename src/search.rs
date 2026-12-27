@@ -2175,6 +2175,27 @@ impl Worker {
             }
         }
 
+        // No cut is expected with ten to nineteen plies left, and the table holds the node clearly
+        // below alpha, from however shallow a search: a ply less (`f_s7_deep_less`).
+        if f_s7_deep_less() != 0
+            && (10..=19).contains(&depth)
+            && !root
+            && !pv_node
+            && !testing
+            && !cut_node
+            && alpha.abs() < MATE_IN_MAX
+            && let Some(e) = entry
+            && e.bound == BOUND_UPPER
+            && e.score <= alpha - 25
+            && e.score > -MATE_IN_MAX
+        {
+            depth -= 1;
+            // What is left to search the table may hold already.
+            if e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+                return e.score;
+            }
+        }
+
         // The hash move will be tested against the others: a deep enough
         // score says it is good.
         let test_hash = !root
@@ -2481,6 +2502,11 @@ impl Worker {
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * behind / 256;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        // It has failed low four times running, each time from deeper (`f_s7_deep_less`).
+        let low_again = depth >= 12
+            && !pv_node
+            && !testing
+            && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.score <= alpha && e.times == 3);
         // What was borrowed before the moves, and before the last of them.
         let owed_before = self.borrowed;
         let mut owed_last = owed_before;
@@ -2701,6 +2727,9 @@ impl Worker {
                 // showed: the reply is known already.
                 if quiet && !threat.is_none() && !next.in_check() && !meets(pos, mv, threat) {
                     spared += eff_threat();
+                }
+                if f_s7_deep_less() != 0 {
+                    spared += PLY / 2 * (low_again as i32 + (depth >= 10 && seen > 12) as i32);
                 }
                 // No cutoff ever touched it after these last two moves: a zero
                 // there means never seen, not half good. (Not after a null move or
@@ -4158,7 +4187,7 @@ mod slow_tests {
         let mut w = Worker::new(0, Shared::new(1, 1));
         let pos = Position::startpos();
         let mv = pos.parse_move("e2e4").unwrap();
-        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, lent: false };
+        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, lent: false, times: 0 };
         let s = 2 + SS;
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
             (w.stack[slot].cutoffs, w.stack[slot].static_eval) = (70 + n as i32, 20);

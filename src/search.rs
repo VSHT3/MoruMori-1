@@ -421,7 +421,7 @@ struct Stack {
     spared: i32,
     /// Number of the move at this ply in its node (0 when ProbCut made it).
     number: i32,
-    /// The node is or was on a principal variation.
+    /// The node is or was on a principal variation. (Like idea: Stockfish.)
     former_pv: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,

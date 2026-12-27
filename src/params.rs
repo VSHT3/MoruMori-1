@@ -484,17 +484,20 @@ params! {
     // "at most", with a score under beta. That gives another answer in 7% of these nodes,
     // right : wrong 7,393 : 4,021, for 1.0% more nodes: 0.90 [0.83, 0.97] mended for 1,000 nodes.
     // At the nearest node of ten plies and more above, with every node on the way paid, 0.23
-    // [0.16, 0.30]; a ply more for nodes drawn by lot 0.02 [-0.02, 0.07].
+    // [0.16, 0.30]; a ply more for nodes drawn by lot 0.03 [0.01, 0.06]. At 1,000,000 nodes a move
+    // (51 games) 1,364 : 767, 1.3% more nodes, 0.75 [0.60, 0.89].
     f_dl_told_low = 0, 0, 1;
     // Up to 9 plies: where such a node lost two plies and then no move reached beta, it is searched
     // again at its whole depth. Another answer in 12%, right : wrong 6,474 : 3,053, for 1.2%
-    // more nodes: 0.83 [0.77, 0.89] for 1,000, at ten plies and more 0.24 [0.16, 0.30].
+    // more nodes: 0.83 [0.77, 0.89] for 1,000, at ten plies and more 0.24 [0.16, 0.30]. At
+    // 1,000,000 nodes 1,196 : 561, 1.4%, 0.80 [0.67, 0.93].
     f_dl_again_two = 0, 0, 1;
     // The same wherever such a node was made shallower at all, from 6 plies up to `who_most`, but
     // not where it was the hash move that lost depth because others were as good: there the
     // second search is wrong more often than right (1,352 : 1,592 at 6 to 9 plies). Another
     // answer in 8%, right : wrong 6,080 : 3,174 (235 of the games), for 5.9% more nodes: 0.42
-    // [0.38, 0.46] for 1,000. Holds nearly all of `f_dl_again_two`: play one or the other.
+    // [0.38, 0.46] for 1,000. At 1,000,000 nodes 3,634 : 2,002, 7.6%, 0.35 [0.29, 0.40].
+    // Holds nearly all of `f_dl_again_two`: play one or the other.
     f_dl_again = 0, 0, 1;
     // No second search of a node of more plies than this (0: no limit). Above ten it mends 0.1 and
     // less for 1,000 nodes, and in locked endings the search no longer gets deep.

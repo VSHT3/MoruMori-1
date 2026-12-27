@@ -339,6 +339,8 @@ static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
 thread_local! {
     /// A network for the test on this thread alone: the others go on without.
     pub static TEST_NETWORK: std::cell::Cell<Option<&'static Network>> = const { std::cell::Cell::new(None) };
+    /// The same for the helpers' own one.
+    pub static TEST_SECOND: std::cell::Cell<Option<&'static Network>> = const { std::cell::Cell::new(None) };
 }
 
 /// The active network, if one is loaded.
@@ -351,11 +353,8 @@ pub fn network() -> Option<&'static Network> {
     unsafe { NETWORK.load(Relaxed).as_ref() }
 }
 
-/// Checks one network of a file and lays it out at `net`.
-///
-/// # Safety
-/// `net` has room for a part.
-unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
+/// Whether a file begins as one of this build's kind and shape does.
+fn begins_right(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() < HEADER || &bytes[0..4] != MAGIC {
         return Err("not a MoruMori-1 network file".into());
     }
@@ -375,6 +374,16 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
             "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}, {L1})"
         ));
     }
+    Ok(())
+}
+
+/// Checks one network of a file and lays it out at `net`.
+///
+/// # Safety
+/// `net` has room for a part.
+unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
+    begins_right(bytes)?;
+    let word = |i: usize| u32::from_le_bytes(bytes[4 + 4 * i..8 + 4 * i].try_into().unwrap());
     let maps = Maps::read(bytes);
     if !maps.fit() {
         return Err("the maps of the network name a king bucket or output layer that it does not have".into());
@@ -564,8 +573,7 @@ pub unsafe fn free(net: &'static Network) {
     unsafe { crate::tt::free(net.cast(), room()) };
 }
 
-/// The active network once more, in the memory next to the thread that made
-/// the copy: a machine with several memories reads its own much faster.
+/// A network once more, in the memory next to the thread that made the copy: a machine with several memories reads its own much faster.
 #[derive(Default)]
 pub struct Nearby(Option<(*const Network, *mut Network)>);
 
@@ -573,13 +581,9 @@ pub struct Nearby(Option<(*const Network, *mut Network)>);
 unsafe impl Send for Nearby {}
 
 impl Nearby {
-    /// The copy, made or renewed if it is not one of the active network; that
-    /// network itself if there is no room for one.
-    pub fn network(&mut self) -> Option<&'static Network> {
-        network().map(|net| self.of(net))
-    }
-
-    fn of(&mut self, net: &'static Network) -> &'static Network {
+    /// The copy of this network, made or renewed if it is one of another; the
+    /// network itself if there is no room for a copy.
+    pub fn of(&mut self, net: &'static Network) -> &'static Network {
         if self.0.is_none_or(|(of, _)| !std::ptr::eq(of, net)) {
             self.forget();
             let own = copy(net);
@@ -651,6 +655,12 @@ pub fn bundled_for_tests() -> &'static Network {
 
 /// The network of a file whose bytes are here already.
 pub fn load(bytes: &[u8]) -> Result<(), String> {
+    install(made(bytes)?);
+    Ok(())
+}
+
+/// The network of these bytes, in memory of its own.
+fn made(bytes: &[u8]) -> Result<*mut Network, String> {
     let net = place();
     if net.is_null() {
         std::alloc::handle_alloc_error(room());
@@ -662,7 +672,48 @@ pub fn load(bytes: &[u8]) -> Result<(), String> {
             return Err(e);
         }
     }
-    install(net);
+    Ok(net)
+}
+
+/// Another network of this build's shape, for every second helper thread (UCI
+/// `HelperFile`): two networks err in different places, and what each finds the
+/// other reads in the hash table. A thread evaluates for itself anyway, so the
+/// second opinion costs no work. (Like idea: Triumviratus.)
+static SECOND: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
+
+/// The helpers' own network, if there is one.
+pub fn second() -> Option<&'static Network> {
+    #[cfg(test)]
+    return TEST_SECOND.get();
+    #[cfg(not(test))]
+    unsafe {
+        SECOND.load(Relaxed).as_ref()
+    }
+}
+
+/// Whether a file looks like one for the helpers: its first bytes only, so that
+/// one thread, which has no use for it, pays nothing.
+pub fn could_be_second(path: &str) -> Result<(), String> {
+    use std::io::Read;
+    let mut front = Vec::new();
+    let read = std::fs::File::open(path).and_then(|file| file.take(HEADER as u64).read_to_end(&mut front));
+    read.map_err(|e| format!("cannot read {path}: {e}"))?;
+    begins_right(&front)
+}
+
+/// The network of this file for the helpers, or none, in place of the one before.
+///
+/// # Safety
+/// Nothing uses the one before any more.
+pub unsafe fn set_second(path: Option<&str>) -> Result<(), String> {
+    let old = SECOND.swap(std::ptr::null_mut(), Relaxed);
+    if !old.is_null() {
+        // SAFETY: made by `made`, with this layout.
+        unsafe { std::alloc::dealloc(old.cast(), room()) };
+    }
+    if let Some(path) = path {
+        SECOND.store(made(&std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?)?, Relaxed);
+    }
     Ok(())
 }
 

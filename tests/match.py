@@ -100,6 +100,27 @@ def check_same_openings():
     assert "902 pairs" in combine((1, "2x451", "success", [shard(1, EVEN, k, 2, 451 * k + 1) for k in (0, 1)]))
 
 
+def check_networks():
+    """A network is the bytes of its file, whatever its address, and a build is known by its bench too."""
+    def played(run, start=1, bench=1, **net):
+        text = dict(shard(run, EVEN, start=start)[1])
+        for name in ("setup.json", "summary.json"):
+            s = json.loads(text[name])
+            s["new"] |= {"bench": bench, **net}
+            s["base"] |= {"net_sha256": "0" * 64} if "net_sha256" in net else {}
+            text[name] = json.dumps(s)
+        return run, "1x451", "success", [(0, text)]
+
+    here, there = "https://x/a.nnue", "https://y/b.nnue"
+    a, b = "a" * 64, "b" * 64
+    assert "networks of run 2" in combine(played(1, net=here, net_sha256=a), played(2, net=here, net_sha256=b))
+    assert "LLR: 5.10" in combine(played(1, net=here, net_sha256=a), played(2, net=there, net_sha256=a))
+    # A shard from before the digests were kept has only the address.
+    assert "LLR: 5.10" in combine(played(1, net=here), played(2, net=here, net_sha256=b))
+    assert "networks of run 2" in combine(played(1, net=here), played(2, net=there, net_sha256=a))
+    assert "benches of run 2" in combine(played(1), played(2, bench=2))
+
+
 def check_missing_pieces():
     """A run that failed in part says so before anything else; one that was stopped says it as before."""
     part = [shard(1, [1, 14, 60, 23, 2], k, 5, 100 * k + 1) for k in range(4)]

@@ -314,7 +314,10 @@ jobs:
           echo "NodeTime new $NEW_RATE base $BASE_RATE; openings $START..$(( START + PAIRS - 1 )) of $BOOK, seed $SEED"
           # Written before the first game, so that a shard that is cancelled
           # still says what played in it.
+          digest() { [[ ! -s $1 ]] || sha256sum < "$1" | cut -d' ' -f1; }  # of the network in the build
           python3 lane/scripts/gha_match.py setup \
+            --new-net-sha256 "$(digest "${NEW_BUNDLE:-new/nets/MoruMori-1.nnue}")" \
+            --base-net-sha256 "$(digest "${BASE_BUNDLE:-base/nets/MoruMori-1.nnue}")" \
             --out "$OUT/setup.json" --name "$NAME" --run-id "$GITHUB_RUN_ID" --tc "$TC" --seed "$SEED" \
             --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --clock "$CLOCK" --rate "$RATE" --variant "$VARIANT" \
             --book "$BOOK" --book-sha256 "$BOOK_SHA256" \

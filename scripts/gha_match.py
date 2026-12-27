@@ -43,13 +43,14 @@ soon as the LLR leaves (-2.94, 2.94) it cancels the run and combines what is
 there. If the bounds are never reached the match plays to its end, which is
 the cap. watch and combine have no default bounds: 0 10 for a search change,
 0 20 for a network, -10 0 for a simplification. combine never adds up runs
-whose variant, book, builds, networks, clock, threads, hash or way of measuring
-the rate differ, nor one run twice, nor runs that played the same openings (one
---seed). If shards of a run that nobody stopped are missing, or games were lost by
-a crash, its first line says so; watch stops no match on such games. tally does the sums for any set of fastchess logs,
-finished or not (the second lane stops itself with it). The Elo of a match
-that stopped early leans towards the verdict: use it for the decision, never
-publish it.
+whose variant, book, builds, networks (the files, not only their addresses),
+benches, clock, threads, hash or way of measuring the rate differ, nor one run
+twice, nor runs that played the same openings (one --seed). If shards of a run
+that nobody stopped are missing, or games were lost by a crash, its first line
+says so; watch stops no match on such games. tally does the sums for any set of
+fastchess logs, finished or not (the second lane stops itself with it). The Elo
+of a match that stopped early leans towards the verdict: use it for the
+decision, never publish it.
 
 speed-ratio measures how fast NEW is as a share of BASE when they play: in
 seats of whole games, on the node clock, every board busy. bench cannot say
@@ -283,9 +284,9 @@ def setup(a):
         "pairs_requested": a.pairs, "opening_start": a.start, "seed": a.seed, "tc": a.tc, "hash": a.hash,
         "threads": a.threads, "clock": a.clock, "rate": a.rate, "variant": a.variant,
         "book": a.book, "book_sha256": a.book_sha256,
-        "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "bench": a.new_bench,
+        "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "net_sha256": a.new_net_sha256, "bench": a.new_bench,
                 "nps": a.new_nps, "node_time": a.new_rate},
-        "base": {"ref": a.base_ref, "sha": a.base_sha, "net": a.base_net, "bench": a.base_bench,
+        "base": {"ref": a.base_ref, "sha": a.base_sha, "net": a.base_net, "net_sha256": a.base_net_sha256, "bench": a.base_bench,
                  "nps": a.base_nps, "node_time": a.base_rate},
         "cpu": a.cpu, "nproc": a.nproc, "concurrency": a.concurrency,
     }
@@ -690,9 +691,11 @@ def watch(a):
     combine(a)
 
 
-def match_of(s):
-    """What must agree before two shards may be added up."""
-    return {"builds": (s["new"]["sha"], s["base"]["sha"]), "networks": (s["new"]["net"], s["base"]["net"]),
+def match_of(s, net="net"):
+    """What must agree before two shards may be added up. `net` names a network:
+    its address, or its digest ("net_sha256") where a shard has kept it."""
+    return {"builds": (s["new"]["sha"], s["base"]["sha"]), "networks": (s["new"].get(net), s["base"].get(net)),
+            "benches": (s["new"]["bench"], s["base"]["bench"]),
             "clock": s["tc"], "hash": s["hash"], "rate": s.get("rate", "bench"),
             "variant": s.get("variant", "standard")}
 
@@ -761,7 +764,9 @@ def combine(a):
         sys.exit("not added up, the book was not the same file: "
                  + "; ".join(f"SHA-256 {sha[:12]} ({where})" for sha, where in books.items()))
     for s in known[1:]:
-        differ = [k for k, v in match_of(s).items() if v != match_of(known[0])[k]]
+        # The digests, unless one of the two is from before they were kept (2026-12-27).
+        net = "net_sha256" if all(x[side].get("net_sha256") for x in (s, known[0]) for side in ("new", "base")) else "net"
+        differ = [k for k, v in match_of(s, net).items() if v != match_of(known[0], net)[k]]
         if differ:
             sys.exit(f"not added up, these are different matches: {', '.join(differ)} of run {s['run_id']} shard {s['shard']} "
                      f"and run {known[0]['run_id']} shard {known[0]['shard']}")
@@ -886,6 +891,8 @@ def main():
     for k in ("shard", "shards", "pairs", "start", "hash", "nproc", "concurrency",
               "new-bench", "new-nps", "new-rate", "base-bench", "base-nps", "base-rate"):
         b.add_argument(f"--{k}", required=True, type=int)
+    for k in ("new-net-sha256", "base-net-sha256"):  # an older workflow does not say
+        b.add_argument(f"--{k}", default="")
     b.add_argument("--threads", type=int, default=1)
     b.add_argument("--clock", choices=("node", "real"), default="node")
     b.add_argument("--rate", choices=("games", "bench", "equal", "none"), default="bench")

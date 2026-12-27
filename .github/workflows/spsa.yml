@@ -102,7 +102,7 @@ jobs:
           SIZES='^[1-9][0-9]*:[1-9][0-9]*(,[1-9][0-9]*:[1-9][0-9]*)*$'
           if [[ $FLIP == lean ]]; then
             [[ $TC =~ $SIZES ]] || { echo "tc must be nodes:share,nodes:share for leanings"; exit 1; }
-            [[ $SWITCHES =~ ^((--out-of-play\ [a-z0-9_,]+|--rivals\ f_[a-z0-9_]+(:f_[a-z0-9_]+)+(,f_[a-z0-9_]+(:f_[a-z0-9_]+)+)*|--widths\ [a-z_]+=[1-8](,[a-z_]+=[1-8])*|--cost-share\ [01](\.[0-9]+)?|--tilt\ 0(\.[0-9]+)?)\ ?)*$ ]] || { echo "switches: --widths, --rivals, --cost-share, --tilt or --out-of-play"; exit 1; }
+            [[ $SWITCHES =~ ^((--out-of-play\ [a-z0-9_,]+|--seats\ f_[a-z0-9_]+=(new|deletion)(:[+-][0-9.]+:[0-9.]+:[A-Za-z0-9_.-]+)?(,f_[a-z0-9_]+=(new|deletion)(:[+-][0-9.]+:[0-9.]+:[A-Za-z0-9_.-]+)?)*|--rivals\ f_[a-z0-9_]+(:f_[a-z0-9_]+)+(,f_[a-z0-9_]+(:f_[a-z0-9_]+)+)*|--widths\ [a-z_]+=[1-8](,[a-z_]+=[1-8])*|--cost-share\ [01](\.[0-9]+)?|--tilt\ 0(\.[0-9]+)?)\ ?)*$ ]] || { echo "switches: --widths, --rivals, --seats, --cost-share, --tilt or --out-of-play"; exit 1; }
             FLIP=1 SWITCHES= TC=1+1
           fi
           [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0"; exit 1; }

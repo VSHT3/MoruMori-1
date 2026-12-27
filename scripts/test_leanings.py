@@ -4,13 +4,19 @@
 `count` and `count_deep` share lmp_mul. At eight quarters each they ask for -4 and for 312 where the bounds are 40 and
 250, and the engine cuts without a word: `run` and `gha_spsa.py dispatch` have to refuse, the reader has to count it.
 With ENGINE, leanings that share constants search the same tree as the constants `asked` works out.
-And a group that a rider leans on is read right in the state in which the rider ends. Needs numpy.
+And a group that a rider leans on is read right in the state in which the rider ends. And a rule pays or gets the price
+of the order, the speed in the games stands beside it, and no rule without a price is judged. Needs numpy.
 """
+import argparse
 import contextlib
 import io
+import json
+import math
 import random
 import subprocess
 import sys
+import tempfile
+import threading
 
 import numpy as np
 
@@ -75,6 +81,86 @@ for ends, c, says in (("", -4.8, "WAITS: f_v_known_near"), ("f_v_known_near=off"
     # Only what passes may move: at -9.6 and 3 Elo a step `plies` goes to more effort, else it stays.
     assert ("se_second" in told.getvalue().split("its values: ")[1]) == (ends == "f_v_known_near=on"), told.getvalue()
 
+# The price in time, without chance again. Of each rule: worths at 400,000 and 1,600,000 nodes, percent of time a node that
+# the games shall show, what the order says of it, the worth to be read, and the reader's word.
+PERCENT = L.factorial.SPEED_ELO / 100
+table = {
+    "f_slow": ((3, 3), 2, ["new", 2, 0.4, "count"], 3 - 2 * PERCENT, "stays out"),
+    "f_quick": ((0.8, 0.8), -1, ["new", -1, 0.4, "count"], 0.8 + PERCENT, "PASSES"),
+    "f_bend": ((4.5, 0.5), 1, ["new", 1, 0.4, "count"], 2.5 - PERCENT, "stays out: not above its price at each size"),
+    "f_no_late": ((-0.7, -0.7), -0.2, ["deletion", -1.5, 0.4, "clock"], -0.7 + 1.5 * PERCENT, "PASSES"),
+    "f_no_dear": ((-0.4, -0.4), 0, ["deletion", 0, 0.4, "count"], -0.4, "stays out"),
+    "f_no_slow": ((0.5, 0.5), 1, ["deletion", 1, 0.4, "count"], 0.5 - PERCENT, "stays out"),
+    "f_no_price": ((5, 5), -3, ["deletion"], None, "NO PRICE: neither a pass nor a miss"),
+}
+names = ["lean_empty_one", *table]
+
+
+def priced_night(seats, timed=True, pairs=3000):
+    rng = random.Random(2)
+    fits = {}
+    for at, size in enumerate((400000, 1600000)):
+        rows = []
+        for k in range(pairs):
+            _, plus, minus = L.draw(rng, names, 0.2, 0.2)
+            sides = [(L.LEVEL[p] - L.LEVEL[m]) / 2 for p, m in zip(plus[1:], minus[1:])]
+            score = 1 / (1 + 10 ** (-sum(s * row[0][at] for s, row in zip(sides, table.values())) / 400))
+            # The second side does a million nodes a second; now and then a pair is too short to be timed.
+            speed = [] if k % 50 == 7 else [60e6, 60 * math.exp(sum(s * row[1] for s, row in zip(sides, table.values())) / 100), 60e6, 60]
+            rows.append([k, 1, size, "", plus, minus, 2 * score, 2 - 2 * score, 0, []] + ([speed] if timed else []))
+        fits[size] = L.fit(rows, names)
+    told = io.StringIO()
+    with contextlib.redirect_stdout(told):
+        L.long_games(names, np.array([L.is_effort(n) for n in names]), fits, {}, {}, seats)
+    return told.getvalue()
+
+
+def lines(text):
+    return {line.split()[0]: line for line in text.splitlines() if line.split() and line.split()[0] in [*table, "empty_one"]}
+
+
+text = priced_night({f: row[2] for f, row in table.items()})
+assert "from the ORDER" in text and "from the table" not in text and "2,940 of 3,000, 2,940 of 3,000" in text, text
+speed, worth = lines(text.split("SPEED IN THESE GAMES")[1].split("LONG GAMES")[0]), lines(text.split("RIDERS")[1])
+assert abs(float(speed["empty_one"].split()[1])) < 0.01, speed
+for f, (values, time, seat, read, word) in table.items():
+    assert abs(float(speed[f].split()[1]) - time) < 0.01, speed[f]
+    # The price is that of the order, whatever the games say; where they differ, and only there, the reader warns.
+    assert ("WARNING: the games say 1.3% slower" in speed[f]) == (f == "f_no_late") and ("WARNING" in speed[f]) == (f == "f_no_late"), speed[f]
+    assert worth[f].endswith("  " + word) and worth[f].split()[1] == seat[0], worth[f]
+    if read is None:
+        assert worth[f].split()[2] == "?" and "PASSES" not in worth[f], worth[f]
+    else:
+        # No chance in the games, so the margin is that of the price alone.
+        assert abs(float(worth[f].split()[2]) - read) < 0.01 and f"+/-{0.4 * PERCENT:.1f}" in worth[f], worth[f]
+assert "too few pairs noted" in priced_night({f: row[2] for f, row in table.items()}, timed=False)
+# Files from before: the table, and the reader says so; Holm's word.
+text = priced_night({}, timed=False)
+assert "from the table PRICE (none of these riders is in it)" in text and "ORDER" not in text and "SPEED" not in text and "deletion" not in text, text
+
+# The order: every rule in play once, a sign that cannot be left out, and the sign said in words.
+assert L.seats_of("f_a=new:+0.8:0.4:count,f_b=deletion", ["f_a", "f_b"]) == {"f_a": ["new", 0.8, 0.4, "count"], "f_b": ["deletion"]} and L.seats_of("", []) == {}
+assert "1.4% +/- 0.3 FASTER by clock: 1.3 Elo are ADDED" in L.told_seat("f_b", "deletion", -1.4, 0.3, "clock") and "0.8 Elo are taken off" in L.told_seat("f_a", "new", 0.8, 0.4, "count")
+for wrong in ("", "f_a=new", "f_a=new,f_a=new,f_b=new", "f_a=new,f_b=new,f_c=new", "f_a=old,f_b=new", "f_a=new:0.8:0.4:count,f_b=new", "f_a=new:+0.8,f_b=new", "f_a=new:+0.8:0.4,f_b=new"):
+    try:
+        L.seats_of(wrong, ["f_a", "f_b"])
+    except SystemExit:
+        continue
+    raise AssertionError(f"accepted: --seats {wrong}")
+
+# What fastchess writes becomes nodes and seconds of both sides, the first side first, whoever is White.
+moves = " ".join(f"{i // 2 + 1}. e4 {{+0.10/9 {1.0 if i % 2 else 0.5}s, n=500000, nps=1000000}}" for i in range(24))
+white, black = ('[Event "x"]\n[White "%s"]\n[Black "%s"]\n\n' % who + moves + " 1/2-1/2\n\n" for who in (("plus", "minus"), ("minus", "plus")))
+with tempfile.TemporaryDirectory() as where:
+    out = io.StringIO()
+    pairs = L.Pairs(argparse.Namespace(sizes=[(1000, 1)], pgn=f"{where}/p"), [], 1, out)
+    L.Path(f"{where}/p-{threading.current_thread().name}.pgn").write_text(white + black)
+    pairs.apply(dict(k=0, opening=1, nodes=1000, kind="mirror", letters=("+", "-")), 1, 1, 0, [])
+    assert json.loads(out.getvalue())[10] == [18e6, 18, 18e6, 18], out.getvalue()
+    L.Path(f"{where}/p-{threading.current_thread().name}.pgn").write_text(white)
+    pairs.apply(dict(k=0, opening=1, nodes=1000, kind="mirror", letters=("+", "-")), 1, 1, 0, [])
+    assert json.loads(out.getvalue().splitlines()[1])[10] == [6e6, 6, 12e6, 12], out.getvalue()
+
 if len(sys.argv) > 1:
     def nodes(options):
         text = "".join(f"setoption name {k} value {v}\n" for k, v in options.items()) + "position startpos moves e2e4 e7e5 g1f3 b8c6\ngo depth 11\n"
@@ -97,4 +183,4 @@ if len(sys.argv) > 1:
         plain = {name: L.asked(c, by) for name, c in L.shared().items() if any(g in by for g, *_ in c[3])}
         lean = nodes({f"lean_{g}": v for g, v in by.items()})
         assert lean == nodes(plain) != nodes({}), (by, plain, lean)
-print("no step is cut, a cut one is refused and counted, and a group beside a rider that leans on it is read right with it off and on")
+print("no step is cut, a cut one is refused and counted, and a group beside a rider that leans on it is read right with it off and on;\nthe price of the order is charged and credited, the speed in the games warns, and no price means no verdict")

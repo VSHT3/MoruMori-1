@@ -59,6 +59,9 @@ def dispatch(a):
         asked = re.search(r"--widths (\S+)", a.switches)
         if found := leanings.cuts({k: int(v) for k, v in (p.split("=") for p in asked[1].split(","))} if asked else {}):
             sys.exit("the engine would cut a constant at its bound:\n" + "\n".join(map(leanings.told, found)))
+        out, seats = ((re.search(rf"--{option} (\S+)", a.switches) or ["", ""])[1] for option in ("out-of-play", "seats"))
+        seats = leanings.seats_of(seats, [n for n in leanings.riders() if n not in out.split(",")])
+        print("\n".join(leanings.told_seat(n, *seat) for n, seat in seats.items()), file=sys.stderr)
     fields = {"name": a.name, "ref": a.ref if a.dry_run else pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     if a.flip:

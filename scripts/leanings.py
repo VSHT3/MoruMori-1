@@ -2,7 +2,7 @@
 """Where the best values of the search move as the nodes grow: a factorial of leanings.
 
   scripts/leanings.py run --engine target/tune/release/MoruMori-1 --out data/l.jsonl --sizes 25000:12,100000:6
-      [--cost-share 0.2] [--tilt 0.2] [--widths count=8,plies=2] [--out-of-play f_a] [--cpus 0-3] [--seed 1] [--pairs N]
+      [--cost-share 0.2] [--tilt 0.2] [--widths count=8,plies=2] [--out-of-play f_a] [--seats f_b=new:+0.8:0.4:SOURCE,f_c=deletion:-1.4:0.3:SOURCE] [--cpus 0-3] [--seed 1] [--pairs N]
   scripts/leanings.py costs RUN_ID|DIRECTORY ...      what a step costs, and nothing about directions
   scripts/leanings.py analyse RUN_ID|DIRECTORY ... [--bench 1276886] [--ends f_a=off]      directions, slopes, the best values for long games
   scripts/leanings.py power --sizes 25000:12,... --hours 280 [--cost-share 0.2]
@@ -46,8 +46,19 @@ What is read, set on 27 December 2026 before the first game:
   there are such products and costs it less than 0.1 where there are none; the products as read cost it 0.2 in both.
   A product decides nothing by itself.
 - Second, the slope of c over the doublings, with a Holm of its own.
-- Riders: rules f_* that ride along are read at the same sizes, with a Holm (5%) over the riders alone. One that
-  passes earns a match of its own; none goes into the set of the groups. Two are read beside groups too
+- The price in time. Games at fixed nodes do not charge a slower rule nor credit a faster one, so its price is taken
+  off, and for a faster rule added. It is measured in NORMAL builds and stands in the order (--seats) with its margin and
+  its source, in percent of time a node: + slower, - faster. The margin goes into that of the worth. A seat without
+  a price is neither a pass nor a miss. Files from before 28 December 2026 have the table PRICE instead; the reader says which it was.
+- The speed in the games stands beside it: each pair notes nodes and seconds of both sides, and what a rider or a group
+  changes in the time a node is fitted like the points. It is not the price. These builds read every constant and switch as they
+  run, so a rule taken out by its switch may save less here than once it is deleted, and a new one with much code of its
+  own looks cheaper (by 0.2% for most single switches, 0.7% at most: EXPERIMENTS.md, "Is the factorial's
+  speed column right?"). The reader warns where the two differ by more than both margins together.
+- Riders: rules f_* that ride along are read at the same sizes, less their price. The order says what each of them is, and its
+  line stands from then on (LINES, set on 27 December 2026 for the match of the 28th): a new rule has to be worth +1.5
+  and to be above its price at each size, a deletion 0.0. In the older files a Holm (5%) over the riders alone
+  decides. One that passes earns a match of its own; none goes into the set of the groups. Two are read beside groups too
   (RULE_AND_GROUP), from the pairs of costs, coarsely. A rider must not move the mean depth of the late looks: every
   group is read with each rider on for half of the sides, and that would look like a wrong place of the group. One
   does, knowingly (DECIDED_FIRST): the groups it leans on are read after it is decided, from c and their product with
@@ -75,6 +86,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import factorial  # noqa: E402
+from gha_match import speeds_in  # noqa: E402
 import spsa  # noqa: E402
 
 # Elo per point of wins - losses of a pair, near level.
@@ -123,7 +135,7 @@ LEANS_ON = {
 }
 BESIDE = {"margin": ("f_v_known_near", "f_v_known_near answers some tests itself; of the others 37 in 100 give the hash move a ply, not 40")}
 
-# What a rider costs in time, in Elo at 60+0.6: games at fixed nodes do not charge it, so it is taken off before the line.
+# For files whose order holds no prices, those from before 28 December 2026: what a rider costs in time, in Elo at 60+0.6, taken off before the line.
 # In percent, times what a percent of speed is worth (SPEED_ELO, measured on book v4; nobody has measured it on v5). Set
 # before any game of the long part: f_v_known_near by its speed on an idle machine (2.8 +/- 0.2 by instructions a node),
 # the others by instructions a node at 400,000 nodes. Those not named cost less than 0.6% or save some; f_dr_rows costs
@@ -274,8 +286,12 @@ class Pairs(factorial.Pairs):
                 "letters": (plus, minus), "plus": self.options(plus), "minus": self.options(minus)}
 
     def apply(self, point, wins, losses, draws, odd):
-        Path(f"{self.args.pgn}-{threading.current_thread().name}.pgn").unlink()
-        row = [point["k"], point["opening"], point["nodes"], point["kind"], *point["letters"], wins, losses, draws, odd]
+        # Nodes and seconds of both sides, over both games, as in factorial.py. Empty if both games were too short to time.
+        pgn = Path(f"{self.args.pgn}-{threading.current_thread().name}.pgn")
+        games = [plus + minus for _, (plus, minus) in speeds_in(pgn.read_text(), "plus")]
+        pgn.unlink()
+        speed = [round(sum(v), 3) for v in zip(*games)]
+        row = [point["k"], point["opening"], point["nodes"], point["kind"], *point["letters"], wins, losses, draws, odd, speed]
         with self.lock:
             self.out.write(json.dumps(row) + "\n")
             self.out.flush()
@@ -284,6 +300,33 @@ class Pairs(factorial.Pairs):
                 print("warning: " + line, file=sys.stderr, flush=True)
             if self.done % 50 == 0:
                 print(f"{self.done} pairs", flush=True)
+
+
+def riders():
+    """The switches of src/params.rs that are off today."""
+    return re.findall(r"^    (f_\w+) = 0, 0, 1;", (Path(__file__).resolve().parents[1] / "src" / "params.rs").read_text(), re.M)
+
+
+def seats_of(text, riders):
+    """{rule: [kind, percent, margin, source]}, or [kind] where no price is known, as the order says it. Every rule in play is named."""
+    seats = {}
+    for part in filter(None, text.split(",")):
+        found = re.fullmatch(r"(f_\w+)=(new|deletion)(?::([+-]\d+(?:\.\d+)?):(\d+(?:\.\d+)?):([\w.-]+))?", part)
+        if not found or found[1] in seats:
+            sys.exit(f"--seats: each rule once, f_a=new or f_a=deletion, and :PERCENT:MARGIN:SOURCE with the sign (+0.8 slower, -1.4 faster), not {part}")
+        seats[found[1]] = [found[2]] if found[3] is None else [found[2], float(found[3]), float(found[4]), found[5]]
+    if set(seats) != set(riders):
+        sys.exit(f"--seats: not in play {sorted(set(seats) - set(riders))}, in play and not named {sorted(set(riders) - set(seats))}")
+    return seats
+
+
+def told_seat(name, kind, percent=None, margin=0, source=""):
+    line = f"{name}: {kind}, passes from {LINES[kind]:+.1f} on"
+    if percent is None:
+        return line + ", NO PRICE: the reader will not judge it"
+    elo = percent * factorial.SPEED_ELO / 100
+    return line + (f", {abs(percent)}% +/- {margin} {'SLOWER' if percent > 0 else 'FASTER' if percent < 0 else 'slower or faster'} by {source}:"
+                   f" {abs(elo):.1f} Elo are {'taken off' if elo >= 0 else 'ADDED'}") + (" (a deletion that costs time?)" if kind == "deletion" and percent > 0 else "")
 
 
 def play_at(host, cpu, args, point, pgn, config, play=spsa.play):
@@ -311,6 +354,7 @@ def run(a):
         sys.exit(f"--rivals: f_a:f_b,f_c:f_d, rules of this engine, each once, not {a.rivals}")
     if not any(n.startswith("lean_") for n in names):
         sys.exit(f"{engine}: no groups lean_<name>")
+    seats = seats_of(a.seats, [n for n in names if n.startswith("f_")])
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
@@ -321,7 +365,7 @@ def run(a):
     out = open(a.out, "x")
     # The bench is the same for every commit whose rules are off, so the commit tells the engines apart.
     commit = subprocess.run(["git", "-C", str(spsa.ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    out.write(json.dumps(dict(leanings=1, commit=commit, names=names, seed=a.seed, sizes=args.sizes, cost_share=a.cost_share, tilt=a.tilt, widths=widths, rivals=rivals,
+    out.write(json.dumps(dict(leanings=1, commit=commit, names=names, seed=a.seed, sizes=args.sizes, cost_share=a.cost_share, tilt=a.tilt, widths=widths, rivals=rivals, seats=seats,
                               book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
     out.flush()
     print(f"{len(names)} groups, sizes {a.sizes}, {len(cpus)} workers", flush=True)
@@ -358,9 +402,9 @@ def read(sources, bench):
                 found = int(counted.read_text().split()[0]) if counted.exists() else None
                 if bench and found != bench:
                     sys.exit(f"{path}: bench {found}, not {bench}")
-                same = {k: head.get(k, []) for k in ("commit", "names", "widths", "rivals", "book")}
+                same = {k: head.get(k, []) for k in ("commit", "names", "widths", "rivals", "book", "seats")}
                 if (first := first or same) != same:
-                    sys.exit(f"{path}: another commit, other groups, widths or book than the files before (or other rivals)")
+                    sys.exit(f"{path}: another commit, other groups, widths, seats or book than the files before (or other rivals)")
                 if head["seed"] in seeds:
                     sys.exit(f"{path}: the pairs of seed {head['seed']} are already read from {seeds[head['seed']]}")
                 seeds[head["seed"]] = path
@@ -372,7 +416,7 @@ def read(sources, bench):
     print(f"{chains} chains, commit {first['commit'][:9] if first['commit'] else 'not told'}, book {first['book'][:16]}, widths {first['widths'] or 'all 4'}")
     hurt = [sum(was_cut(row, first["names"], first["widths"]) for row in rows) for rows in sizes.values()]
     print(f"pairs in which the engine cut a value at its bound: {sum(hurt)} of {sum(map(len, sizes.values()))}")
-    return first["names"], dict(sorted(sizes.items())), first["widths"]
+    return first["names"], dict(sorted(sizes.items())), first["widths"], first["seats"] or {}
 
 
 def fit(rows, names):
@@ -387,15 +431,25 @@ def fit(rows, names):
     y = PAIR_ELO * points
     if len(y) < 2 * x.shape[1]:
         sys.exit(f"{len(y)} pairs at {rows[0][2]} nodes are too few for {x.shape[1]} unknowns")
-    inv = np.linalg.pinv(x.T @ x, hermitian=True)
-    b = inv @ (x.T @ y)
-    half = (x * (y - x @ b)[:, None]) @ inv
-    cov = half.T @ half * len(y) / max(1, len(y) - x.shape[1])
+
+    def solve(x, y):
+        inv = np.linalg.pinv(x.T @ x, hermitian=True)
+        b = inv @ (x.T @ y)
+        half = (x * (y - x @ b)[:, None]) @ inv
+        return b, half.T @ half * len(y) / max(1, len(y) - x.shape[1])
+
+    b, cov = solve(x, y)
+    found = dict(b=b[:k], cov=cov[:k, :k], together=[(b[i], math.sqrt(cov[i, i])) for i in range(k, len(b))])
+    # How much more time a node the first side took, as a logarithm, fitted like the points.
+    timed = np.array([len(row) > 10 and len(row[10]) == 4 for row in rows])
+    if timed.sum() >= 2 * x.shape[1]:
+        n, s, n2, s2 = np.array([row[10] for row, has in zip(rows, timed) if has]).T
+        time, time_cov = solve(x[timed], np.log(s / n * n2 / s2))
+        found |= dict(time=time[:k], time_se=np.sqrt(np.diag(time_cov))[:k], timed=int(timed.sum()))
     # By the plain score of the side that leans to less, without a fit: a guard against a wrong sign.
     side = (plus - minus) / 2
     plain = (side * y[:, None]).sum(0) / (side ** 2).sum(0)
-    return dict(b=b[:k], cov=cov[:k, :k], together=[(b[i], math.sqrt(cov[i, i])) for i in range(k, len(b))], plain=plain, points=points, y=y,
-                odd=sum(bool(row[9]) for row in rows))
+    return dict(found, plain=plain, points=points, y=y, odd=sum(bool(row[9]) for row in rows))
 
 
 def holm(p):
@@ -416,7 +470,7 @@ def pooled(values, errors):
 
 
 def costs(a):
-    names, sizes, _ = read(a.sources, a.bench)
+    names, sizes, *_ = read(a.sources, a.bench)
     leans = [n for n in names if n.startswith("lean_")]
     fits = {n: fit(rows, names) for n, rows in sizes.items()}
     print("Cost of a step, both ways together, Elo; directions are not looked at here.\n")
@@ -440,7 +494,7 @@ def costs(a):
 
 def analyse(a):
     import numpy as np
-    names, sizes, widths = read(a.sources, a.bench)
+    names, sizes, widths, seats = read(a.sources, a.bench)
     k = len(names)
     leans = [i for i, n in enumerate(names) if n.startswith("lean_")]
     effort = np.array([is_effort(n) for n in names])
@@ -459,7 +513,7 @@ def analyse(a):
         size = (w * x ** 2).sum(0)
         return (w * x * values).sum(0) / size, 1 / np.sqrt(size)
 
-    long_games(names, effort, fits, widths, ends_of(a.ends))
+    long_games(names, effort, fits, widths, ends_of(a.ends), seats)
     several = len(fits) > 1
     if several:
         steep, steep_se = slope(b, var)
@@ -478,14 +532,14 @@ def analyse(a):
     total = np.array([f["b"][:k] @ effort for f in fits.values()])
     total_var = np.array([effort @ f["cov"][:k, :k] @ effort for f in fits.values()])
     text = "".join(f"{v:>+10.1f} +/-{1.96 * math.sqrt(e):>4.1f}" for v, e in zip(total, total_var))
-    if several:
+    if several and effort.any():
         s, se = slope(total[:, None], total_var[:, None])
         text += f"   slope {s[0]:+.2f} +/- {1.96 * se[0]:.2f}, z {s[0] / se[0]:+.1f}"
     print(f"\nAll {effort.sum()} groups of effort added up:{text}")
     print("\nWhat a step costs, mean of both ways, Elo:")
     for i, at in enumerate(leans):
         print(f"{names[at][5:]:<18}" + "".join(f"{f['b'][k + i]:>+10.1f} +/-{1.96 * math.sqrt(f['cov'][k + i, k + i]):>4.1f}" for f in fits.values()))
-    pick = np.array([is_effort(names[i]) for i in leans]) / effort.sum()
+    pick = np.array([is_effort(names[i]) for i in leans]) / max(1, effort.sum())
     print(f"{'mean of effort':<18}" + "".join(f"{pick @ f['b'][k:]:>+10.1f} +/-{1.96 * math.sqrt(pick @ f['cov'][k:, k:] @ pick):>4.1f}" for f in fits.values()))
 
 
@@ -501,6 +555,8 @@ LONG = 400000
 def shrink(x, se):
     """What the values have in common, x_i ~ N(m, T^2) with T of the greatest likelihood, taken into each."""
     import numpy as np
+    if not len(x):
+        return x, 0
     best = None
     for t in [0, *np.geomspace(0.1, 30, 60)]:
         w = 1 / (t * t + se * se)
@@ -551,6 +607,21 @@ def moved_values(moves, widths):
     return {name: (now, round(now + step)) for name, (now, step) in by.items()}
 
 
+# What a rider has to be worth, less its price in time, where the order says its kind (labels of the match of 28 December 2026).
+LINES = {"new": 1.5, "deletion": 0.0}
+
+
+def judged(kind, worth, by_size):
+    """The word of the reader for a rider of this kind. `by_size`: its worth at each long size, less the same price."""
+    if len(by_size) < 2:
+        return "not judged: one long size only"
+    if worth < LINES[kind]:
+        return "stays out"
+    if kind == "new" and min(by_size) <= 0:
+        return "stays out: not above its price at each size"
+    return "PASSES"
+
+
 def ends_of(text):
     """f_a=off,f_b=on as {f_a: -1, f_b: 1}."""
     out = {}
@@ -562,15 +633,24 @@ def ends_of(text):
     return out
 
 
-def long_games(names, effort, fits, widths, ends={}):
+def long_games(names, effort, fits, widths, ends={}, seats={}):
     import numpy as np
     k = len(names)
     at = [n for n in fits if n >= LONG]
     if not at:
         return
-    c = np.array([fits[n]["b"][:k] for n in at])
+    riders = np.array([n.startswith("f_") for n in names])
+    # The price in time: from the order, or for the older files from the table. Never both.
+    unit = factorial.SPEED_ELO / 100
+    price, price_se = np.zeros(k), np.zeros(k)
+    for i in np.flatnonzero(riders):
+        if len(seats.get(names[i], ())) > 1:
+            price[i], price_se[i] = unit * seats[names[i]][1], unit * seats[names[i]][2] / 1.96
+        elif not seats:
+            price[i] = PRICE.get(names[i], 0)
+    c = np.array([fits[n]["b"][:k] for n in at]) - price
     var = np.array([np.diag(fits[n]["cov"])[:k] for n in at])
-    mean, se = c.mean(0), np.sqrt(var.sum(0)) / len(at)
+    mean, se = c.mean(0), np.sqrt(var.sum(0) / len(at) ** 2 + price_se ** 2)
     # Rule and group: what the rule is worth more where the group leans to less effort, so c + v with it and c - v without.
     beside = [(i, j, mean[j], se[j], *(2 * x for x in pooled(*zip(*(f["together"][n] for f in fits.values())))))
               for n, (i, j) in enumerate(rules_of(names), len(pairs_of(names)))]
@@ -590,10 +670,6 @@ def long_games(names, effort, fits, widths, ends={}):
             sums.append((f"{names[i][5:]} {'and' if sign > 0 else 'less,'} {names[j][5:]} {'less' if sign > 0 else 'more'}", v, e))
     family = holm([*p[effort], *(two_sided(v.mean() / e) for _, v, e in sums)])
     p[effort] = family[:effort.sum()]
-    riders = np.array([n.startswith("f_") for n in names])
-    price = np.array([PRICE.get(n, 0) for n in names])
-    mean, z = mean - price, (mean - price) / se
-    p[riders] = [two_sided(v) for v in z[riders]]
     p[riders] = holm(p[riders])
     # What a step costs is taken over all sizes: it is known far worse than c.
     leans = [i for i, n in enumerate(names) if n.startswith("lean_")]
@@ -610,6 +686,27 @@ def long_games(names, effort, fits, widths, ends={}):
     passed = [p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1 for i in range(k)]
     move, gain, spread, alone = own_best(mean[those], se[those], *(np.array([d[i] for i in those]) for d in (cost, cost_se)),
                                          [(i, j, v) for i, j, *_, v in linked], [where[j] for j in after if not passed[j]])
+    if seats:
+        print(f"\nPrice in time: from the ORDER, measured in normal builds, at {unit:.2f} Elo a percent; its margin is in that of the worth, the sixth to which the Elo of a percent is known is not. The table PRICE is not used."
+              + "".join(f"\n  {told_seat(n, *seat)}" for n, seat in seats.items()))
+    elif riders.any():
+        there = [f"{names[i]} {price[i]:.1f}" for i in np.flatnonzero(price)]
+        print(f"\nPrice in time: from the table PRICE ({', '.join(there) or 'none of these riders is in it'}); the order of these files holds no prices."
+              " A rider that is not in the table is neither charged nor credited for its speed.")
+    if all("time" in fits[n] for n in at):
+        time, time_se = np.mean([fits[n]["time"] for n in at], 0), np.sqrt(sum(fits[n]["time_se"] ** 2 for n in at)) / len(at)
+        print(f"\nSPEED IN THESE GAMES, for information, not the price: time a node with it over without (groups: less effort over more), percent, + slower."
+              "\nPairs timed: " + ", ".join(f"{fits[n]['timed']:,} of {len(fits[n]['y']):,}" for n in at) + ". Groups are not charged for theirs. These builds read every constant and switch as they run; a deletion may save less here than it will."
+              f"\n{'':<18}" + "".join(f"{n:>17,}" for n in at) + f"{'mean':>17}{'price':>17}")
+        for i in [*np.flatnonzero(riders), *np.flatnonzero(~riders)]:
+            seat = seats.get(names[i], ())
+            off = len(seat) > 1 and abs(100 * time[i] - seat[1]) > math.hypot(196 * time_se[i], seat[2])
+            print(f"{names[i].removeprefix('lean_'):<18}" + "".join(f"{100 * fits[n]['time'][i]:>+9.2f} +/-{196 * fits[n]['time_se'][i]:>4.2f}" for n in at)
+                  + f"{100 * time[i]:>+9.2f} +/-{196 * time_se[i]:>4.2f}" + (f"{seat[1]:>+9.2f} +/-{seat[2]:>4.2f}" if len(seat) > 1 else "")
+                  + (f"  WARNING: the games say {abs(100 * time[i] - seat[1]):.1f}% {'slower' if 100 * time[i] > seat[1] else 'faster'} than the price, more than both margins:"
+                     f" by their speed it would be worth {mean[i] + price[i] - 100 * unit * time[i]:+.1f}" if off else ""))
+    elif seats:
+        print("\nSPEED IN THESE GAMES: too few pairs noted nodes and seconds, so nothing stands beside the prices.")
     print(f"\nLONG GAMES, the plain mean of {' and '.join(f'{n:,}' for n in at)} nodes: less effort over more, and each group's own best"
           f" (in steps, above zero: less effort; 'alone': without the products)\n{'group':<18}{'c':>16}{'z':>6}{'p':>6}{'cost':>16}{'alone':>9}{'best at':>9}{'promise':>9}")
     for j in np.argsort(-np.abs(z[those])):
@@ -636,12 +733,19 @@ def long_games(names, effort, fits, widths, ends={}):
             print(f"RULE AND GROUP: {names[i]} is worth {v:+.1f} +/- {1.96 * e:.1f} Elo more where {names[j][5:]} leans to less effort than on average, as much"
                   f" less where to more (all sizes); c of {names[j][5:]} is {was - v:+.1f} without the rule and {was + v:+.1f} with it, +/- {1.96 * math.hypot(was_se, e):.1f}")
         print(f"\nRIDERS, on over off in the company of half the others, the same sizes, less their price in time (the sizes one by one are without it); p corrected for {riders.sum()} riders"
-              f"\n{'rule':<18}{'worth':>16}{'z':>6}{'p':>6}{'price':>7}" + "".join(f"{n:>17,}" for n in fits))
+              f"\n{'rule':<18}" + (f"{'kind':<10}" if seats else "") + f"{'worth':>16}{'z':>6}{'p':>6}{'price':>7}" + "".join(f"{n:>17,}" for n in fits))
         for i in sorted(np.flatnonzero(riders), key=lambda i: -z[i]):
-            passes = p[i] < 0.05 and len({v > price[i] for v in c[:, i]}) == 1
-            print(f"{names[i]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{f'{price[i]:.1f}' if price[i] else '-':>7}"
-                  + "".join(f"{f['b'][i]:>+10.1f} +/-{1.96 * math.sqrt(f['cov'][i, i]):>3.1f}" for f in fits.values())
+            sizes = "".join(f"{f['b'][i]:>+10.1f} +/-{1.96 * math.sqrt(f['cov'][i, i]):>3.1f}" for f in fits.values())
+            if seats:
+                kind, *priced = seats[names[i]]
+                print(f"{names[i]:<18}{kind:<10}" + (f"{mean[i]:>+9.2f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{price[i]:>+7.1f}{sizes}  {judged(kind, mean[i], c[:, i])}" if priced
+                                                     else f"{'?':>9}{'-':>13}{'-':>6}{'none':>7}{sizes}  NO PRICE: neither a pass nor a miss"))
+                continue
+            passes = p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1
+            print(f"{names[i]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{f'{price[i]:.1f}' if price[i] else '-':>7}{sizes}"
                   + (f"  PASSES: {'better' if mean[i] > 0 else 'worse'} with it" if passes else ""))
+        if seats:
+            print(f"PASSES follows the lines set by the order, on `worth`: a new rule from {LINES['new']:+.1f} on and above its price at each of the sizes, a deletion from {LINES['deletion']:+.1f} on. p decides nothing here.")
     print(f"\nspread of the true c between the groups {spread:.1f} Elo; the set of all own bests promises {gain.sum():+.1f} Elo (tunes have kept 0.4 to 1 of theirs)")
     print("its values: " + ", ".join(f"{n} {a} -> {b}" for n, (a, b) in moved_values({names[i][5:]: m for i, m in zip(those, move)}, widths).items() if a != b))
 
@@ -726,6 +830,8 @@ def main():
     r.add_argument("--widths", default="", metavar="GROUP=QUARTERS,...", help="another step than 4 quarters for these groups")
     r.add_argument("--out-of-play", default="", help="groups or switches that stay as today, by commas")
     r.add_argument("--rivals", default="", metavar="f_a:f_b,...", help="rules that answer the same question: no side has two of them")
+    r.add_argument("--seats", default="", metavar="f_a=new:+0.8:0.4:SOURCE,f_b=deletion:-1.4:0.3:SOURCE,...",
+                   help="what each rule in play is, and how much time a node it costs (+) or saves (-) in normal builds: percent, margin, where it was measured")
     r.add_argument("--seed", default="1")
     r.add_argument("--cpus", help="as 0-3 (default: every CPU)")
     r.add_argument("--nice", type=int, default=10)

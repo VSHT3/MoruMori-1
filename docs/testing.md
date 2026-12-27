@@ -11,6 +11,7 @@ played twice, with colours reversed. `OPENINGS` picks the set:
 | `v1` | 4,096 positions after four random plies, the same from every build. The default of the other scripts. |
 | `v2` | Eight plies, filtered by a search. |
 | `v3` | As v2, but one side leads by 90 to 130 cp (10,000-node search), so fewer games end drawn. |
+| `v6` | One fixed file, `books/MoruMori-v6.epd`: level positions after twelve plies, eight of them played by the engine, neither side ahead by more than 12 cp (250,000-node search). Many draws, as on the rating lists. |
 | `frc` | One fixed file, `books/MoruMori-frc-v1.epd`, for Chess960: a drawn start and one random move of each side, neither side ahead by more than 60 cp (10,000-node search). |
 | a file | Any EPD file we generated (absolute, or relative to the repository root). |
 
@@ -32,6 +33,7 @@ again?").
 | v5 | A new question that stands alone: a match between two of our builds, a first factorial, a tune. A match can have at most 6,352 pairs; more would repeat openings and is refused. |
 | v4 | Anything that is added to, or set beside, games already played on v4: more games for a match, a later stage of a factorial, a gain to be compared with an earlier one. Also matches of more than 6,352 pairs (v4 has 8,192). |
 | v1 | Gauntlets against other engines: their history is on it. |
+| v6 | Half of the games of an exact rating (below), never a match between two of our builds. |
 
 ```
 OPENINGS=v5 scripts/sprt.sh NEW BASE                     # on this machine
@@ -152,6 +154,23 @@ with 4 threads count about 35 seconds a game and at most 250 pairs a shard
 scripts/gha_match.py dispatch --name vote-4t --new my-branch --base main \
     --new-bench NODES --base-bench NODES \
     --tc 10+0.1 --hash 128 --threads 4 --real-clock --shards 20 --pairs 100   # 4,000 games
+```
+
+### An exact rating
+
+`scripts/gha_gauntlet.py` plays a build against rated engines on the real
+clock. For a rating with a small error, one build plays alone, as the file we
+published, against the 18 engines of the set `exact`, with half of the pairs
+from v1 and half from v6; `scripts/rank.py` then puts all games into one fit
+that also holds the margins of the opponents' own ratings, and says which place
+on the list that is and how likely the build is ahead of each neighbour.
+
+```
+scripts/gha_gauntlet.py dispatch --name exact-1 --cand v0.3.3 --cand-bench 1276886 --release \
+    --ctrl - --set exact --books both --per-shard 7 --games 24 --shards 40 --seed 33
+    # 6,720 games, about three hours; the next run: the same with --first 3360
+scripts/rank.py lists            # the complete lists of today, into data/strength/ (outside git)
+scripts/rank.py RUN_ID [RUN_ID ...] [--list blitz|40/15|cegt|frc] [--slow RUN_ID]
 ```
 
 ### What a node costs

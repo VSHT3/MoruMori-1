@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints the path of the opening book for the match scripts, making it first
 # if needed. OPENINGS picks it: v1 (default here), v2, v3, v4 (default of
-# scripts/sprt.sh), v5, frc (Chess960), or the path of an EPD
+# scripts/sprt.sh), v5, v6 (level), frc (Chess960), or the path of an EPD
 # file we generated (absolute, or relative to the repository root), so that
 # every test can play one fixed book.
 set -euo pipefail
@@ -29,6 +29,16 @@ case "${OPENINGS:-v1}" in
     # (EXPERIMENTS.md, "Do v4's openings far from level tell less again?").
     # Made 2026-12-24. Not a default: Elo on v4 and on v5 are not one measure.
     printf '%s\n' "$PWD/books/MoruMori-v5.epd"
+    exit 0
+    ;;
+  v6)
+    # Level and calm, as the rating lists' openings are, for the rating of a
+    # build beside other engines and for nothing else: two of our own builds
+    # draw too much here. Four random plies, eight of our own at 40,000 nodes,
+    # kept if neither side leads by more than 12 cp after a 250,000-node
+    # search. Made 2026-12-27 with scripts/even_book.py and the published
+    # 0.3.3, bench 1276886. 4,096 lines.
+    printf '%s\n' "$PWD/books/MoruMori-v6.epd"
     exit 0
     ;;
   frc)
@@ -62,7 +72,7 @@ case "${OPENINGS:-v1}" in
   *)
     book=$OPENINGS
     [[ -f $book && -r $book && -s $book ]] || {
-      echo "OPENINGS must be v1, v2, v3, v4, v5, frc or a readable nonempty EPD file: $book" >&2
+      echo "OPENINGS must be v1, v2, v3, v4, v5, v6, frc or a readable nonempty EPD file: $book" >&2
       exit 2
     }
     [[ $book == /* ]] || book="$PWD/$book"

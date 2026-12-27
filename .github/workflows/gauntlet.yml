@@ -35,11 +35,11 @@ on:
         required: true
         default: "1094977"
       set:
-        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto), top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax), peers (Quanticade, pawnocchio, Hobbes, Stormphrax, Igel, Incipit, Berserk, Halogen) or quanticade (Phoenix 4.0)"
+        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto), top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax), peers (Quanticade, pawnocchio, Hobbes, Stormphrax, Igel, Incipit, Berserk, Halogen), quanticade (Phoenix 4.0), exact (18 from the top of the Blitz list) or frc (four of the Chess960 list)"
         required: true
         default: top
         type: choice
-        options: [top, a, peers, quanticade]
+        options: [top, a, peers, quanticade, exact, frc]
       tc:
         description: Real clock, seconds+increment
         required: true
@@ -53,7 +53,7 @@ on:
         required: false
         default: "1"
       games:
-        description: Games per (build, opponent) per shard; 2 more than a multiple of 4
+        description: Games per (build, opponent) per shard; 2 more than a multiple of 4, for one build alone any even number, with two books a multiple of 4
         required: true
         default: "18"
       shards:
@@ -64,6 +64,24 @@ on:
         description: Opening shuffle seed (empty = the run id)
         required: false
         default: ""
+      books:
+        description: Openings - v1, both (v1 and the level v6 in turns) or frc (Chess960)
+        required: false
+        default: v1
+        type: choice
+        options: [v1, both, frc]
+      per_shard:
+        description: Opponents per shard, 0 = the whole set
+        required: false
+        default: "0"
+      first:
+        description: Openings of the shuffled book to leave out (an earlier run with this seed played them)
+        required: false
+        default: "0"
+      release:
+        description: Tag of our published file to play as the candidate, or - for a build of cand_ref
+        required: false
+        default: "-"
 permissions:
   contents: read
 defaults:
@@ -73,6 +91,7 @@ defaults:
 env:
   # Incipit's one binary would take AVX-512 by itself; the opponents play AVX2.
   INCIPIT_ISA: avx2
+  GAIA_SIMD: avx2
   FASTCHESS_TAG: v1.8.3-alpha
   FASTCHESS_SHA256: 7ab4879eda78de88f210d87c04c65f9ea274d20e18d4f1745c6a3ddd8ef35d7e
 jobs:
@@ -100,12 +119,28 @@ jobs:
           CTRL_NET: ${{ inputs.ctrl_net }}
           CAND_BENCH: ${{ inputs.cand_bench }}
           CTRL_BENCH: ${{ inputs.ctrl_bench }}
+          CTRL_REF: ${{ inputs.ctrl_ref }}
+          BOOKS: ${{ inputs.books }}
+          PER_SHARD: ${{ inputs.per_shard }}
+          FIRST: ${{ inputs.first }}
+          RELEASE: ${{ inputs.release }}
+          SEED: ${{ inputs.seed }}
         run: |
+          [[ $SEED =~ ^[0-9]*$ ]] || { echo "seed must be a number"; exit 1; }
           [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 256 ]] || { echo "shards must be 1..256"; exit 1; }
           # fastchess gives each pairing the next of the first games/2
           # openings; an odd number of them lets cand and ctrl each play
           # every one once (scripts/gha_gauntlet.py).
-          [[ $GAMES =~ ^[1-9][0-9]*$ ]] && (( GAMES % 4 == 2 )) || { echo "games must be 2, 6, 10, 14, ..."; exit 1; }
+          [[ $GAMES =~ ^[1-9][0-9]*$ && $PER_SHARD =~ ^[0-9]+$ && $FIRST =~ ^[0-9]+$ ]] || { echo "games, per_shard and first must be numbers"; exit 1; }
+          if [[ $CTRL_REF != - ]]; then
+            (( GAMES % 4 == 2 )) || { echo "games must be 2, 6, 10, 14, ..."; exit 1; }
+            [[ $BOOKS == v1 && $PER_SHARD == 0 && $RELEASE == - ]] || { echo "books, per_shard and release are for one build alone"; exit 1; }
+          elif [[ $BOOKS == both ]]; then
+            (( GAMES % 4 == 0 && FIRST % 2 == 0 )) || { echo "with two books games must be a multiple of 4 and first even"; exit 1; }
+          else
+            (( GAMES % 2 == 0 )) || { echo "games must be even"; exit 1; }
+          fi
+          [[ $RELEASE =~ ^(-|v[0-9.]+)$ && ( $RELEASE == - || $CAND_NET == - ) ]] || { echo "release must be - or a tag, with its own network"; exit 1; }
           [[ $CAND_BENCH =~ ^[0-9]+$ && $CTRL_BENCH =~ ^[0-9]+$ ]] || { echo "benches must be node counts"; exit 1; }
           [[ $TC =~ ^[0-9.]+\+[0-9.]+$ ]] || { echo "tc must be seconds+increment"; exit 1; }
           [[ $OVERHEAD =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "overhead must be a percentage"; exit 1; }
@@ -113,8 +148,10 @@ jobs:
           for net in "$CAND_NET" "$CTRL_NET"; do
             [[ $net == - || $net == https://* ]] || { echo "nets must be - or an https URL: $net"; exit 1; }
           done
-          if (( SHARDS * GAMES / 2 > 4096 )); then
-            echo "::warning::$((SHARDS * GAMES / 2)) openings > 4096 lines of the v1 book: openings repeat"
+          openings=$(( FIRST + SHARDS * GAMES / 2 * (PER_SHARD > 0 ? PER_SHARD : 1) ))
+          case $BOOKS in v1) lines=4096 ;; *) lines=8192 ;; esac
+          if (( openings > lines )); then
+            echo "::warning::$openings openings > $lines lines of the book: openings repeat"
           fi
           echo "shards=$(seq -s, 0 $((SHARDS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
           echo "engines=$(python3 scripts/gha_gauntlet.py engines --set "$SET")" >> "$GITHUB_OUTPUT"
@@ -145,6 +182,10 @@ jobs:
       - name: Check bench
         run: |
           sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1
+          # Gaia carries a board with sounds.
+          if ldd ~/opp/engine 2>/dev/null | grep -q 'libasound.so.2 => not found'; then
+            sudo apt-get -q update && sudo apt-get -q install -y libasound2t64
+          fi
           python3 scripts/gha_gauntlet.py check "${{ matrix.engine.name }}" ~/opp --threads "${{ inputs.threads }}"
       - uses: actions/upload-artifact@v7
         with:
@@ -177,14 +218,19 @@ jobs:
       CTRL_NET: ${{ inputs.ctrl_net }}
       CAND_BENCH: ${{ inputs.cand_bench }}
       CTRL_BENCH: ${{ inputs.ctrl_bench }}
-      ENGINES: ${{ needs.plan.outputs.engines }}
+      BOOKS: ${{ inputs.books }}
+      PER_SHARD: ${{ inputs.per_shard }}
+      FIRST: ${{ inputs.first }}
+      RELEASE: ${{ inputs.release }}
       OUT: ${{ github.workspace }}/out
     steps:
       - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           path: lane
-          sparse-checkout: scripts/gha_gauntlet.py
+          sparse-checkout: |
+            scripts/gha_gauntlet.py
+            books/MoruMori-v6.epd
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -220,9 +266,15 @@ jobs:
           echo "$FASTCHESS_SHA256  $RUNNER_TEMP/fastchess.tar" | sha256sum -c -
           mkdir -p ~/fastchess
           tar -xf "$RUNNER_TEMP/fastchess.tar" -C ~/fastchess --strip-components=1 fastchess-linux-x86-64/fastchess
+      - name: This shard's opponents
+        id: share
+        run: |
+          ENGINES=$(python3 lane/scripts/gha_gauntlet.py share --set "$SET" --shard "$SHARD" --per-shard "$PER_SHARD" --games "$GAMES" --first "$FIRST")
+          echo "ENGINES=$ENGINES" | tee -a "$GITHUB_ENV"
+          echo "pattern=$(jq -r 'map(.name) | if length > 1 then "engine-{" + join(",") + "}" else "engine-" + .[0] end' <<<"$ENGINES")" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         with:
-          pattern: engine-*
+          pattern: ${{ steps.share.outputs.pattern }}
           path: opp
       - name: Opponents and networks
         run: |
@@ -231,6 +283,13 @@ jobs:
             mv opp one; mkdir opp; mv one "opp/engine-$(jq -r '.[0].name' <<<"$ENGINES")"
           fi
           chmod +x opp/*/engine
+          for name in $(jq -r '.[].name' <<<"$ENGINES"); do
+            [[ -x opp/engine-$name/engine ]] || { echo "::error::$name is missing"; exit 1; }
+          done
+          # Gaia carries a board with sounds.
+          if ldd opp/*/engine 2>/dev/null | grep -q 'libasound.so.2 => not found'; then
+            sudo apt-get -q update && sudo apt-get -q install -y libasound2t64
+          fi
           for side in $SIDES; do
             var=${side^^}_NET; url=${!var}
             if [[ $url != - ]]; then
@@ -244,7 +303,12 @@ jobs:
         run: |
           # Native CPU: the builds run on this runner only. From inside each
           # checkout, so that cargo reads its .cargo/config.toml.
+          # A published file (release) is downloaded instead.
           for side in $SIDES; do
+            if [[ $RELEASE != - ]]; then
+              python3 lane/scripts/gha_gauntlet.py ours "$RELEASE" "$side/target/release"
+              continue
+            fi
             var=${side^^}_BUNDLE
             (cd $side && MORUMORI_BUNDLE=${!var:-} cargo build --release --locked)
           done
@@ -259,13 +323,19 @@ jobs:
       - name: Games
         run: |
           # The v1 book is the same file from every build.
-          BOOK=$(cd "${SIDES##* }" && OPENINGS=v1 bash scripts/openings.sh "$PWD/target/release/MoruMori-1")
-          ROUNDS=$(( GAMES / 2 ))
-          START=$(( SHARD * ROUNDS + 1 ))
+          book() { (cd "${SIDES##* }" && OPENINGS=$1 bash scripts/openings.sh "$PWD/target/release/MoruMori-1"); }
+          ORDER=random; VARIANT=()
+          case $BOOKS in
+            v1) BOOK=$(book v1) ;;
+            frc) BOOK=$(book frc); VARIANT=(-variant fischerandom) ;;
+            both)
+              BOOK=$PWD/v1-and-v6.epd; ORDER=sequential
+              python3 lane/scripts/gha_gauntlet.py both "$SEED" "$(book v1)" lane/books/MoruMori-v6.epd > "$BOOK" ;;
+          esac
           # One CPU stays free where it can. An engine that thinks has all
           # its threads, and nobody ponders, so a game needs THREADS CPUs.
           CONC=$(( (NPROC - 1) / THREADS )); (( CONC > 0 )) || CONC=1
-          echo "book $BOOK ($(grep -c . "$BOOK") lines), openings $START..$(( START + ROUNDS - 1 )) of seed $SEED, $CONC at a time, $THREADS thread(s) each"
+          echo "book $BOOK ($(grep -c . "$BOOK") lines), seed $SEED, $CONC at a time, $THREADS thread(s) each"
           per_opp='{}'
           # At 100 this prints nothing and every engine keeps its own.
           reserve() { python3 lane/scripts/gha_gauntlet.py overhead "$1" "$OVERHEAD"; }
@@ -275,8 +345,10 @@ jobs:
             OURS+=(-engine cmd=$PWD/$side/target/release/MoruMori-1 name=$side "${OPT[@]}")
             told+=", $side ${OPT[*]:-its own}"
           done
-          for name in $(jq -r '.[].name' <<<"$ENGINES"); do
+          while read -r name games START; do
+            ROUNDS=$(( games / 2 ))
             t=$(date +%s)
+            echo "$name: openings $START..$(( START + ROUNDS - 1 ))"
             mapfile -t OPP_OPT < <(reserve "opp/engine-$name/engine")
             echo "move overhead: $name ${OPP_OPT[*]:-its own}$told"
             # One gauntlet per opponent: it meets cand and ctrl (if there is
@@ -285,25 +357,26 @@ jobs:
               -engine cmd=$PWD/opp/engine-$name/engine dir=$PWD/opp/engine-$name name=$name "${OPP_OPT[@]}" \
               "${OURS[@]}" \
               -each tc=$TC option.Hash=64 option.Threads=$THREADS \
-              -openings file=$BOOK format=epd order=random start=$START -srand $SEED \
+              -openings file=$BOOK format=epd order=$ORDER start=$START -srand $SEED "${VARIANT[@]}" \
               -games 2 -rounds $ROUNDS -repeat \
               -event "MoruMori-1 gauntlet $NAME $TC shard $SHARD/$SHARDS cand=$CAND_REF ctrl=$CTRL_REF" \
               -pgnout file=$OUT/$name.pgn \
-              -concurrency $CONC -recover -ratinginterval 0 2>&1 | tee "$OUT/$name.log"
+              -concurrency $CONC -recover -ratinginterval 0 2>&1 </dev/null | tee "$OUT/$name.log"
             per_opp=$(jq -c --arg k "$name" --argjson v $(( $(date +%s) - t )) '.[$k] = $v' <<<"$per_opp")
-          done
+          done < <(jq -r '.[] | "\(.name) \(.games) \(.start)"' <<<"$ENGINES")
           T3=$(date +%s)
           CTRL=null
           [[ $CTRL_REF == - ]] || CTRL=$(jq -n --arg ref "$CTRL_REF" --arg sha "$(git -C ctrl rev-parse HEAD)" --arg net "$CTRL_NET" \
             --argjson bench "$CTRL_BENCH" '{ref: $ref, sha: $sha, net: $net, bench: $bench}')
           jq -n --arg name "$NAME" --argjson run_id "$GITHUB_RUN_ID" --argjson shard "$SHARD" --argjson shards "$SHARDS" \
-            --arg set "$SET" --arg tc "$TC" --argjson overhead "$OVERHEAD" --argjson games "$GAMES" --arg seed "$SEED" --argjson start "$START" \
+            --arg set "$SET" --arg tc "$TC" --argjson overhead "$OVERHEAD" --argjson games "$GAMES" --arg seed "$SEED" --argjson start "$(jq '.[0].start' <<<"$ENGINES")" \
+            --arg books "$BOOKS" --arg release "$RELEASE" \
             --arg book "$(basename "$BOOK")" --arg book_sha256 "$(sha256sum "$BOOK" | cut -d' ' -f1)" \
             --arg cpu "$CPU" --argjson nproc "$NPROC" --argjson concurrency "$CONC" --argjson threads "$THREADS" --argjson ctrl "$CTRL" \
             --arg cand_ref "$CAND_REF" --arg cand_sha "$(git -C cand rev-parse HEAD)" --arg cand_net "$CAND_NET" --argjson cand_bench "$CAND_BENCH" \
             --argjson setup $((T1 - T0)) --argjson build $((T2 - T1)) --argjson games_s $((T3 - T2)) --argjson per_opp "$per_opp" \
             '{name: $name, run_id: $run_id, shard: $shard, shards: $shards, set: $set, tc: $tc, overhead: $overhead, games: $games, seed: $seed,
-              opening_start: $start, book: $book, book_sha256: $book_sha256, cpu: $cpu, nproc: $nproc, concurrency: $concurrency, threads: $threads,
+              opening_start: $start, books: $books, release: $release, book: $book, book_sha256: $book_sha256, cpu: $cpu, nproc: $nproc, concurrency: $concurrency, threads: $threads,
               cand: {ref: $cand_ref, sha: $cand_sha, net: $cand_net, bench: $cand_bench},
               ctrl: $ctrl,
               seconds: {setup: $setup, build: $build, games: $games_s, per_opponent: $per_opp}}' > "$RUNNER_TEMP/meta.json"

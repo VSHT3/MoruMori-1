@@ -3,8 +3,8 @@
 
   scripts/gha_gauntlet.py dispatch --name NAME --cand REF --cand-bench N \
       [--cand-net URL|FILE|-] [--ctrl v0.2.7] [--ctrl-bench 1094977] \
-      [--ctrl-net -] [--set a|top|peers|quanticade] [--tc 60+0.6] [--overhead 100] [--threads 1] \
-      [--games 18] [--shards 20]
+      [--ctrl-net -] [--set a|top|peers|quanticade|exact|frc] [--tc 60+0.6] [--overhead 100] [--threads 1] \
+      [--books v1|both|frc] [--release] [--per-shard K] [--first N] [--games 18] [--shards 20]
   scripts/gha_gauntlet.py combine RUN_ID [RUN_ID ...]
 
 Two of our builds, the candidate and a control, play the same openings
@@ -36,6 +36,20 @@ them (`cores`).
 earlier run it plays that run's openings again: so one build at one and at
 four threads.
 
+For an exact rating of one build (`--ctrl -`; scripts/rank.py reads the games):
+
+--release plays the file we published for the tag --cand instead of a build
+of the runner's own: profile-guided and for AVX2, as the opponents are.
+
+--books both plays half of the pairs from v1 and half from the level book v6,
+in turns; frc plays Chess960 from its book. Every pairing of a run then has
+openings of its own, and --first N leaves out those that an earlier run with
+the same --seed has used.
+
+--per-shard K gives each runner K of the set's opponents instead of all, with
+K times shards a multiple of the set's places; an opponent that stands in the
+set three times gets three times the games.
+
 The opponents are the authors' official linux x86-64 release binaries
 (the AVX2 / x86-64-v3 asset), or, where a release has none, a build at the
 tag from the authors' source with their official network; each one's
@@ -50,6 +64,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -81,7 +96,9 @@ def source(repo, tag, commit):
 # scripts/gauntlet.sh and EXPERIMENTS.md ("Second gauntlet set") record
 # them, except RubiChess: `bench` prints the 5273886 of the authors' release
 # commit ("Bench: 5273886"), not the 8774718 noted for our build, and
-# the set `peers`, which is recorded here. None: that version is not on the list.
+# the sets `peers` and `exact`, which are recorded here. The five of `top` have
+# the ratings of the Blitz list of 2026-12-25 and the 40/15 list of 2026-12-24.
+# None: that version is not on the list.
 ENGINES = {
     "RubiChess-20240817": (3693, 3567, 5273886, "official release zip, linux x86-64-avx2 binary and its net", GET + """
 get https://github.com/Matthies/RubiChess/releases/download/20240817/RubiChess-20240817.zip 03f613173cdd34998d8a01e972d8348791d11369c1506e96cc33467a1666bf86 r.zip
@@ -107,16 +124,16 @@ rm -rf src build.log
     "Koivisto-9.0": (3632, 3522, 4380745, "official release binary Koivisto_9.0-linux-avx2-pgo", GET + release(
         "https://github.com/Luecx/Koivisto/releases/download/v9.0/Koivisto_9.0-linux-avx2-pgo",
         "1c28f937c0dae37e7f3834f8d0ce318d77da33bf2d392b23597c4b4b67e99b36")),
-    "PlentyChess-8.0.0": (3773, 3617, 3939470, "official release binary PlentyChess-8.0.0-linux-avx2", GET + release(
+    "PlentyChess-8.0.0": (3773, 3616, 3939470, "official release binary PlentyChess-8.0.0-linux-avx2", GET + release(
         "https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-avx2",
         "bd3e811ee696cb602d716c48601b3298dd1944624d71ed6f1e1db86c0f0980ee")),
-    "Reckless-0.9.0": (3769, 3621, 3652336, "official release binary reckless-linux-avx2", GET + release(
+    "Reckless-0.9.0": (3770, 3620, 3652336, "official release binary reckless-linux-avx2", GET + release(
         "https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-linux-avx2",
         "09ba1634faaffec55d237a7efecfb27d5152f6f1400f24dd63af9bde00a054f6")),
-    "Viridithas-20.0.0": (3751, 3610, 3749873, "official release binary viridithas-20-linux-x86-64-v3", GET + release(
+    "Viridithas-20.0.0": (3751, 3609, 3749873, "official release binary viridithas-20-linux-x86-64-v3", GET + release(
         "https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-linux-x86-64-v3",
         "eb53de2fde546f3ba294407e3e8986dc3859bb1818f2ef4cf2fd85d077779973")),
-    "Obsidian-16.0": (3749, 3605, 3125283, "built from gab8192/Obsidian v16.0 (release has Windows binaries only), its PGO build=avx2, net net87perm from Obsidian-nets", GET + source("gab8192/Obsidian", "v16.0", "2838ce52c1a3f997cb1175b360cd8c6b2ae6791c") + """
+    "Obsidian-16.0": (3749, 3604, 3125283, "built from gab8192/Obsidian v16.0 (release has Windows binaries only), its PGO build=avx2, net net87perm from Obsidian-nets", GET + source("gab8192/Obsidian", "v16.0", "2838ce52c1a3f997cb1175b360cd8c6b2ae6791c") + """
 get https://github.com/gab8192/Obsidian-nets/releases/download/nets/net87perm.bin 26cc34cc2f8df06d2c0c0cc0c2fade6cd354326c5c73e363fa6284d3e3362b16 src/net87perm.bin
 make -C src build=avx2 EVALFILE=net87perm.bin >build.log 2>&1 || { tail -50 build.log; exit 1; }
 mv src/Obsidian engine
@@ -125,10 +142,10 @@ rm -rf src build.log
     "Stormphrax-8.0.0": (3747, 3607, 5933306, "official release binary stormphrax-8.0.0-avx2-bmi2", GET + release(
         "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2",
         "01aa7cfa6135a5ddd24ad80a85945b0b1c310d7f1f3fb41e3bea4951f38ef8f7")),
-    # The engines of `peers`: Blitz list of 2026-12-22, 40/15 list of
+    # The engines of `peers`: Blitz list of 2026-12-25, 40/15 list of
     # 2026-12-24, one CPU. Margins on the Blitz list, with its games:
-    # Quanticade 15 (1,000), pawnocchio 10 (3,704), Hobbes 12 (1,714),
-    # Stormphrax 10 (3,328), Igel 17 (757), Incipit 12 (1,825), Berserk 9
+    # Quanticade 15 (1,048), pawnocchio 10 (3,754), Hobbes 12 (1,764),
+    # Stormphrax 10 (3,328), Igel 15 (1,055), Incipit 12 (1,825), Berserk 9
     # (4,038), Halogen 8 (8,119). The benches are those of the authors' tagged
     # commits, but for Quanticade's, which depends on the compiler: clang gives
     # 9250715, as the authors' release binary (Windows, bmi2) does; gcc fuses
@@ -145,7 +162,7 @@ rm -rf src build.log
     "Hobbes-4.0": (3759, 3610, 1491378, "official release binary hobbes-linux-avx2", GET + release(
         "https://github.com/kelseyde/hobbes-chess-engine/releases/download/4.0/hobbes-linux-avx2",
         "d558de76f1487863d21528d84a1fed8fe4462b44da726bda90415cd46ee8cdde")),
-    "Igel-3.9.0": (3744, 3602, 2247685, "built from vshcherbyna/igel 3.9.0 (release has Windows binaries only), its clang PGO build for x86-64-v3, net 820573bc from its release 0.8", GET + LLVM + source("vshcherbyna/igel", "3.9.0", "50147bd7fda666db8f8e474edeff8c07878f7153") + """
+    "Igel-3.9.0": (3748, 3602, 2247685, "built from vshcherbyna/igel 3.9.0 (release has Windows binaries only), its clang PGO build for x86-64-v3, net 820573bc from its release 0.8", GET + LLVM + source("vshcherbyna/igel", "3.9.0", "50147bd7fda666db8f8e474edeff8c07878f7153") + """
 mkdir src/src/weights
 get https://github.com/vshcherbyna/igel/releases/download/0.8/820573bc.universal 820573bc46b4614f79470de0f15432d1d5ca3e3e9078d3b2964654e02becdc59 src/src/weights/820573bc.universal
 sed -i 's/-march=native/-march=x86-64-v3/' src/src/makefile
@@ -156,7 +173,7 @@ rm -rf src build.log
     "Incipit-0.6.0": (3743, None, 3358633, "official release binary incipit-v0.6.0-linux-x86-64 (held to its AVX2 code by INCIPIT_ISA in the workflow); not on the 40/15 list", GET + release(
         "https://github.com/adamtwiss/incipit/releases/download/v0.6.0/incipit-v0.6.0-linux-x86-64",
         "11be35e929ab09411cd19b096c55f621c18ed434c9412a77fae977972e3c0c74")),
-    "Berserk-14": (3742, 3600, 2811728, "built from jhonnold/berserk 14 (release has Windows binaries only), its clang PGO build avx2-pext, net berserk-9b84c340af7e from berserk-networks", GET + LLVM + source("jhonnold/berserk", "14", "8ae895a6151695be4a50d4fb65b0c131659c513a") + """
+    "Berserk-14": (3743, 3600, 2811728, "built from jhonnold/berserk 14 (release has Windows binaries only), its clang PGO build avx2-pext, net berserk-9b84c340af7e from berserk-networks", GET + LLVM + source("jhonnold/berserk", "14", "8ae895a6151695be4a50d4fb65b0c131659c513a") + """
 get https://github.com/jhonnold/berserk-networks/releases/download/networks/berserk-9b84c340af7e.nn 9b84c340af7e45f6e07f0046235ccb327f4ae0840c8ee2c4b97b99121e5c5084 src/src/berserk-9b84c340af7e.nn
 make -C src/src pgo ARCH=avx2-pext >build.log 2>&1 || { tail -50 build.log; exit 1; }
 mv src/src/berserk engine
@@ -165,6 +182,56 @@ rm -rf src build.log
     "Halogen-16.0.0": (3723, 3592, 4323379, "official release binary Halogen-16.0.0-linux-x86_64-avx2-pext", GET + release(
         "https://github.com/KierenP/Halogen/releases/download/v16/Halogen-16.0.0-linux-x86_64-avx2-pext",
         "07e680ffc3a0e7c8f184dfb221e3c7da1a577f6cd3b08e5474be3c4896925e53")),
+    # The top of the list, for `exact`: the same two lists, one CPU. Margins on
+    # the Blitz list, with its games: Stockfish 9 (4,625), Triumviratus 12
+    # (1,822), Gaia 20 (523), Coda 11 (2,406), Cinder 11 (2,828), Integral 10
+    # (3,266), Alexandria 12 (1,817). All play AVX2 code (Gaia by GAIA_SIMD in
+    # the workflow), but for Coda, which has AVX-512 kernels for the network
+    # and no switch for them. The benches of Stockfish, Coda, Integral and
+    # Alexandria are those of the tagged commits, Triumviratus's that of its
+    # release notes; Gaia's is what the release binary prints, and Cinder has
+    # none: the nodes of a search to depth 16 (PROBES).
+    "Stockfish-19": (3793, 3628, 2497913, "built from official-stockfish/Stockfish sf_19 (its release binary picks AVX-512 by itself), profile-build x86-64-bmi2, net nn-1a298aa575a0 from tests.stockfishchess.org", GET + source("official-stockfish/Stockfish", "sf_19", "edb0d9db6731067ec50ce619ff372b463bc4dd5d") + """
+get https://tests.stockfishchess.org/api/nn/nn-1a298aa575a0.nnue 1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2 src/src/nn-1a298aa575a0.nnue
+make -C src/src -j"$(nproc)" profile-build ARCH=x86-64-bmi2 COMP=gcc >build.log 2>&1 || { tail -50 build.log; exit 1; }
+mv src/src/stockfish engine
+rm -rf src build.log
+"""),
+    "Triumviratus-8.0": (3787, 3629, 137419, "official release binary Triumviratus_8.0_linux_avx2", GET + release(
+        "https://github.com/Tors3/Triumviratus/releases/download/v8.0/Triumviratus_8.0_linux_avx2",
+        "ecf91f514f72865f077cb505fedb135c012b49ecb22db5720d51b3cc2ae7849e")),
+    "Gaia-4.4.3": (3780, 3620, 7957510, "official release binary gaiachess-linux-universal (held to its AVX2 code by GAIA_SIMD in the workflow)", GET + release(
+        "https://github.com/jromang/gaiachess/releases/download/v4.4.3/gaiachess-linux-universal",
+        "8c0cec811a8f880e1ef763f42911c2bdf5d21b9a94378e35730dff1ae1615509")),
+    "Coda-0.9.4": (3769, 3612, 2303278, "official release binary coda-0.9.4-linux-x86-64-v3", GET + release(
+        "https://github.com/adamtwiss/coda/releases/download/v0.9.4/coda-0.9.4-linux-x86-64-v3",
+        "5919dbf153abfa7cb9f728f242723f3e7c218c35bc04e1b53bd02fceb121e5b8")),
+    "Cinder-0.6.1": (3763, 3607, 241664, "official release binary cinder-v0.6.1-linux-avx2", GET + release(
+        "https://github.com/brunocodutra/cinder/releases/download/v0.6.1/cinder-v0.6.1-linux-avx2",
+        "16b7c6ca425a64027d036e3109e9e3d2f93bfe1568e95b523fd3d1fd3e602869")),
+    "Integral-8": (3755, 3610, 2276423, "built from aronpetko/integral v8 (release has Windows binaries only), its avx2_bmi2 build, net haxorus from integral-networks", GET + source("aronpetko/integral", "v8", "cc1321bfb553c2f7c1b70958b7e2f9464b49ab96") + """
+get https://github.com/aronpetko/integral-networks/releases/download/haxorus/haxorus.nnue bf11ca1a4c8d27d86419a4c64d84a553d7a8023f5528de1788df35e8ecc067f2 src/haxorus.nnue
+make -C src avx2_bmi2 >build.log 2>&1 || { tail -50 build.log; exit 1; }
+mv src/integral engine
+rm -rf src build.log
+"""),
+    "Alexandria-9.1.0": (3754, 3606, 7415803, "built from PGG106/Alexandria v9.1.0 (release has Windows binaries only), its x86-64-bmi2 build, net net10 from Alexandria-networks, whose hash the source names", GET + source("PGG106/Alexandria", "v9.1.0", "f49c4c2d081988ca36ac18378a42250f7601fcb0") + """
+get https://github.com/PGG106/Alexandria-networks/releases/download/net10/nn.net c7a2b6ca795818ee563a9d5b99ce194fbbdfabbe601eaeefe03a4f5fb4571486 src/nn.net
+make -C src build=x86-64-bmi2 EVALFILE=nn.net >build.log 2>&1 || { tail -50 build.log; exit 1; }
+mv src/Alexandria engine
+rm -rf src build.log
+"""),
+}
+# Engines whose node count does not come from `engine bench`: what to tell
+# them over UCI instead, and the word that begins the last line of the answer.
+PROBES = {
+    "Triumviratus-8.0": ("bench", "Nodes searched"),
+    "Cinder-0.6.1": ("ucinewgame\nposition startpos\ngo depth 16", "bestmove"),
+}
+# What we published ourselves: tag: (file, SHA-256 of the zip, the engine in it).
+RELEASES = {
+    "v0.3.3": ("https://github.com/VSHT3/MoruMori-1-releases/releases/download/v0.3.3/MoruMori-1-0.3.3-linux-x64.zip",
+               "0771db283d6110ced4822c20ddaea3bb9d774d3cd400e384e2830c0ba531982c", "MoruMori-1-0.3.3-linux-x64"),
 }
 SETS = {
     "a": ["RubiChess-20240817", "Stockfish-12", "Seer-2.8.0", "Koivisto-9.0"],
@@ -173,6 +240,15 @@ SETS = {
     "peers": ["Quanticade-Phoenix-4.0", "pawnocchio-2.0", "Hobbes-4.0", "Stormphrax-8.0.0",
               "Igel-3.9.0", "Incipit-0.6.0", "Berserk-14", "Halogen-16.0.0"],
     "quanticade": ["Quanticade-Phoenix-4.0"],
+    # The top of the Blitz list with one CPU, and everybody near 0.3.3 on it.
+    # Three of the twenty places are Quanticade's: Alexander asks how we stand
+    # beside the first engine of Slovakia.
+    "exact": ["Quanticade-Phoenix-4.0", "Stockfish-19", "Triumviratus-8.0", "Gaia-4.4.3", "PlentyChess-8.0.0",
+              "Reckless-0.9.0", "Coda-0.9.4", "Quanticade-Phoenix-4.0", "Cinder-0.6.1", "Hobbes-4.0", "pawnocchio-2.0",
+              "Integral-8", "Alexandria-9.1.0", "Viridithas-20.0.0", "Quanticade-Phoenix-4.0", "Obsidian-16.0",
+              "Stormphrax-8.0.0", "Igel-3.9.0", "Berserk-14", "Incipit-0.6.0"],
+    # Rated on the Chess960 list too (scripts/rank.py has those ratings).
+    "frc": ["Reckless-0.9.0", "PlentyChess-8.0.0", "Stormphrax-8.0.0", "Viridithas-20.0.0"],
 }
 # What 0.2.7 measured against set a on the Blitz scale (scripts/gauntlet.sh).
 ANCHOR = {"a": 3654}
@@ -184,8 +260,53 @@ def cache_key(name):
 
 # Workflow side.
 
+def names(which):
+    """The engines of a set, each once."""
+    return list(dict.fromkeys(SETS[which]))
+
+
 def engines(a):
-    print(json.dumps([{"name": n, "key": cache_key(n)} for n in SETS[a.set]]))
+    print(json.dumps([{"name": n, "key": cache_key(n)} for n in names(a.set)]))
+
+
+def share(a):
+    """One shard's opponents with their games and first opening (from 1), as
+    the workflow's shard reads them."""
+    pairs = a.games // 2
+    if not a.per_shard:  # everybody, and all from the same openings
+        print(json.dumps([{"name": n, "games": a.games, "start": a.first + a.shard * pairs + 1} for n in names(a.set)]))
+        return
+    places = SETS[a.set]
+    mine, start = {}, a.first + a.shard * a.per_shard * pairs + 1
+    for i in range(a.shard * a.per_shard, (a.shard + 1) * a.per_shard):
+        name = places[i % len(places)]
+        mine[name] = mine.get(name, 0) + 1
+    out = []
+    for name, times in mine.items():
+        out.append({"name": name, "games": times * a.games, "start": start})
+        start += times * pairs
+    print(json.dumps(out))
+
+
+def both(a):
+    """The two books in turns, line by line, each in an order the seed gives."""
+    books = []
+    for path in a.books:
+        lines = [line for line in open(path).read().splitlines() if line]
+        random.Random(f"{a.seed} {len(books)}").shuffle(lines)
+        books.append(lines)
+    sys.stdout.writelines(f"{line}\n" for pair in zip(*books) for line in pair)
+
+
+def ours(a):
+    """Our published engine of a tag as DIR/MoruMori-1."""
+    url, sha, member = RELEASES[a.tag]
+    os.makedirs(a.dir, exist_ok=True)
+    subprocess.run(["bash", "-euo", "pipefail", "-c", GET + f"""get {url} {sha} ours.zip
+unzip -q ours.zip {member}
+mv {member} MoruMori-1
+chmod +x MoruMori-1
+rm ours.zip"""], cwd=a.dir, check=True)
 
 
 def fetch(a):
@@ -231,12 +352,31 @@ def cores(a):
         sys.exit(f"{a.engine}: Threads {a.threads} should keep {a.threads} busy")
 
 
+def probe(directory, commands, last):
+    """What an engine says to `commands`, up to the line that begins with `last`."""
+    p = subprocess.Popen(["./engine"], cwd=directory, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, bufsize=1)
+    p.stdin.write(f"uci\nisready\n{commands}\n")
+    text = ""
+    for line in p.stdout:
+        text += line
+        if line.startswith(last):
+            break
+    p.stdin.write("quit\n")
+    p.wait(20)
+    return text
+
+
 def check(a):
     """Run the engine's bench in its directory; its node count must match.
     With several threads, see that it uses them."""
     blitz, long, bench, how, _ = ENGINES[a.name]
-    out = subprocess.run(["./engine", "bench"], cwd=a.dir, capture_output=True, text=True, timeout=600)
-    text = out.stdout + out.stderr
+    if a.name in PROBES:
+        text = probe(a.dir, *PROBES[a.name])
+    else:
+        out = subprocess.run(["./engine", "bench"], cwd=a.dir, stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, timeout=600)
+        text = out.stdout + out.stderr
     found = re.search(rf"\b{bench}\b", text) is not None
     digest = hashlib.sha256(open(os.path.join(a.dir, "engine"), "rb").read()).hexdigest()
     info = {"name": a.name, "bench": bench, "bench_ok": found, "how": how, "sha256": digest}
@@ -278,12 +418,13 @@ def summarize(a):
             build = white if white in ("cand", "ctrl") else black
             opp = black if build == white else white
             s = stats.setdefault(build, {}).setdefault(opp, {"w": 0, "l": 0, "d": 0, "time_losses": 0,
-                                                              "opp_time_losses": 0, "terminations": {}, "openings": {}})
+                                                              "opp_time_losses": 0, "terminations": {}, "openings": {}, "drawn": {}})
             fen = tag.get("FEN", "")
             points = 0.5 if result == "1/2-1/2" else float((result == "1-0") == (white == build))
             s["openings"][fen] = s["openings"].get(fen, 0) + points
             if result == "1/2-1/2":
                 s["d"] += 1
+                s["drawn"][fen] = s["drawn"].get(fen, 0) + 1
             elif (result == "1-0") == (white == build):
                 s["w"] += 1
             else:
@@ -294,7 +435,7 @@ def summarize(a):
                 loser = white if result == "0-1" else black
                 s["time_losses" if loser == build else "opp_time_losses"] += 1
     out = json.load(open(a.meta))
-    out["results"] = stats
+    out["results"] = stats  # openings: points by opening; drawn: draws by opening
     out["engines"] = {}
     for path in sorted(glob.glob(os.path.join(a.engines, "*", "engine.json"))):
         info = json.load(open(path))
@@ -406,15 +547,27 @@ def dispatch(a):
                 sys.exit(f"--{side}-net: {net} is neither -, an https URL nor a file")
             net = publish_net(net)
         nets[side] = net
-    if a.games % 4 != 2:
+    if a.ctrl == "-":
+        if a.games % (4 if a.books == "both" else 2):
+            sys.exit("--games must be even, and with two books a multiple of 4")
+        if a.shards * a.per_shard % len(SETS[a.set]):
+            sys.exit(f"--shards times --per-shard must be a multiple of the {len(SETS[a.set])} places of the set")
+    elif a.games % 4 != 2:
         sys.exit("--games must be 2 more than a multiple of 4 (an odd number of openings per shard)")
+    elif a.books != "v1" or a.release or a.per_shard:
+        sys.exit("--books, --release and --per-shard are for one build alone (--ctrl -)")
+    if a.release and a.cand not in RELEASES:
+        sys.exit(f"--release: no published file is recorded for {a.cand}")
     fields = {
         "name": a.name, "cand_ref": pin(a.cand), "cand_net": nets["cand"], "cand_bench": a.cand_bench,
         "ctrl_ref": pin(a.ctrl) if a.ctrl != "-" else "-", "ctrl_net": nets["ctrl"], "ctrl_bench": a.ctrl_bench,
         "set": a.set, "tc": a.tc, "overhead": f"{a.overhead:g}", "games": a.games, "shards": a.shards, "seed": a.seed,
     }
-    if a.threads != 1:
-        fields["threads"] = a.threads
+    # Named only where they differ, as before.
+    for key, value, usual in (("threads", a.threads, 1), ("books", a.books, "v1"), ("per_shard", a.per_shard, 0),
+                              ("first", a.first, 0), ("release", a.cand if a.release else "-", "-")):
+        if value != usual:
+            fields[key] = value
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     if a.ref:
@@ -460,9 +613,9 @@ def combine(a):
     builds = ["cand", "ctrl"] if first["ctrl"] else ["cand"]
     if len({s["ctrl"] is None for s in shards}) > 1:
         sys.exit("runs with and without a control are not added up")
-    if len({(s["tc"], s.get("overhead", 100), s["cand"]["sha"], s["cand"]["net"],
-             s["ctrl"] and (s["ctrl"]["sha"], s["ctrl"]["net"])) for s in shards}) > 1:
-        sys.exit("runs of different builds, networks, clocks or move overheads are not added up")
+    if len({(s["tc"], s.get("overhead", 100), s["cand"]["sha"], s["cand"]["net"], s.get("books", "v1"),
+             s.get("release", "-"), s["ctrl"] and (s["ctrl"]["sha"], s["ctrl"]["net"])) for s in shards}) > 1:
+        sys.exit("runs of different builds, networks, books, clocks or move overheads are not added up")
     expected_shards = sum({s["run_id"]: s["shards"] for s in shards}.values())
     books = {(s["run_id"], s["book_sha256"]) for s in shards}
     print(f"{first['name']}: cand {first['cand']['ref']} ({first['cand']['sha'][:10]}, net {first['cand']['net']}) " +
@@ -470,7 +623,9 @@ def combine(a):
            if first["ctrl"] else "without a control, ") +
           f"set {first['set']}, real clock {first['tc']}, Hash 64, " +
           (f"{threads} threads each" if threads > 1 else "one thread") +
-          (f", move overheads at {first['overhead']}% of each engine's own" if first.get("overhead", 100) != 100 else ""))
+          (f", move overheads at {first['overhead']}% of each engine's own" if first.get("overhead", 100) != 100 else "")
+          + (", our published file" if first.get("release", "-") != "-" else "")
+          + (f", books {first['books']}" if first.get("books", "v1") != "v1" else ""))
     print(f"shards: {len(shards)} of {expected_shards}" +
           ("" if len(shards) == expected_shards else "  (some failed or missing)"))
     if len({run for run, _ in books}) != len(books):
@@ -478,7 +633,7 @@ def combine(a):
     cpus = sorted({s["cpu"] for s in shards})
     print(f"CPUs: {'; '.join(cpus)}; {first['concurrency']} game{'s' if first['concurrency'] > 1 else ''} at a time; "
           f"opening seed {first['seed']}")
-    for name in SETS[first["set"]]:
+    for name in names(first["set"]):
         if name in engines_info:
             info = engines_info[name]
             print(f"  {name}: {info['how']}, bench {info['bench']} {'ok' if info['bench_ok'] else 'MISMATCH'}" +
@@ -487,7 +642,7 @@ def combine(a):
     for build in builds:
         rows = []
         tl = otl = 0
-        for name in SETS[first["set"]]:
+        for name in names(first["set"]):
             blitz, long = ENGINES[name][:2]
             w = l = d = 0
             for s in shards:
@@ -544,6 +699,10 @@ def main():
     d.add_argument("--threads", default=1, type=int, help="search threads of every engine")
     d.add_argument("--games", default=18, type=int, help="games per (build, opponent) per shard, 2 mod 4")
     d.add_argument("--shards", default=20, type=int)
+    d.add_argument("--books", default="v1", choices=["v1", "both", "frc"], help="both: v1 and the level v6 in turns")
+    d.add_argument("--release", action="store_true", help="play our published file of the tag --cand")
+    d.add_argument("--per-shard", default=0, type=int, help="opponents per shard (default: all)")
+    d.add_argument("--first", default=0, type=int, help="openings of the shuffled book to leave out")
     d.add_argument("--seed", default="", help="opening shuffle seed (default: the run id)")
     d.add_argument("--ref", default="", help="branch holding the workflow to run (default: the default branch)")
     d.set_defaults(func=dispatch)
@@ -555,6 +714,24 @@ def main():
     e = sub.add_parser("engines", help="(workflow) the set's engines as a matrix")
     e.add_argument("--set", required=True, choices=sorted(SETS))
     e.set_defaults(func=engines)
+
+    e = sub.add_parser("share", help="(workflow) one shard's opponents")
+    e.add_argument("--set", required=True, choices=sorted(SETS))
+    e.add_argument("--shard", required=True, type=int)
+    e.add_argument("--per-shard", required=True, type=int)
+    e.add_argument("--games", required=True, type=int)
+    e.add_argument("--first", required=True, type=int)
+    e.set_defaults(func=share)
+
+    e = sub.add_parser("both", help="(workflow) two books in turns, shuffled by the seed")
+    e.add_argument("seed")
+    e.add_argument("books", nargs=2)
+    e.set_defaults(func=both)
+
+    e = sub.add_parser("ours", help="(workflow) download one of our published engines into DIR")
+    e.add_argument("tag", choices=sorted(RELEASES))
+    e.add_argument("dir")
+    e.set_defaults(func=ours)
 
     f = sub.add_parser("fetch", help="(workflow) download or build one engine into DIR")
     f.add_argument("name", choices=sorted(ENGINES))

@@ -1293,6 +1293,7 @@ impl Accumulators {
     /// ply of the position after the move.
     #[inline]
     pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
+        crate::asks::t().pushed(ply);
         let e = &mut self.memory.stack[ply];
         e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];
@@ -1330,6 +1331,7 @@ impl Accumulators {
     /// A null move changes no features.
     #[inline]
     pub fn push_null(&mut self, ply: usize) {
+        crate::asks::t().pushed(ply);
         let e = &mut self.memory.stack[ply];
         e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];

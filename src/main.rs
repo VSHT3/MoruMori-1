@@ -1,6 +1,7 @@
 // Started by the firmware there is no command line: only boot/ plays.
 #![cfg_attr(target_os = "uefi", allow(dead_code))]
 
+mod asks;
 mod answers;
 mod attacks;
 mod bench;

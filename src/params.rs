@@ -614,6 +614,32 @@ params! {
     // thread still finds 73% of what they turned.
     who_most = 0, 0, 64;
 
+    // What a helper does otherwise than the first thread: added to the constant that is named,
+    // in every thread but the first. Up is less effort in each: more is left out or looked at
+    // shallower (for the window: fewer searches once more). A helper is of use only by what the first
+    // thread reads of it, 3 to 6% of its results: nearer to the root more of them.
+    // Every late move: how much shallower (1/1024 ply).
+    aid_effort = 0, -1024, 1024;
+    // ... and how fast that grows with the distance from the root (eff_ply).
+    aid_ply = 0, -800, 800;
+    // Quiets left out by their number: so much of lmp_mul is taken off.
+    aid_count = 0, -100, 100;
+    // Quiets left out for a bad history: taken off hist_spare.
+    aid_history = 0, -8000, 5930;
+    // Quiets whose evaluation cannot reach alpha: taken off fut_base.
+    aid_futility = 0, -160, 160;
+    // Reverse futility: taken off rfp_margin.
+    aid_reverse = 0, -40, 34;
+    // The null move: how much shallower (nmp_base).
+    aid_null = 0, -3000, 3000;
+    // The test of the hash move: taken off its depth (se_share). What it finds is told to
+    // the other threads, and answers them only if it looked as deep as they would.
+    aid_test = 0, -20, 15;
+    // The second ply for a hash move that stands alone: how much later (se_second).
+    aid_second = 0, -22, 60;
+    // The window at the root: how much wider (asp_delta).
+    aid_window = 0, -4, 20;
+
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

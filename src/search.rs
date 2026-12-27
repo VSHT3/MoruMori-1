@@ -2017,7 +2017,7 @@ impl Worker {
         let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * trust + se_lead() * lead / 32;
         let bar = e.score - depth * margin.max(16) / 256;
         // At depth 0 quiescence would answer, which knows no excluded move.
-        let look = ((depth - 1) * se_share() / 100).max(1);
+        let look = ((depth - 1) * (se_share() - self.aid(aid_test())) / 100).max(1);
         if let Some(score) = self.told(pos, e.mv, bar, beta, look) {
             return (bar - score, score);
         }
@@ -2063,6 +2063,12 @@ impl Worker {
             }
         }
         true
+    }
+
+    /// What a helper adds to a constant (`aid_*`): the first thread nothing.
+    #[inline(always)]
+    fn aid(&self, by: i32) -> i32 {
+        if self.id != 0 { by } else { 0 }
     }
 
     /// Whether this thread takes a second look where a node did not answer as
@@ -2354,7 +2360,7 @@ impl Worker {
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
             if !in_check && !former_pv && depth <= prune_depth() + 1 && eval < MATE_IN_MAX && beta > -MATE_IN_MAX {
-                let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
+                let margin = (rfp_margin() - self.aid(aid_reverse())) * depth + rfp_curve() * depth * depth / 16
                     - rfp_better() * improving as i32
                     - rfp_swing() * (swing > 0) as i32
                     + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
@@ -2396,7 +2402,7 @@ impl Worker {
                 && pos.has_non_pawn_material(pos.stm)
                 && beta > -MATE_IN_MAX
             {
-                let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
+                let r = nmp_base() + self.aid(aid_null()) + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
                 // With half a pawn to spare a look a ply shallower says the same in all
                 // but 1 to 4 of 10,000 cases. (Like idea: Stockfish.)
                 let short = static_eval >= beta + 50 && depth * PLY - r >= PLY;
@@ -2556,7 +2562,7 @@ impl Worker {
                 let ramp = |at: i32| ((short - slack) * PLY / (at + 1)).clamp(0, PLY);
                 extension = PLY;
                 if self.stack[s].extended < se_most() {
-                    extension += ramp(se_second()) + ramp(se_third());
+                    extension += ramp(se_second() + self.aid(aid_second())) + ramp(se_third());
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
@@ -2601,9 +2607,9 @@ impl Worker {
         node += eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
         node -= eff_swing() * swing.clamp(-256, 256) / 128;
         node += eff_men() * men(pos) / 8;
-        node += eff_ply() * ((ply as i32).min(32) - PLIES) / 8;
+        node += (eff_ply() + self.aid(aid_ply())) * ((ply as i32).min(32) - PLIES) / 8;
         node += eff_place() * place(previous.number) / 8;
-        node += help_effort() * (self.id != 0) as i32;
+        node += self.aid(help_effort() + aid_effort());
 
         // (Put where it stays: a closure's answer was copied once more.)
         if at.is_none() {
@@ -2631,7 +2637,7 @@ impl Worker {
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
         // Quiets after this many moves are left out.
-        let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
+        let few = (lmp_base() + depth * depth) * (lmp_mul() - self.aid(aid_count())) / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         // In check the count is not lowered for a falling evaluation: none is
         // known. (Stockfish 7 to 10 had this idea too.)
@@ -2748,7 +2754,7 @@ impl Worker {
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
-                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
+                        let hope = static_eval + fut_base() - self.aid(aid_futility()) + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
                             + fut_trend() * slope / 128
                             + fut_men() * men(pos) / 8;
                         if hope <= alpha {
@@ -2761,7 +2767,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen {
+                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - (hist_spare() - self.aid(aid_history())) - promise_spare() * unseen {
                         continue;
                     }
                     // With at most four plies to go a quiet that leaves a piece hanging for
@@ -3183,7 +3189,7 @@ impl Worker {
     /// alpha to beta, to a depth.
     fn widen(&mut self, depth: i32, guess: i32, first: Move, pass: impl Fn(&mut Self, i32, i32, i32) -> i32) -> i32 {
         self.root_best = first;
-        let mut delta = asp_delta();
+        let mut delta = asp_delta() + self.aid(aid_window());
         let (mut alpha, mut beta) = (-INF, INF);
         if depth >= 4 {
             delta += guess * guess / asp_score();

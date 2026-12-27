@@ -615,6 +615,40 @@ fn castling_in_chess960() {
     assert_eq!(castle(&mut app, "1rk3r1/pppppppp/8/8/8/8/PPPPPPPP/1RK3R1 w GBgb - 0 1", "c1b1"), "c1b1");
 }
 
+/// What the helpers alone do otherwise (`aid_*`) does not touch a lone thread.
+#[cfg(feature = "tune")]
+#[test]
+fn a_lone_thread_takes_no_offset_of_the_helpers() {
+    const OFFSETS: [(&str, i32); 10] = [
+        ("aid_effort", 256),
+        ("aid_ply", 160),
+        ("aid_count", 45),
+        ("aid_history", 4000),
+        ("aid_futility", 50),
+        ("aid_reverse", 12),
+        ("aid_null", 1024),
+        ("aid_test", 7),
+        ("aid_second", 15),
+        ("aid_window", 3),
+    ];
+    let told = |way: i32, first: Option<(&str, i32)>| {
+        let mut app = App::start();
+        for (name, step) in OFFSETS.map(|(name, step)| (name, way * step)).into_iter().chain(first) {
+            app.send(&format!("setoption name {name} value {step}"));
+        }
+        app.send("position startpos moves d2d4 g8f6 c2c4 e7e6");
+        let heard = app.ask("go depth 13", "bestmove");
+        assert!(!heard.iter().any(|l| l.contains("unknown option")), "{heard:#?}");
+        let last = heard.iter().rfind(|l| l.contains(" nodes ")).unwrap();
+        (number(last, "nodes"), number(last, "cp"), heard.last().unwrap().clone())
+    };
+    let off = told(0, None);
+    assert_eq!(told(1, None), off);
+    assert_eq!(told(-1, None), off);
+    // The constant itself moved as far is another search: these nodes can tell.
+    assert_ne!(told(0, Some(("lmp_mul", 97))), off);
+}
+
 /// A lone thread is no helper: with the second looks for helpers alone it searches
 /// as without them, and with them for the first thread as with them for all. A limit
 /// under the first depths that are asked twice leaves no look, one above every depth all

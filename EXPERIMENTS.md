@@ -531,6 +531,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) |  | rejected |
 | Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27) |  | rejected |
 | Where the error lies that all our networks share (2026-12-26) |  | measured |
+| What the inputs do not say: 215 facts about a position, counted (offline, 2026-12-27) |  | measured |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) |  | measured |
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
 | A last stage on results alone: it loses, and what had foretold it (`pp1024g8i`, 2026-12-27) | `exp/castle-rows` | rejected |
@@ -8177,6 +8178,7 @@ Recipe, loss, schedule.
 | Nets that know the luck of their games by heart: error on rows trained on against rows never seen, for the forms we train in (2026-12-24) | the small form (198M rows, 6 passes) learns 612 +/- 52 of it (squared error against results, x1e-5), the full size (6.7B rows, 8 passes) 27 +/- 33. A stage of the small net on unseen rows of the OLD generation wins +37.8 +/- 7.3 over the same stage on its own rows (25,000 nodes, 4,000 games); two such stages of the large net on 285M new rows lose 25.5 +/- 11.0 and 31.2 +/- 10.6 (10+0.1) | a measurement: verdicts won in the small form need another look before they speak for a large net |
 | How much of a network's error is luck, and what that luck costs in games (2026-12-26) | 5.5% of the error on quiet rows, 2.3 +/- 0.1% on the boards a search asks about; the whole of it 43 +/- 8 Elo at 20,000 nodes, less with every doubling | a measurement |
 | Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) | forked half way the mean of the weights keeps 70% of what the mean of the answers wins, at twice the length 28%; +1 to +3 on the ruler. Mean of the answers of two whole runs +10, with other starts +18.5, speed not charged | rejected for the weights |
+| What the inputs do not say: 215 facts about a position, counted (offline, 2026-12-27) | told all facts of the board, boosted trees take 3.1 / 3.4 / 3.0% off the finished network's error (full boards / with queens / without); as new rows no fact wins more than 0.05 +/- 0.09%, where castling rights had won 3.09 +/- 0.22%; line 0.5% | a measurement: no input to train |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) | twice the steps 2.6 to 3.8% less error, a wider first layer 0.6 to 1.5%, half the rows 0.2 to 1.5% more; rows beside the games weighed three times: leaves -3.5%, **-6.5 +/- 5.4** in 4,000 games at 10+0.1, Ptnml [19, 477, 1075, 418, 11] | a measurement |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way, at the rate of the full runs: 0.67% less error, at double length 0.88%, two seeds each; games at twice that rate, 10+0.1: **+3.7 +/- 5.2** (4,000, two seeds); at 4 billion rows +0.22 +/- 0.14% more error; never joined 2.7 +/- 1.1% more error between moves | rejected |
 | Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, four seeds, +4.4 +/- 4.9 at 5+0.05 and +0.5 +/- 6.7 at 60+0.6 (2,000 games, Ptnml [2, 187, 618, 192, 1]) | rejected |
@@ -10383,6 +10385,45 @@ Recipe, loss, schedule.
 - Verdict: a measurement. No second blind spot beside the castling rights, and no cure by a fact.
 - Limits: the judge is our own search. The positions come from our own games at 2,000 nodes a move. The
   deep searches did not know the counter of quiet moves or repetitions.
+
+### What the inputs do not say: 215 facts about a position, counted (offline, 2026-12-27)
+
+- Date: 2026-12-27. Damián's agent. No games.
+- What and why: castling rights were a fact the network had never been told, and gave 2.8% less error and 6 Elo. Is there
+  another? List what decides games, see which of it today's inputs cannot say, and price it before a card is spent. A fact
+  is worth a training from 0.5% of the error on; the line was set first.
+- Two measures. **Ceiling:** boosted trees are given a fact and learn the miss of the three finished networks of
+  `pp1024g8i` on two thirds of the games, read on the last third; no network had trained on any of them. Level, number of men and
+  kind of board are known to them beforehand. **Won:** the finished network gets the fact as new rows, weight zero at the start, and
+  learns 10 million rows in 600 steps, against the same steps without the rows, both read on unseen games.
+- **Checked on a known answer:** castling rights given to the network for full boards that lacks them win **3.09 +/- 0.22%**;
+  the full trainings had said 2.8%. Rows that say nothing new (each man's square once more) cost 0.15 to 0.2%.
+
+  | Fact | Ceiling: full boards / to 21 men with queens / without | Won: full boards / without queens (+ = worse) | In one product of today's inputs? |
+  |---|---|---|---|
+  | open files: whose, half open, doubled, beside which king | -0.25 / -0.35 / -0.31% | +0.10 +/- 0.08 / +0.14 +/- 0.09% | yes: a heavy piece on the file times no pawn on it |
+  | what can be won by exchanges | -0.59 / -0.71 / -0.19 | not tried | no |
+  | hanging men | -0.54 / -0.63 / -0.22 | -0.05 +/- 0.04 / +0.02 +/- 0.04 | yes, threat rows add up |
+  | squares controlled | -0.33 / -0.59 / -0.49 | +0.17 +/- 0.10 / +0.23 +/- 0.14 | no |
+  | safe moves of the pieces | -0.38 / -0.31 / -0.51 | +0.01 +/- 0.08 / +0.15 +/- 0.07 | no |
+  | attackers and holes around a king | -0.26 / -0.47 / -0.18 | +0.12 +/- 0.06 / +0.21 +/- 0.11 | no, where the square is empty |
+  | king shelter | -0.15 / -0.27 / -0.34 | +0.09 +/- 0.07 / +0.25 +/- 0.10 | yes, the king by its bucket |
+  | pawns, how they stand together | -0.58 / -0.64 / -0.65 | +0.06 +/- 0.08 / +0.03 +/- 0.11 | pawn pairs say it |
+  | passed pawns | -0.07 / -0.55 / -0.45 | not tried / -0.01 +/- 0.08 | the pawn yes, the race no |
+  | kind of material | -0.56 / -0.69 / -0.96 | not tried / -0.05 +/- 0.09 | in part |
+  | X-rays | -0.05 / +0.04 / +0.01 (with pins) | +0.05 +/- 0.09 / +0.05 +/- 0.05 | no |
+
+- **All facts of the board together have a ceiling of 3.1 / 3.4 / 3.0%** (+/- 0.2 to 0.4). They overlap, in pieces of 0.1 to 0.7.
+- **Not in the inputs at all, and no facts of the board:** the counter to 50 moves 0.45 / 1.31 / 2.34% (part of it is the label
+  repeating the engine's own fade: results ask for a slower one), the last move 1.0 to 1.5% (known to be the window and the capture at
+  hand, "Does the error of the static evaluation follow how the node was reached?").
+- **Where no single product can say a fact, the network says it about as well as the bare squares of the men do** (one straight line
+  from the 1,024 products, held-out games: squares controlled 0.46 against 0.47), and to be told outright wins it nothing.
+- Forecast, before the counts: nothing but the rights reaches 0.5% (right); open files win up to 0.3% (wrong).
+- Limits: boards with queens were not measured in the second way, nor pins on full boards. 600 steps are few: a fact that needs a long
+  training would be missed; the rights did not need one. The ceiling is read on boards of games, not on nodes of the search.
+- Verdict: a measurement. No fact of the list is worth a training.
+- Code: none in the repository.
 
 ### An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26)
 

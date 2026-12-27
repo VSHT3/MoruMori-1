@@ -27,11 +27,13 @@ macro_rules! params {
     ($($name:ident = $default:expr, $min:expr, $max:expr $(, $step:expr)?;)*) => {
         $(
             #[cfg(not(feature = "tune"))]
+            #[allow(dead_code)]
             #[inline(always)]
             pub fn $name() -> i32 {
                 $default
             }
             #[cfg(feature = "tune")]
+            #[allow(dead_code)]
             #[inline(always)]
             pub fn $name() -> i32 {
                 store::$name.load(Relaxed)
@@ -472,6 +474,267 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // A late move gets half a ply less for its first look if one reply has refuted two moves before
+    // it and is still possible after it, and half a ply more if two replies were
+    // needed or it makes that one impossible.
+    f_same_reply = 0, 0, 1;
+    // Where no cut is expected and an earlier late move was refuted only by the third reply or a
+    // later one, the late moves that follow get a ply back: the opponent's answers are hard to
+    // find here. Counted at 300,000 nodes a move in an older build: there more depth turns 2.4 times (to
+    // the full depth) and 1.6 to 2.6 times (one ply) as many answers for its nodes as at other late
+    // looks. Never played.
+    f_d3_hard_won = 0, 0, 1;
+    // Where a cut is expected and the table has a move, that move's own child is looked up before
+    // the null move, ProbCut and the test against the others: if it stands there as deep as a
+    // full look and gives beta, that is the answer. Nodes to depth 18 x0.87 [0.82, 0.92] on 151
+    // boards of our games; nearly all of it where the hash move would have been tested and
+    // searched deeper once more. (Found by undoing one act at a time in our own wrong moves: the
+    // table often knows already what a node is about to ask. Like idea, for all moves of a node:
+    // enhanced transposition cutoffs, common knowledge since the 1990s.)
+    f_v_known = 0, 0, 1;
+    // The same, and a child up to `known_lack` plies shallower will do, for `known_price`
+    // centipawns a missing ply: x0.80 [0.75, 0.85], at 1,000,000 nodes x0.78. Of 2,000 such
+    // cuts the search without the rule says the same in 99%, and one four plies deeper finds 3%
+    // wrong, most of them children of full depth. (A rival of `f_v_known`, not a partner.)
+    f_v_known_near = 0, 0, 1;
+    known_depth = 3, 2, 64;
+    known_lack = 4, 0, 20;
+    known_price = 20, 0, 1000;
+    // A null move that cut when it was last tested here, up to two plies shallower, cuts
+    // without a new test: of 3,435 such nodes at 1,000,000 nodes a move 8 answers became worse
+    // and 3 better, judged four plies deeper. (In 82 to 90% of these answers the test was
+    // quiescence alone, where one of one or two plies would be made now. The cut is told to the
+    // table halfway up to the node's depth, like every pass.)
+    f_y6_known_pass = 0, 0, 1;
+
+    // ----- Rules of our records that were only read in short searches, or hardly -----
+    // The margin by which the other moves have to fall short of the hash move stops growing at
+    // twelve plies: their scores move by 7 to 8 centipawns a ply at every depth from nine on,
+    // while the margin doubles.
+    f_d5_bar = 0, 0, 1;
+    // With ten plies left and more the evaluation after a late move counts three times as much
+    // for its depth, by at most a ply. Counted in searches of 6 million nodes, such a look was
+    // wrong in 4 of 2036 cases where that evaluation lay 150 and more below alpha, in 307 of
+    // 5344 where it lay at most 60 below. The turning point, 150 below alpha at nine plies and 24 more
+    // for each further one, leaves the depth of late looks as it was on average. (Like idea: Coda, Incipit.)
+    f_p4_after = 0, 0, 1;
+    // Half a ply that rounding takes from a look, or gives to it, goes on to the position after the
+    // move and counts for the looks below it: a line of ten looks is then as deep as their sum
+    // says, not wrong by up to half a ply for each. A look at one of its limits is whole.
+    f_v_carry = 0, 0, 1;
+    // What the hash table says of the position after a late move counts for the depth of the
+    // look by its distance from alpha and by the depth it comes from, not yes or no.
+    f_v_graded = 0, 0, 1;
+    // A late move gets no less depth for a bound of the position after it that
+    // quiescence got by standing pat: the evaluation after the move, which has
+    // had its say already, in other words.
+    f_pat_no_vote = 0, 0, 1;
+
+    // ----- Where a short search went wrong (EXPERIMENTS.md, 27 December 2026) -----
+    // Late moves are spared less, the more plies the nodes on the path took off
+    // their own depth: this much for each, up to four, and half of it more if none.
+    // Faults of a shorter first look for 1,000 nodes of a full one, by plies lost, 400,000 nodes
+    // a move: 7 to 9 plies left 0.43, 0.50, 0.59, 0.69, 0.77 for 0, 1, 2, 3, 4 and more (+/- 0.05 to
+    // 0.26); 5 to 6 plies 1.13, 1.35, 1.92, 1.78, 2.08. At 100,000 the same order.
+    // (No like idea known to us.)
+    f_dr_lost = 0, 0, 1;
+    path_lost = 200, -500, 1000;
+    // Doubt gives a node's moves more depth only up to this size of the correction, in
+    // centipawns: what is given beyond buys half as much for its nodes.
+    // Faults of a shorter first look for 1,000 nodes of a full one, 7 to 9 plies left: 0.53, 0.53,
+    // 0.48, 0.51 (+/- 0.07) for a correction up to 8, 16, 24, 32, but 0.36 +/- 0.05 beyond; 5 to 6
+    // plies 1.70, 1.43, 1.55, 1.30 and 0.71 +/- 0.28. 17 to 30% of these nodes lie beyond.
+    // (No like idea known to us.)
+    f_dr_cap = 0, 0, 1;
+    doubt_most = 28, 0, 128;
+    // A late quiet that never had a lesson under these very pawns is spared more, any
+    // other one less. The pawn history cannot tell: its 512 rows are shared.
+    // Of the late quiets known from elsewhere 38 to 49% are new under their pawns as the rule plays, so
+    // these two leave the depth of late quiets as it was on average. At equal history
+    // they pass 0.7 times as often as the others at 7 to 13 plies, and a full look at them
+    // finds 0.6 times as many faults for its nodes (100,000 and 400,000 nodes a move).
+    // (No like idea known to us.)
+    f_dr_new = 0, 0, 1;
+    new_more = 300, -500, 2048;
+    new_less = 250, -500, 2048;
+    // The pawn history gets 8,192 rows for 512: fewer structures share one.
+    // With 512 rows and tables carried through a game, 11% of the nodes find their row last taught
+    // by other pawns (400,000 nodes a move), and one late quiet in six looks known here though it never
+    // had a lesson under these pawns; at equal history it passes 0.5 to 0.6 times as often at 7 to 13 plies.
+    // (The size of a table; what others give theirs we did not look up.)
+    f_dr_rows = 0, 0, 1;
+    // A node that looked won (calm and ahead, no hash move at an expected cut, others as
+    // good as the hash move) is searched a ply or two less deep. When then no
+    // move keeps the promise, it is searched again at its whole depth.
+    // Before the rule, such nodes were wrong by a look at their whole depth in 0.4 to 2.7% where they
+    // failed high, but in 4 to 14% where they failed low. As it plays, with tables carried, the second
+    // search turns 12% (calm), 6% (no hash move) and 17% (hash move shortened) at 8 to 10 plies, 10, 4
+    // and 14% at 11 to 14: 0.7 and 0.2 turned for 1,000 nodes, where a full look at a late move
+    // mends 0.4 to 0.5 and 0.1. From 15 plies on 0.05.
+    // (No like idea known to us.)
+    f_dr_broken = 0, 0, 1;
+    broken_from = 5, 2, 16;
+    // A node that answers against its expectation (no move cut where a cut was expected, or
+    // one did where none was) is searched once more, a ply deeper, before it is believed.
+    // Not where the reply it rests on was itself asked twice, there or further down: asked all
+    // the same, such answers turned in 1% (cuts) and 4% (no cut) at 8 to 10 plies.
+    // As it plays, with tables carried, a ply more turns 12% of the missing cuts and 8 to 10% of the
+    // unexpected ones at 8 to 10 plies, 10 to 11 and 14 to 17% at 11 to 14: 0.7 to 0.8 and 0.2 to 0.4
+    // turned for 1,000 nodes (100,000 and 400,000 nodes a move), for 12% of all nodes.
+    // (No like idea known to us.)
+    f_dr_surprise = 0, 0, 1;
+    surprise_from = 8, 2, 16;
+
+    // ----- Riders in long games: on against off at 400,000 and 1,600,000 nodes -----
+    // From nine plies on no null move where the network itself lies below beta and only
+    // corrections or a hash score reach it. Counted by two authors apart, in games of ours: 80%
+    // of such null moves fail (others 38%), and of those that cut 12 to 34% are wrong (others
+    // 1 to 3%); with a lead under 50 8 to 12% are wrong at every depth. The nodes inside a null
+    // move grow with the search, 6.5, 10, 14, 19% at 20,000 to 2,000,000, what it is worth does
+    // not: +7, +16, +11 Elo. (Read before at 20+0.2 for the most part: -1.4 +/- 2.0.)
+    f_t3_null_raw = 0, 0, 1;
+    // The history of a late quiet speaks twice as loud where it is asked how far the move is from
+    // being left out, and the depth of its look keeps today's weight. Louder alone is stricter
+    // too, for the mean history there is about -4,500: 424 / 1024 of a ply is put back, so that
+    // the evaluation leaves out as many as today (x1.01 at 400,000 nodes a move) but others:
+    // with 10 plies and more to go 1.4 times as many, with one or two 0.93.
+    // Counted on 1,500,000 late quiets of 116 of our games, each searched at every depth: with
+    // the history 1.75 to 2.5 times as loud, in one size for both uses, 5.7 [4.0, 7.5]% and 6.0
+    // [4.2, 7.7]% fewer good moves are missed at the same work. (`prune_hist` 256
+    // and `prune_quiet` -424 of `exp/hist-weights`, never played.)
+    f_s7_loud_out = 0, 0, 1;
+    // At 6 to 9 plies a node loses one ply at most to the three rules that shorten it as a whole:
+    // after a move that was spared much and did harm, for a calm lead, for want of a hash
+    // move. Judged by a search four plies deeper, two or three plies at once were right and
+    // wrong in 9 and 9 of 1,898 such nodes at 100,000 nodes a move, and in 6 and 45 of 3,770 at
+    // 1,000,000. Each rule alone costs the same at both sizes.
+    f_y6_one_ply = 0, 0, 1;
+    // The mark of a former main line counts only if this search left it. Half of all marks
+    // are of earlier searches. Late first looks that beat alpha, no cut expected, 9 to 11 plies
+    // left, without a mark / with this search's / with an older one: 0.28, 0.73, 0.37% at 100,000
+    // nodes a move, 0.29, 0.62, 0.25% at 1,000,000: there an old mark says nothing any more, and
+    // buys three times the nodes a look. (Read at 50,000 nodes: -5.2 +/- 4.4.)
+    f_c6_marks = 0, 0, 1;
+    // At a main-line node with this many plies and more to go, once a move has raised alpha, the
+    // first look at each later move is a ply shallower; what beats alpha is searched again in full.
+    // Counted in our own games: 23% of all nodes lie in these looks and below them at a million
+    // nodes a move, 41% at four million. (Whether others have a like idea we did not look up.)
+    f_far_raise = 0, 0, 1;
+    far_from = 16, 8, 32;
+
+    // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
+    // how far a group of constants leans to less effort (4: all the way) or to more (-4).
+    lean_count = 0, -8, 8;
+    lean_count_deep = 0, -8, 8;
+    lean_history = 0, -8, 8;
+    lean_futility = 0, -8, 8;
+    lean_futility_deep = 0, -8, 8;
+    lean_exchange = 0, -8, 8;
+    lean_captures = 0, -8, 8;
+    lean_reverse = 0, -8, 8;
+    lean_reverse_deep = 0, -8, 8;
+    lean_late_quiet = 0, -8, 8;
+    lean_late_quiet_deep = 0, -8, 8;
+    lean_late_capture = 0, -8, 8;
+    lean_null = 0, -8, 8;
+    lean_null_deep = 0, -8, 8;
+    lean_test = 0, -8, 8;
+    lean_margin = 0, -8, 8;
+    lean_plies = 0, -8, 8;
+    lean_cuts = 0, -8, 8;
+    lean_quiescence = 0, -8, 8;
+    lean_loud_corrections = 0, -8, 8;
+    lean_loud_history = 0, -8, 8;
+    lean_empty_one = 0, -8, 8;
+    lean_empty_two = 0, -8, 8;
+}
+
+/// Groups of constants that lean together: the name behind `lean_`, and for each constant
+/// its value at 4 and at -4, that is less effort (more is left out, looked at shallower)
+/// and more. Both lie equally far from today's, or equally far in what they do; groups that
+/// share a constant add up.
+/// The groups are DeepSearch's (Alexander's side), with those that grow with depth turned
+/// about a depth at which they change nothing.
+#[cfg(feature = "tune")]
+#[rustfmt::skip]
+pub static LEANINGS: &[(&str, &[(&str, i32, i32)])] = &[
+    // Quiets left out by their number: how many are tried.
+    ("count", &[("lmp_mul", 93, 191)]),
+    // ... and how fast that number grows with depth (the same at two plies).
+    ("count_deep", &[("lmp_base", 8, 4), ("lmp_mul", 118, 178)]),
+    // Quiets left out for a bad history.
+    ("history", &[("hist_spare", 2430, 9430), ("hist_prune", 3260, 6460)]),
+    // Quiets whose evaluation cannot reach alpha: the margin.
+    ("futility", &[("fut_base", 42, 120), ("fut_mult", 45, 85)]),
+    // ... and how fast it grows with depth, for captures too (the same at two plies).
+    ("futility_deep", &[("fut_base", 113, 49), ("fut_mult", 49, 81), ("cfut_base", 351, 151), ("cfut_mult", 150, 250)]),
+    // Quiets that lose material: how much they may lose.
+    ("exchange", &[("see_quiet", 8, 22), ("see_hung", 114, 314)]),
+    // Captures left out: what they must promise and may lose.
+    ("captures", &[("cfut_base", 161, 341), ("cfut_mult", 130, 270), ("see_noisy", 50, 120)]),
+    // Reverse futility: the margin.
+    ("reverse", &[("rfp_margin", 28, 56), ("rfp_curve", 27, 55)]),
+    // ... and how fast it bends upwards with depth (the same at four plies).
+    ("reverse_deep", &[("rfp_margin", 48, 36), ("rfp_curve", 17, 65)]),
+    // Late quiets: how much shallower, the same at every depth.
+    ("late_quiet", &[("eff_quiet_base", 81, -19)]),
+    // ... and how fast that grows with depth and number (the same at depth 8, move 10).
+    ("late_quiet_deep", &[("eff_quiet_base", -20, 82), ("eff_quiet_div", 203, 359)]),
+    // Late captures: how much shallower.
+    ("late_capture", &[("eff_noisy_base", 50, -70)]),
+    // The null move: how much shallower.
+    ("null", &[("nmp_base", 6118, 4070)]),
+    // ... and how fast that grows with depth (the same at ten plies).
+    ("null_deep", &[("nmp_base", 4094, 6094), ("nmp_slope", 469, 269)]),
+    // The test of the hash move: from which depth, for which scores, how deep.
+    ("test", &[("se_depth", 8, 6), ("se_known", 3, 5), ("se_share", 38, 52)]),
+    // ... and how far the others must fall short. No wider: at 7 the margin is nothing in 1.4%
+    // of the tests (at 6 in 2.4%, today and at 8 never), and a margin of nothing hides mates.
+    ("margin", &[("se_margin", 10, 8), ("se_former", 16, 0)]),
+    // ... and when it earns a second and a third ply.
+    ("plies", &[("se_second", 37, 7), ("se_third", 228, 68)]),
+    // ... and how much is taken off when it does not stand alone.
+    ("cuts", &[("se_neg_beta", 2585, 1385), ("se_neg_cut", 2673, 1473), ("se_neg_alpha", 1408, 688)]),
+    // Quiescence: which captures are tried.
+    ("quiescence", &[("qs_fut", 100, 212), ("qs_see", -2, -64)]),
+    // Yardstick, no question of effort: how loud the corrections are (their loop stays under 1.25).
+    ("loud_corrections", &[("corr_pawn", 150, 226), ("corr_nonpawn", 202, 302), ("corr_minor", 60, 90), ("corr_moves", 137, 205), ("corr_moves4", 77, 115)]),
+    // Yardstick: how loud the history is in the depth of a look.
+    ("loud_history", &[("eff_hist_quiet", 8000, 16900)]),
+    // Empty: it shows whether the margins are honest.
+    ("empty_one", &[]),
+    // Empty.
+    ("empty_two", &[]),
+];
+
+#[cfg(feature = "tune")]
+fn find(name: &str) -> &'static Param {
+    LIST.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no constant {name}"))
+}
+
+/// Where the leanings put a constant, before its bounds.
+#[cfg(feature = "tune")]
+fn leaned(constant: &Param, by: impl Fn(&str) -> i32) -> i32 {
+    let quarters: i32 = LEANINGS
+        .iter()
+        .flat_map(|(group, moved)| moved.iter().map(move |m| (group, m)))
+        .filter(|(_, (name, ..))| *name == constant.name)
+        .map(|(group, &(_, less, more))| {
+            let by = by(group);
+            if by > 0 { (less - constant.default) * by } else { (constant.default - more) * by }
+        })
+        .sum();
+    constant.default + (quarters as f64 / 4.0).round() as i32
+}
+
+/// Every constant of the groups to where they lean now.
+#[cfg(feature = "tune")]
+fn lean() {
+    let by = |group: &str| find(&format!("lean_{group}")).value.load(Relaxed);
+    for (name, ..) in LEANINGS.iter().flat_map(|(_, moved)| moved.iter()) {
+        let p = find(name);
+        p.value.store(leaned(p, by).clamp(p.min, p.max), Relaxed);
+    }
 }
 
 #[cfg(feature = "tune")]
@@ -479,6 +742,9 @@ pub fn set(name: &str, value: i32) -> bool {
     match LIST.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
         Some(p) => {
             p.value.store(value.clamp(p.min, p.max), Relaxed);
+            if p.name.starts_with("lean_") {
+                lean();
+            }
             true
         }
         None => false,
@@ -493,5 +759,35 @@ pub fn print_uci_options() {
     // For scripts/spsa.py: each tunable constant's final perturbation.
     for p in LIST.iter().filter(|p| p.step > 0.0) {
         println!("info string spsa {} step {}", p.name, p.step);
+    }
+}
+#[cfg(all(test, feature = "tune"))]
+mod tests {
+    use super::*;
+
+    /// All groups leaning all the way, in every company: no constant meets its bounds.
+    /// At 0 nothing moves, and the two ways lead to either side of today's value.
+    #[test]
+    fn leanings_stay_in_bounds() {
+        let groups = LIST.iter().filter(|p| p.name.starts_with("lean_")).count();
+        assert_eq!(groups, LEANINGS.len());
+        for (group, moved) in LEANINGS {
+            assert_eq!(find(&format!("lean_{group}")).default, 0);
+            for &(name, less, more) in *moved {
+                let p = find(name);
+                assert!((less - p.default) * (more - p.default) < 0, "{group}: {name}");
+                assert_eq!(leaned(p, |g| 4 * (g == *group) as i32), less);
+                assert_eq!(leaned(p, |g| -4 * (g == *group) as i32), more);
+                assert_eq!(leaned(p, |_| 0), p.default);
+                let way = |g: &str, up: bool| {
+                    let to = LEANINGS.iter().find(|(name, _)| *name == g).and_then(|(_, m)| m.iter().find(|m| m.0 == name));
+                    to.map_or(0, |to| if (to.1 > p.default) == up { 4 } else { -4 })
+                };
+                for up in [false, true] {
+                    let far = leaned(p, |g| way(g, up));
+                    assert!((p.min..=p.max).contains(&far), "{name}: {far}, bounds {} to {}", p.min, p.max);
+                }
+            }
+        }
     }
 }

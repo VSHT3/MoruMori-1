@@ -5,6 +5,7 @@
       [--tc 10+0.1] [--steps 3] [--r-end 0.04] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
       [--flip 0.75 [--switches "--on f_a"]]   (a factorial of the switches instead: scripts/factorial.py)
       [--book MoruMori-v4]                    (a file of books/ on the default branch, without .epd)
+      [--dry-run]                             (check the order and print it, send nothing)
   scripts/gha_spsa.py combine RUN_ID [--write]
 
 Each runner plays its own chain of scripts/spsa.py from the defaults (own
@@ -37,6 +38,7 @@ import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -52,16 +54,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def dispatch(a):
-    fields = {"name": a.name, "ref": pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
+    if a.flip == "lean":
+        import leanings
+        asked = re.search(r"--widths (\S+)", a.switches)
+        if found := leanings.cuts({k: int(v) for k, v in (p.split("=") for p in asked[1].split(","))} if asked else {}):
+            sys.exit("the engine would cut a constant at its bound:\n" + "\n".join(map(leanings.told, found)))
+    fields = {"name": a.name, "ref": a.ref if a.dry_run else pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     if a.flip:
         fields |= {"flip": a.flip, "switches": a.switches}
     if a.book != BOOK:
         fields["book"] = a.book
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
-    cmd = ["workflow", "run", WORKFLOW]
+    cmd = ["workflow", "run", WORKFLOW] + (["--ref", a.lane] if a.lane else [])
     for k, v in fields.items():
         cmd += ["-f", f"{k}={v}"]
+    if a.dry_run:
+        print("nothing is sent: gh " + shlex.join(cmd))
+        return
     gh(*cmd)
     # The dispatch API returns no id; find the run by its title.
     for _ in range(30):
@@ -169,8 +179,10 @@ def main():
     d.add_argument("--hash", type=int, default=32)
     d.add_argument("--minutes", type=int, default=320)
     d.add_argument("--exclude", default="tm_soft tm_share tm_travel")
-    d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance")
+    d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance; or lean: scripts/leanings.py, --tc nodes:share,...")
+    d.add_argument("--lane", help="branch whose workflow and books to run (default: the default branch)")
     d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"')
+    d.add_argument("--dry-run", action="store_true", help="check the order and print it, send nothing")
     d.add_argument("--book", default=BOOK, help="a file of books/ on the default branch, without .epd")
     c = sub.add_parser("combine")
     c.add_argument("run_ids", nargs="+")

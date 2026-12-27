@@ -2372,6 +2372,9 @@ impl Worker {
             && score >= beta
         {
             self.sh.tt.store(pos.table_key(), tt_move, score, raw_eval, known.min(depth), BOUND_LOWER, former_pv, ply);
+            if f_same_reply() != 0 {
+                self.stack[s].reply = tt_move;
+            }
             return score;
         }
         // What the opponent would do if we passed.

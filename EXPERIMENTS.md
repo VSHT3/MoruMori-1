@@ -342,6 +342,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) |  | adopted |
 | Moves to go: shared among five more moves (two), one move up to five shares (three) but no more than 30% of | `time/period` | rejected |
 | How much time at which point of a game, clocks with an increment |  | rejected |
+| Six ways back to a late move that was looked at too shallow, and to a fallen favourite |  | rejected |
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
 | Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `rules/clock-gui`, `rules/clock`, `time/slow-gui`, `f_k_more` | open |
@@ -358,6 +359,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The time that is left when the game ends, and two rules that spend it in the middle (`f_k_rest`, `f_k_middle`, 2026-12-27) | `rules/clock-middle` | rejected |
 | Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`, 2026-12-26) |  | inconclusive |
 | Time by how open the game is, counted on by the plan (`f_k_open`, 2026-12-26) |  | rejected |
+| Our own wrong moves followed down to the node where the right line was lost (2026-12-27) |  | measured |
+| The hash move's child answers before anything is searched (`f_v_known`, `f_v_known_near`, 2026-12-27) | `rules/known` | open |
+| Six ways back to a late move looked at too shallow, and to a fallen favourite (2026-12-27) | `f_v_third`, `f_v_heir`, `f_v_known_near` | rejected |
 | A last look at the chosen move from the other side of the board (`f_i6_ask`, 2026-12-27) | `experiment/six-chess` | rejected |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock`, `fix/own-rules` | rejected |
@@ -5536,6 +5540,9 @@ in 0.3.3 are rejected.
 | Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`) | **+0.46 +/- 5.51**, real clock 20+0.2 (3,040 games); in the factorial at 10+0.1 they had read +3.8 and +2.7 +/- 3.0, the best two of sixteen | not adopted |
 | Time by how open the game is, counted on by the plan (`f_k_open`) | on paper only: -5.5 +/- 1.4 at 60+0.6 by our judged logs, below zero at five clocks; never played | rejected (offline) |
 | A last look at the chosen move from the other side of the board (`f_i6_ask`) | its score is 0.75 +/- 0.30 points of 100 too high; a small look knows where, but thinking on there wins +0.26 +/- 0.36 and +0.55 +/- 0.49 points a case for 11% more nodes | rejected (offline) |
+| Our own wrong moves followed down to the node where the right line was lost | 78 mistakes, 130 controls: late quiets looked at too shallow ten plies and more from the leaves are 22% [13, 33] of the damage, 4.7 [2.3, 14] times the control; no single act mends 27% | measured |
+| The hash move's child answers before anything is searched (`f_v_known`, `f_v_known_near`) | near: nodes to depth 18 x0.80 [0.75, 0.85], speed -2.6%, +9.2 +/- 5.9 at 100,000 nodes a move (3,326 games); a bolder form -11.7 +/- 9.6 | open, in match two |
+| Six ways back to a late move that was looked at too shallow, and to a fallen favourite | none lives past its count | rejected (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -6238,6 +6245,95 @@ in 0.3.3 are rejected.
   nearly decided positions in one class.
 - Verdict: rejected (offline).
 - Code: none in the repository; the patch, against `ac69f7b`, is kept in the lab of Damián's agents.
+
+### Our own wrong moves followed down to the node where the right line was lost (2026-12-27)
+
+- Date: 2026-12-27. Alex's agent. Base `5157459`, bench 1276886, one thread, Hash 32.
+- What and why: before another rule is written, which act of the search loses the right line?
+- How: 400,000 nodes a move with the tables of the two own moves before. 78 of our own moves
+  that are at least 50 centipawns worse by 6 million nodes and by 3 million for either move
+  (45 from our 60+0.6 games against strong engines, used for finding boards only, 33 found
+  by comparing searches). The whole short search is written down; a second copy of the engine
+  walks from the wrong score down the refutation, and at every step where a rule had a hand
+  the short search is put back there with its own tables and asked again without that one
+  act. Control: 130 such walks on boards of the same games where the short search was right.
+  The line was set before: a cause mends at least 10% of the damage and twice as often as on
+  the control.
+- Share of the damage whose first mending act it is, 95% by boards; in brackets how often it
+  mends per 100 nodes of the path, times the control:
+  - **late quiet looked at shallower and never again, ten plies and more: 22% [13, 33]
+    (4.7 [2.3, 14])**, 26 of 56 undone against 9 of 121;
+  - second look a ply shorter than the node: 14%, half of it at the refutation (5 of 8
+    against 0 of 1), half at the move that cut (1.9 [0.7, 4.9]);
+  - hash move shortened by its own test: 8% (2.2 [0.5, 13] and 1.1 [0.4, 3.9]);
+  - table 6%, null move 4% [0, 12], reverse futility 4%, late captures 3%, ProbCut 2%, all
+    gates that leave moves out 4%, several moves cut 0;
+  - **no single act: 27% [17, 38]**, on the control 68%.
+- Another count of our own, with other boards, sizes and method, found the same first cause
+  (26 and 35%) and gives the hash move's test more (18 and 29%).
+- The cause cannot be mended by looking again everywhere: undone, such a look costs some
+  1,400 nodes, and a search takes thousands of them.
+- About half of our mistakes are a throw of dice: one constant moved by a hair plays another
+  move in 45 to 52% of them and the judge's move in 27 to 36% (on right moves another one in 5
+  to 9%). So an exam on such boards has to be read against shuffles, not against the base.
+- 34 of 58 over-rated moves were falling at the root when the nodes ran out; of 913 ordinary
+  stops 19%, and there a fall does not foretell another move (11% against 13% elsewhere).
+- Deceives: where the truth is half a pawn away any second look finds it more easily than on
+  a control; the mistakes were chosen by a score that fell soon after; 78 are few.
+- Verdict: a measurement.
+- Code: `count/wrong-moves` (`src/trace.rs`).
+
+### The hash move's child answers before anything is searched (`f_v_known`, `f_v_known_near`, 2026-12-27)
+
+- Date: 2026-12-27. Alex's agent. Base `5157459`.
+- What and why: undoing single acts in our own wrong moves cost next to nothing, for the
+  table knew most of what lay below. So ask it earlier. Where a cut is expected and the table
+  has a move, that move's own child is looked up before the null move, ProbCut and the test
+  against the others; deep enough and good enough, it is the answer. `f_v_known` wants the
+  child as deep as a full look; its rival `f_v_known_near` takes one up to four plies
+  shallower for 20 centipawns a missing ply. (Like idea, for all moves of a node: enhanced
+  transposition cutoffs, common knowledge.)
+- Counted (151 boards of our games, tables warm): nodes to depth 18 x0.87 [0.82, 0.92] and
+  x0.80 [0.75, 0.85]; to depth 22, about a million nodes, x0.93 [0.83, 1.04] and x0.78
+  [0.69, 0.87] (40 boards). Of 2,159 answers drawn by lot the search without the rule says
+  the same in 99.3%; a search four plies deeper calls 3% wrong, mostly children of full depth,
+  where nothing is paid.
+- Where the saving comes from: nearly all from nodes whose hash move would have been tested
+  and searched deeper. If those ask as before, x1.00 [0.95, 1.06]; if they want one ply more
+  x0.89, two x0.95. So the rule leaves out the test and the longer look as long as the last
+  ones hold.
+- All replies looked up, not the hash move's alone: x0.83 against x0.84 from six plies on, for
+  7 to 8% of the speed. 78 to 98% of the answers are the hash move's child.
+- Speed in searches of 2,000,000 nodes, Hash 256, Neoverse V2: -1.1% and -2.6%.
+- Games, fixed 100,000 nodes a move, book v5: near **+9.2 +/- 5.9** (3,326); near with a ply
+  more where the test waits +4.9 +/- 8.7 (1,480); eight plies at 10 centipawns, which saves
+  more (x0.73) and agrees as well at the node, **-11.7 +/- 9.6** (1,362). So neither nodes to a
+  depth nor a judge at the node foretells its worth.
+- Checked: tests with each on; thirteen level endings to depth 22, largest growth x1.3; the
+  zugzwang board with warm tables 12 of 12.
+- Verdict: **open**; it plays at 400,000 and 1,600,000 nodes among the riders.
+- Code: `rules/known` (one entry of the switch on `bench/tilts`).
+
+### Six ways back to a late move looked at too shallow, and to a fallen favourite (2026-12-27)
+
+- Date: 2026-12-27. Alex's agent. Base `5157459`; counts only, 151 boards to depth 18 unless
+  said otherwise.
+- A node of six plies and more that is about to say "no move" looks its replies up once more
+  in the table: one of them stands there as good enough in 0.02% of such nodes.
+- A late look that the table answers at once goes a ply deeper than the table knows: such were
+  14% of the 29 looks that would have mended a mistake, and 14% of those on right moves.
+- Doubt along the main line only: 5 of 26 mending looks lie on it.
+- First look yes, shorter second look no, then the full depth decides (`f_v_third`): 480 cases
+  in a million nodes from six plies on, 7% of the nodes; 10% turn, 30 of 66 of them rightly.
+- After a fall of the best move at the root all others are asked first whether they are worth
+  more (`f_v_heir`): one is in 1.5% of the falls, nodes x0.99 [0.94, 1.05]. Asked a window lower:
+  in 35%, nodes x1.08 [1.01, 1.16], and on our wrong moves no better than a shuffle.
+- No null move, or no ProbCut either, where the hash move's child promises beta at any depth:
+  x1.01 and x1.05 beside `f_v_known_near`.
+- To use: two thirds of the late moves that would have mended stand among the best three
+  losers of their node by the score of the short look, against one in eight by chance.
+- Verdict: **rejected**.
+- Code: `count/wrong-moves`.
 
 ### A last look at the chosen move from the other side of the board (`f_i6_ask`, 2026-12-27)
 

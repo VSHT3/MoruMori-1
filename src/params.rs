@@ -475,6 +475,12 @@ params! {
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
 
+    // ----- Rules of our records that were only read in short searches, or hardly -----
+    // The margin by which the other moves have to fall short of the hash move stops growing at
+    // twelve plies: their scores move by 7 to 8 centipawns a ply at every depth from nine on,
+    // while the margin doubles.
+    f_d5_bar = 0, 0, 1;
+
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

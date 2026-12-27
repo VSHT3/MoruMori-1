@@ -1894,7 +1894,8 @@ impl Worker {
         let trust = (e.depth - depth).clamp(-3, 3);
         let lead = (e.score - beta).clamp(-128, 128);
         let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * trust + se_lead() * lead / 32;
-        let bar = e.score - depth * margin.max(16) / 256;
+        let reach = if f_d5_bar() != 0 { depth.min(12) } else { depth };
+        let bar = e.score - reach * margin.max(16) / 256;
         // At depth 0 quiescence would answer, which knows no excluded move.
         let look = ((depth - 1) * se_share() / 100).max(1);
         if let Some(score) = self.told(pos, e.mv, bar, beta, look) {

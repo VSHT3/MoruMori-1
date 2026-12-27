@@ -6554,7 +6554,7 @@ Recipe, loss, schedule.
 | `few` once more, on other rows: up to 26 men, and divided by queens (`mm-g-queens`, 2026-12-26) | three networks, `few` divided by queens, over `pp1024g8g`'s pair, node clock 10+0.1: **+7.2 +/- 4.8** (4,000 games), 2.5% of speed charged. Error on unseen boards against the plain `few`: up to 26 men +0.24% +/- 0.10; **with a queen -2.65% +/- 0.27, without -2.83% +/- 0.16** | up to 26 men rejected; the division by queens open, 60+0.6 decides |
 | A third of all looks on newer games: the two halves of `pp1024g8g` (`mm-g-pair`, 2026-12-26) | over 0.3.2's pair, node clock 10+0.1: +4.1 +/- 4.9 (4,000 games) | inconclusive; the parent of the division by queens |
 | Last stages of specialists at 5e-4 instead of 2e-4 (`pp1024g8g-many5`, `-fewq5`, `-fewn5`, 2026-12-26) | error on unseen boards against the same stage at 2e-4: `many` -0.57% +/- 0.16, `fewq` -0.19% +/- 0.17, `fewn` -0.51% +/- 0.16; without queens and 18 to 21 men +1.55% +/- 0.36 | taken for `pp1024g8h`; no match of its own |
-| Castling rights as inputs, played: `many` with them in two trainings (`mm-g-rights`, `mm-h-rights`, 2026-12-26) | node clock 10+0.1, 4,000 games each, over the same network without: **+5.8 +/- 4.9** and **+6.0 +/- 4.8**, together +5.9 +/- 3.4; at 60+0.6, with `pp1024g8h` as parent, over `pp1024g8g`'s three networks **+7.1 +/- 6.5** (2,000 games). No speed lost. 3.0% less error with 22 to 32 men on unseen boards | adopted for 0.3.3 |
+| Castling rights as inputs, played: `many` with them in two trainings (`mm-g-rights`, `mm-h-rights`, 2026-12-26) | node clock 10+0.1, 4,000 games each, over the same network without: **+5.8 +/- 4.9** and **+6.0 +/- 4.8**, together +5.9 +/- 3.4; at 60+0.6, with `pp1024g8h` as parent, over `pp1024g8g`'s three networks **+7.1 +/- 6.5** (2,000 games). No speed lost. 2.8% less error with 22 to 32 men on unseen boards | adopted for 0.3.3 |
 | The corrected label from the first step, maps of their own and 5e-4 in the last stages: `pp1024g8h` (`mm-h-queens`, 2026-12-26) | three networks over the three of `pp1024g8g`, node clock 10+0.1: +1.7 +/- 4.9 (4,000 games) | inconclusive; the parent of the network with castling rights |
 | A specialist branched off its parent early (`pp1024g8h-earlymany`, 2026-12-26) | `many` out of the parent at 57% of its steps, 0.60% +/- 0.18 less error than out of the finished one; three networks with it over the same with the ordinary one, node clock 10+0.1: -2.8 +/- 6.7 (2,000 games) | inconclusive: level in games, 43% of the parent saved |
 | A network that only the root calls, for boards without queen and rook (2026-12-26) | 8,000 own games: 22.2% reach such a root with at most 21 men, 6.1% of all with a lead of 0.25 to 2.00, the rest is settled | rejected by a count, not trained |
@@ -8674,16 +8674,21 @@ Recipe, loss, schedule.
 
   | Boards | Share | `rig1` | `manyr` | Lean, `many` | Lean, `manyr` |
   |---|---|---|---|---|---|
-  | all | 100% | -2.63% +/- 0.07 | **-2.98% +/- 0.07** | +1 | +1 |
-  | nobody has king and rook at home | 41.8% | -0.19% | -0.14% | 0 | 0 |
-  | both may castle | 30.3% | -1.73% | -3.14% | +3 | +3 |
-  | only the mover may | 11.9% | -2.21% | -2.73% | +4 | 0 |
-  | only the other may | 9.6% | -3.03% | -3.29% | -2 | +1 |
-  | the mover has lost it | 3.3% | -23.6% | **-23.7%** | **-33** | **+1** |
-  | the other has lost it | 3.2% | -17.2% | **-18.2%** | **+34** | **0** |
+  | all | 100% | -2.49% +/- 0.07 | **-2.81% +/- 0.07** | +1 | +1 |
+  | nobody has king and rook at home | 41.8% | -0.18% | -0.14% | 0 | 0 |
+  | both may castle | 30.3% | -1.70% | -3.05% | +3 | +3 |
+  | only the mover may | 11.9% | -2.12% | -2.60% | +4 | 0 |
+  | only the other may | 9.6% | -2.92% | -3.18% | -1 | +2 |
+  | the mover has lost it | 3.3% | -22.9% | **-23.0%** | **-30** | **+4** |
+  | the other has lost it | 3.2% | -16.5% | **-17.4%** | **+30** | **-3** |
 
-  `manyr` by men: 22 to 25 -1.3%, 26 to 29 -3.6%, 30 to 32 -6.3%; results -70 +/- 3
-  (1e-5) over all.
+  By men, `manyr`: 22 to 25 -1.2%, 26 to 29 -3.5%, 30 to 32 -6.2%. Results (1e-5): `rig1`
+  -62 +/- 3, `manyr` -70 +/- 3.
+- These numbers were read twice. The generator of v034 had multiplied its scores by a
+  factor for the men on the board (0.75 to 1.11) and by 0.84 with a pawn one step from
+  promotion. AdvantageLab found it; with both divided out the table is as above. Before, it
+  said -2.63% and -2.98%, and leans of -33 and +34. No sign changed, and the
+  forecasts below were made on those.
 - Games, `exp/castle-rows` 7942ed6 on both sides, node clock 10+0.1, Hash 64, book v4,
   4,000 each in full:
 
@@ -8722,7 +8727,7 @@ Recipe, loss, schedule.
   only. Its three specialists have output layers of their own and train at 5e-4.
 - Reading on unseen boards against `pp1024g8g`'s three: nearer to the results, `fewq` -48
   +/- 14, `fewn` -40 +/- 7, `many` -10 +/- 4 (1e-5), and further from the look-ahead scores
-  (+1.4%, +4.2%, +0.8%), as a moved target must be.
+  (+1.4%, +4.2%, +1.0%), as a moved target must be.
 - Sizes at the queen trade: `fewq` x 1.1436, `fewn` x 1.1529, `many` x 0.9282. Unscaled the
   halves keep 0.876 of a lead when queens are traded, one network 0.870: the corrected
   label nearly makes the two agree by itself.
@@ -8742,7 +8747,8 @@ Recipe, loss, schedule.
   446,535, with the same rows, rate and seed: 2.58 million steps in all, not 3.57.
 - Reading, 3.1 million quiet rows with 22 to 32 men that neither had seen, against
   `pp1024g8h-many`: **0.60% +/- 0.18 less error** to the look-ahead scores, results -5 +/-
-  6 (1e-5). The line, written before: more than 0.5% MORE error is dead.
+  6 (1e-5). The line, written before: more than 0.5% MORE error is dead. On the 5.9 million
+  boards of v034, read later, 0.42% +/- 0.08 less, results -4 +/- 3.
 - The match: `mm-h-early` against `mm-h-queens`, the same `fewq` and `fewn` in both,
   `exp/own-drawers` 5c123d1, node clock 10+0.1, Hash 64: **-2.8 +/- 6.7**, 2,000 games in
   full (490-506-1,004), Ptnml [3, 193, 622, 181, 1]. Forecast +1 (-5 to +7).
@@ -8752,13 +8758,13 @@ Recipe, loss, schedule.
   | Change | Error to the scores | Results (1e-5) | Elo |
   |---|---|---|---|
   | `few` divided by queens | -2.7%, -2.8% (2 to 21 men) | -60, -40 | +7.2 +/- 4.8, 2.5% of speed paid |
-  | castling rights, short stages | -2.6% (22 to 32) | not read | +5.8 +/- 4.9 |
-  | castling rights, full stage | -3.0% (22 to 32) | -70 | +6.0 +/- 4.8 |
-  | `pp1024g8h`'s label, maps and rate | +0.8% to +4.2% | -10 to -48 | +1.7 +/- 4.9 |
-  | branched off early | -0.6% (22 to 32) | -5 | -2.8 +/- 6.7 |
+  | castling rights, short stages | -2.5% (22 to 32) | -62 | +5.8 +/- 4.9 |
+  | castling rights, full stage | -2.8% (22 to 32) | -70 | +6.0 +/- 4.8 |
+  | `pp1024g8h`'s label, maps and rate | +1.0% to +4.2% | -10 to -48 | +1.7 +/- 4.9 |
+  | branched off early | -0.4% to -0.6% (22 to 32) | -5 | -2.8 +/- 6.7 |
 
-  Three percent of the error showed in games each time. What moved less did not, and
-  matches of this length could not have shown it.
+  Two and a half to three percent of the error showed in games each time. What moved less
+  did not, and matches of this length could not have shown it.
 - Verdict: inconclusive: level in games. It is used for `pp1024g8i` because it saves 43%
   of the parent, not because it is stronger.
 - Limits: one seed, `many` alone. Whether the smaller error comes from the early branch

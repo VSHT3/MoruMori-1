@@ -1820,6 +1820,7 @@ impl Worker {
     fn qsearch_in(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
+        crate::lab::tick(self.nodes);
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
@@ -2191,7 +2192,7 @@ impl Worker {
         {
             return -INF;
         }
-        if lab_ghost() == 0 {
+        if crate::lab::ghost() == 0 {
             self.sh.tt.store(pos.table_key(), mv, score, raw_eval, (e.depth + 1).min(depth), BOUND_LOWER, former_pv, ply);
         }
         score
@@ -2243,6 +2244,7 @@ impl Worker {
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
+        crate::lab::tick(self.nodes);
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
@@ -2322,7 +2324,7 @@ impl Worker {
                 return e.score;
             }
             // (A ply may still come back below.)
-            if lab_form() >= 2 && (f_v_known() | f_v_known_near() | lab_ghost()) != 0
+            if crate::lab::form() >= 2 && (f_v_known() | f_v_known_near() | crate::lab::ghost()) != 0
                 && cut_node
                 && !must_move
                 && depth + (previous.spared >= again_back()) as i32 >= known_depth()
@@ -2333,14 +2335,14 @@ impl Worker {
 
         crate::lab::at(2);
         // (A ply may still come back below.)
-        let asks = lab_form() == 1
-            && (f_v_known() | f_v_known_near() | lab_ghost()) != 0
+        let asks = crate::lab::form() == 1
+            && (f_v_known() | f_v_known_near() | crate::lab::ghost()) != 0
             && cut_node
             && !testing
             && !must_move
             && depth + (previous.spared >= again_back()) as i32 >= known_depth()
             && !tt_move.is_none();
-        let mut child = if lab_ask() == 1 && asks {
+        let mut child = if crate::lab::ask() == 1 && asks {
             crate::lab::enter(14);
             let key = self.ask(pos, tt_move);
             crate::lab::leave();
@@ -2448,7 +2450,7 @@ impl Worker {
                     && (lab_fits() != 0 && child != 0 || pos.is_pseudo_legal(e.mv))
             });
 
-        if lab_ask() == 2 && asks {
+        if crate::lab::ask() == 2 && asks {
             child = self.ask(pos, tt_move);
         }
 
@@ -2488,32 +2490,32 @@ impl Worker {
         // the longer look are not made again as long as the last ones hold. (Like idea, for all
         // moves of a node: enhanced transposition cutoffs, common knowledge. The histories learn
         // nothing here, as at any answer of the table.)
-        if lab_form() == 1 {
-            if lab_ask() == 0 && asks {
+        if crate::lab::form() == 1 {
+            if crate::lab::ask() == 0 && asks {
                 child = self.ask(pos, tt_move);
             }
             if child != 0 && depth >= known_depth() {
                 crate::lab::enter(13);
                 let score = self.known_fast(pos, tt_move, child, beta, depth, ply, raw_eval, former_pv);
                 crate::lab::leave();
-                if lab_ghost() != 0 {
+                if crate::lab::ghost() != 0 {
                     std::hint::black_box(score);
                 } else if score != -INF {
                     return score;
                 }
             }
         }
-        if lab_form() == 3 && (f_v_known() | f_v_known_near() | lab_ghost()) != 0 && cut_node && !testing && !must_move && !tt_move.is_none() && depth >= known_depth() {
+        if crate::lab::form() == 3 && (f_v_known() | f_v_known_near() | crate::lab::ghost()) != 0 && cut_node && !testing && !must_move && !tt_move.is_none() && depth >= known_depth() {
             crate::lab::enter(13);
             let score = self.known_whole(pos, tt_move, beta, depth, ply, raw_eval, former_pv);
             crate::lab::leave();
-            if lab_ghost() != 0 {
+            if crate::lab::ghost() != 0 {
                 std::hint::black_box(score);
             } else if score != -INF {
                 return score;
             }
         }
-        if (lab_form() == 0 || lab_form() == 2) && f_v_known() | f_v_known_near() != 0
+        if (crate::lab::form() == 0 || crate::lab::form() == 2) && f_v_known() | f_v_known_near() != 0
             && cut_node
             && !testing
             && !must_move
@@ -2526,7 +2528,7 @@ impl Worker {
             self.sh.tt.store(pos.table_key(), tt_move, score, raw_eval, known.min(depth), BOUND_LOWER, former_pv, ply);
             return score;
         }
-        if (lab_form() == 0 || lab_form() == 2) && lab_ghost() != 0 && cut_node && !testing && !must_move && !tt_move.is_none() && depth >= known_depth() && beta.abs() < MATE_IN_MAX {
+        if (crate::lab::form() == 0 || crate::lab::form() == 2) && crate::lab::ghost() != 0 && cut_node && !testing && !must_move && !tt_move.is_none() && depth >= known_depth() && beta.abs() < MATE_IN_MAX {
             std::hint::black_box(self.asked(pos, tt_move, None, beta, depth, ply).filter(|a| a.0 >= beta));
         }
         crate::lab::at(4);
@@ -3344,6 +3346,7 @@ impl Worker {
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
         crate::lab::begin();
+        crate::lab::begin_turns();
         let main = self.id == 0;
         self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;

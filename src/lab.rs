@@ -24,7 +24,6 @@ struct Lab {
 static mut L: Lab = Lab { page: [core::ptr::null(); E], fd: [0; E], last: [0; E], own: [[0; E]; 512], stage: [0; 512], top: 0, sum: [[0; E]; KINDS], n: [0; KINDS], extra: [0; 16] };
 
 pub fn open() {
-    if lab_count() == 0 { return; }
     let kind: u64 = std::fs::read_to_string("/sys/bus/event_source/devices/cpu_core/type").unwrap().trim().parse().unwrap();
     // cycles, instructions, loads that no cache held (by the retired loads)
     for (i, (ty, config)) in [(0u32, kind << 32), (0, 1 | kind << 32), (kind as u32, 0x20d1)].into_iter().enumerate() {
@@ -125,4 +124,51 @@ pub fn print() {
 pub fn begin() {
     if lab_count() == 0 { return; }
     unsafe { open(); L.top = 0; L.last = now(); }
+}
+
+// ----- Forms in turn, within one search -----
+pub struct Turns { pub forms: [u32; 16], pub n: usize, pub phase: usize, pub now: u32, last: [u64; E], took: Vec<[u64; E]> }
+pub static mut T: Turns = Turns { forms: [0; 16], n: 1, phase: 0, now: 0, last: [0; E], took: Vec::new() };
+/// form * 10 + ask, and 100 for a look whose answer is thrown away; 100 alone looks as today, 190 not at all
+#[inline(always)]
+pub fn form() -> i32 { unsafe { (T.now / 10 % 10) as i32 } }
+#[inline(always)]
+pub fn ask() -> i32 { unsafe { (T.now % 10) as i32 } }
+#[inline(always)]
+pub fn ghost() -> i32 { unsafe { (T.now / 100) as i32 } }
+#[inline(always)]
+pub fn tick(nodes: u64) {
+    if nodes & 1023 == 0 { turn(nodes >> 10) }
+}
+#[inline(never)]
+fn turn(i: u64) {
+    unsafe {
+        let t = now();
+        let last = T.last;
+        (*(&raw mut T.took)).push(std::array::from_fn(|k| t[k].wrapping_sub(last[k])));
+        T.now = T.forms[((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as usize + T.phase) % T.n];
+        T.last = now();
+    }
+}
+pub fn begin_turns() {
+    unsafe {
+        open();
+        (*(&raw mut T.took)).clear();
+        T.now = T.forms[T.phase % T.n];
+        T.last = now();
+    }
+}
+/// `turns forms 0 10 11`, `turns phase 2`, `turns tell`
+pub fn command(words: &[&str]) {
+    unsafe {
+        match words[1] {
+            "forms" => { T.n = words.len() - 2; for (i, w) in words[2..].iter().enumerate() { T.forms[i] = w.parse().unwrap(); } T.now = T.forms[0]; }
+            "phase" => T.phase = words[2].parse().unwrap(),
+            _ => {
+                let mut s = String::from("turns");
+                for t in (*(&raw const T.took)).iter() { s += &format!(" {} {} {}", t[0], t[1], t[2]); }
+                println!("{s}");
+            }
+        }
+    }
 }

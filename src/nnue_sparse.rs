@@ -326,6 +326,14 @@ macro_rules! by_shape {
                 let ($pa, $ps): (&[*const i8], &[*const i8]) = (&[], &[]);
                 $body
             }
+            (2, 2) => {
+                let ($pa, $ps) = ($pa.get_unchecked(..2), $ps.get_unchecked(..2));
+                $body
+            }
+            (2, 3) => {
+                let ($pa, $ps) = ($pa.get_unchecked(..2), $ps.get_unchecked(..3));
+                $body
+            }
             _ => $body,
         }
     }};

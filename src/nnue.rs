@@ -840,6 +840,9 @@ struct Entry {
     /// Both views for each network of the file, one after the other.
     vals: [[i16; HIDDEN]; 2 * PARTS],
     computed: [bool; 2 * PARTS],
+    /// A step went over this ply once without working out its views
+    /// (`step_over`), by network.
+    passed: [bool; PARTS],
     /// A king move changed this view's orientation: rebuild rather than update.
     refresh: [bool; 2],
     /// The first board after a border: another network answers from here on.
@@ -1263,6 +1266,7 @@ impl Accumulators {
         e.computed = [false; 2 * PARTS];
         e.computed[2 * part..2 * part + 2].fill(true);
         e.refresh = [false; 2];
+        e.passed = [false; PARTS];
         e.hand = false;
         #[cfg(threats)]
         e.th.reset(pos);
@@ -1275,6 +1279,7 @@ impl Accumulators {
         let e = &mut self.memory.stack[ply];
         e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];
+        e.passed = [false; PARTS];
         e.hand = false;
         let us = prev.stm;
         let (from, to) = (mv.from(), mv.to());
@@ -1312,6 +1317,7 @@ impl Accumulators {
         let e = &mut self.memory.stack[ply];
         e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];
+        e.passed = [false; PARTS];
         e.hand = false;
         e.n_add = 0;
         e.n_sub = 0;

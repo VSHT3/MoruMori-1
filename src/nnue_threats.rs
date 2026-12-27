@@ -690,6 +690,122 @@ impl Accumulators {
         }
     }
 
+    /// Whether the step to the ply `at`, on the way to `ply`, is to go on to the
+    /// next: where no king moves, and not a second time. Of the plies on the way
+    /// two in three are never needed again, but the others often many times.
+    #[inline(always)]
+    fn passes(&mut self, at: usize, ply: usize) -> bool {
+        if at >= ply {
+            return false;
+        }
+        let part = self.part;
+        let [before, e, after] = &mut self.memory.stack[at - 1..=at + 1] else { unreachable!() };
+        !std::mem::replace(&mut e.passed[part], true) && before.th.ksq == after.th.ksq
+    }
+
+    /// Both views of ply `ply` from ply `ply - 2` in one pass, as `step`
+    /// does from `ply - 1`. No king has moved between them.
+    #[inline(never)]
+    fn step_over(&mut self, net: &Part, ply: usize, mut fuse: Option<(&mut sparse::Input, usize)>) {
+        let part = self.part;
+        let [before, between, e] = &mut self.memory.stack[ply - 2..=ply] else { unreachable!() };
+        const ROOM: usize = 2 * (MAX_DELTAS + PAIR_CHANGES + PIECES + 2);
+        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; ROOM]; 2];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; ROOM]; 2];
+        let (mut na, mut ns) = ([0usize; 2], [0usize; 2]);
+        let views = [WHITE, BLACK].map(|p| view(&net.maps, p, e.th.ksq[p] as usize));
+        // The men that come and go, each a piece and its square.
+        let (mut come, mut gone) = ([(0u8, 0u8); 4], [(0u8, 0u8); 8]);
+        let (mut n_come, mut n_gone) = (0, 0);
+        // A piece that moved and was taken where it went leaves no trace.
+        let taken = (between.n_add > 0 && e.n_sub == 2 && e.sub[1] == between.add[0]) as usize;
+        for (i, e) in [&mut *between, &mut *e].into_iter().enumerate() {
+            e.th.find_changes();
+            #[cfg(target_feature = "avx2")]
+            for k in 0..2 {
+                let (a, s) = unsafe {
+                    threats::rows::<THREAT_HIDDEN>(
+                        &e.th.deltas,
+                        k,
+                        views[k].flip,
+                        net.threat_weights.as_ptr().cast(),
+                        adds[k].as_mut_ptr().add(na[k]).cast(),
+                        subs[k].as_mut_ptr().add(ns[k]).cast(),
+                    )
+                };
+                na[k] += a;
+                ns[k] += s;
+            }
+            #[cfg(not(target_feature = "avx2"))]
+            for &d in e.th.deltas.as_slice() {
+                let plus = d.add() as usize;
+                for k in 0..2 {
+                    let (f, keep) = threats::row(k, views[k].flip, d);
+                    let r = threat_row(net, f);
+                    sparse::prefetch_narrow(r);
+                    adds[k][na[k]].write(r);
+                    subs[k][ns[k]].write(r);
+                    na[k] += plus & keep as usize;
+                    ns[k] += (plus ^ 1) & keep as usize;
+                }
+            }
+            #[cfg(pawn_pairs)]
+            e.th.pawns.changes(|c| {
+                let plus = c.add() as usize;
+                for k in 0..2 {
+                    let r = pair_row(net, pawn_pairs::index(k, views[k].flip, c));
+                    sparse::prefetch_narrow(r);
+                    adds[k][na[k]].write(r);
+                    subs[k][ns[k]].write(r);
+                    na[k] += plus;
+                    ns[k] += plus ^ 1;
+                }
+            });
+            for &man in &e.add[if i == 0 { taken } else { 0 }..e.n_add as usize] {
+                come[n_come] = man;
+                n_come += 1;
+            }
+            for &man in &e.sub[..e.n_sub as usize - if i == 1 { taken } else { 0 }] {
+                gone[n_gone] = man;
+                n_gone += 1;
+            }
+            if net.castles && e.n_sub > 0 {
+                // SAFETY: not a null move, so `push_threats` wrote it.
+                let mut lost = unsafe { e.th.prev.assume_init_ref() }.castling_lost(e.th.mv);
+                while lost != 0 {
+                    let sq = pop_lsb(&mut lost);
+                    gone[n_gone] = (castling_man(sq), sq as u8);
+                    n_gone += 1;
+                }
+            }
+        }
+        for k in 0..2 {
+            let (add, sub, mut na, mut ns) = (&mut adds[k], &mut subs[k], na[k], ns[k]);
+            if cfg!(target_feature = "avx2") {
+                sub[ns].write(sparse::nothing());
+                ns += (na + ns + n_come + n_gone) & 1;
+            }
+            let threat = (na, ns);
+            let w = |(piece, sq): (u8, u8)| row(net, feature(k, views[k], piece as usize, sq as usize)).as_ptr();
+            for &man in &come[..n_come] {
+                add[na].write(w(man));
+                na += 1;
+            }
+            for &man in &gone[..n_gone] {
+                sub[ns].write(w(man));
+                ns += 1;
+            }
+            let own = 2 * part + k;
+            e.computed[own] = true;
+            let (out, src) = (&mut e.vals[own], &before.vals[own]);
+            let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
+            match &mut fuse {
+                Some((l1, stm)) => sparse::update_transform_rows(out, src, add, sub, threat, l1, (k ^ *stm) * (HIDDEN / 2)),
+                None => sparse::apply_rows(out, src, add, sub, threat),
+            }
+        }
+    }
+
     /// The nearest ply at or above `ply`, the ply of `pos`, where the view is
     /// computed. If a mirror change lies on the way there, the view is rebuilt
     /// at that ply first: rebuilt at `ply`, it would have to be again for every
@@ -771,10 +887,23 @@ impl Accumulators {
         };
         if from[0] == from[1] && from[0] < ply {
             count!(VIEWS, 2);
-            for i in from[0] + 1..ply {
-                self.step(net, i, [WHITE, BLACK], None);
+            let mut at = from[0];
+            loop {
+                let two = self.passes(at + 1, ply);
+                at += 1 + two as usize;
+                let last = at == ply;
+                let fuse = last.then_some((&mut l1, pos.stm));
+                if two {
+                    self.step_over(net, at, fuse);
+                } else if last {
+                    self.step(net, at, [WHITE, BLACK], fuse);
+                } else {
+                    self.step(net, at, [WHITE, BLACK], None);
+                }
+                if last {
+                    break;
+                }
             }
-            self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
         } else {
             for persp in [WHITE, BLACK] {
                 self.evaluate_view(net, pos, ply, persp, from[persp], &mut l1);

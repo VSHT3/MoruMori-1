@@ -15029,6 +15029,13 @@ node count unchanged unless noted.
   a broken file; two engines with 256 MB and four with 1,024, all in large pages; of
   four with 3,500 one got them and three took ordinary ones, with the same search;
   a table larger than the machine still becomes 64 MB with the old message.
+- The line for the user, run 52109492992 (one hosted machine, Xeon 6973P-C): after
+  twelve changes of `Hash` and `Threads`, 1 MB to more than the machine has, N was each
+  time what Windows itself reports as large pages of the process, 336 MB at Hash 256
+  with one thread (256 hash, 72 networks, 6 histories, 2 accumulators). The free memory
+  fell by 380, 43 of it the ordinary part of the program. A hash too large for the pages
+  shows as 80 MB. Nothing is said when nothing was made anew, and nothing at all without
+  the right. All 120 + 18 tests and the check of the package pass both ways.
 - Limits:
   - The profile in the timed file was that of `7853e39`. Nine functions of the new
     source no longer fit it, all cold but `Accumulators::rebuild`, which is rare. A

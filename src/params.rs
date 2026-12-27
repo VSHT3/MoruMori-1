@@ -482,14 +482,8 @@ params! {
     // Counted on positions of our own games at 60+0.6, tables warm from the moves before, one
     // thread: 134 searches of 100,000 nodes and 75 of 1,000,000. At cases drawn by lot the
     // process was copied: once as it is, once the other way, once a search four plies deeper as
-    // the judge. "Harm": answers spoiled less answers mended for a million nodes saved; at
-    // other nodes with six plies left and more a ply less costs 223 and 160, by size.
+    // the judge. Of two figures the first is from the small searches.
     //
-    // The table remembers how often in a row deeper searches of a node gave the same answer.
-    // From six plies on an answer given three times that lacks one ply is taken, and asked
-    // again when it lacks two. Harm 58 [22, 129] and 22 [3, 56]; a tenth of the nodes.
-    // (Like idea: Coda, Cinder, Ethereal, PlentyChess.)
-    f_k6_steady = 0, 0, 1;
     // Of two results of one position the one two plies deeper and more stays in the table,
     // whatever each of them says, but at most fifteen times running: what cannot answer
     // must not keep the answers out for ever. The newer best move goes to it all the same.
@@ -499,7 +493,8 @@ params! {
     // would cost the newest result alone spares 12.7 and 12.5%, today's rule 13.4 and 13.5,
     // the deeper by one or two plies 13.5 and 13.7, by three or six less; staying three
     // times costs 0.05 of that, fifteen times nothing. Without an end to it locked endings
-    // took five times the nodes and more in 12 of 645 cases, with it in none, today in 2.
+    // took five times the nodes and more in 12 of 645 cases, with it in none, today in 2
+    // (counted with the searches before, below).
     // (Moves, evaluations and what the test of the hash move asks were not counted.)
     f_k6_deeper = 0, 0, 1;
     // The same, and results of the two searches before stay as well (acts whether the switch
@@ -507,6 +502,7 @@ params! {
     // 8 and 16% of all nodes ask what the last search knew and the first, shallow iterations
     // of this one have written over.
     f_k6_last_search = 0, 0, 1;
+    // The table remembers how often in a row deeper searches of a node gave the same answer.
     // From twelve plies on late moves of a node that has failed low four times running lose
     // half a ply. A ply less changes 46 and 28 answers for a million nodes there, 344 and
     // 183 where it has failed low once or twice.

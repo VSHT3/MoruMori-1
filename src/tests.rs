@@ -414,8 +414,8 @@ fn hash_table_keeps_what_matters() {
     }
     let tt = TT::new(1);
     let mv = Move::new(12, 28, DOUBLE_PUSH);
-    // Small keys all fall into the first bucket; their two lowest bits are not the position's.
-    let at = |key: u64| key << 2;
+    // Small keys all fall into the first bucket; their six lowest bits are not the position's.
+    let at = |key: u64| key << 6;
     let put = |key: u64, depth: i32| tt.store(at(key), mv, 10, 20, depth, BOUND_LOWER, false, 0);
     let there = || (1..=6).filter(|&key| tt.probe(at(key), 0).is_some()).collect::<Vec<u64>>();
     put(1, 11);

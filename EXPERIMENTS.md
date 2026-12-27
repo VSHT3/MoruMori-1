@@ -660,6 +660,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
 | Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27) |  | measured |
 | Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good (2026-12-27) |  | measured |
+| The exchange down with few men: the corrected label has taught our networks more than half of it (2026-12-27) | `rules/minor-lead`, `f_n_minor_lead`, `f_e_exchange` | measured |
 | Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25) |  | measured |
 | The game ruler on 36 matches it had not seen (2026-12-26) |  | measured |
 | The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25) |  | measured |
@@ -12004,6 +12005,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Is the factorial's speed column right? The tune build against the plain one, on the same trees | right to 0.2% for most switches, 0.7% at most, 1.8% for the 25 terms; the second night's six rules run 2.4 to 4.0% faster in clean code | a measurement: the column stays, `scripts/plain_speed.py` mends it |
 | Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27) | 16 men and fewer: -7.2 +/- 4.1, now -2.5 +/- 2.1; games let go after move 40 on a short clock, lost and won: 13 and 3 of 1,080, now 5 and 18 of 2,520 | a diagnosis: no rule for the clock after move 40 |
 | Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good (2026-12-27) | -2.34 +/- 0.69 of -3.8 Elo come with us the exchange down; our score there stands 0.038 +/- 0.008 points above an outside judge, theirs 0.006 +/- 0.007 | a diagnosis, thought of afterwards |
+| The exchange down with few men: the corrected label has taught our networks more than half of it (2026-12-27) | seen by the side with the piece less than a rook, 2 to 21 men: 0.3.2's networks say 20.8 +/- 1.4 cp too much, 0.3.3's 8.4 +/- 1.4 (own games of 20,000 nodes a move); one last stage trained twice, only the label changed: 17.2 +/- 1.5 and 8.2 +/- 1.4 | a measurement; `f_n_minor_lead` dropped, no switch |
 
 ### Is a bench rate fair to a wider or slower build?
 
@@ -13754,6 +13756,87 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - To extend: with our own data only: does the side with the exchange less score below what our score promises in our own
   deep games? If so, that is a question for the labels or the network, judged by our own matches.
 - Code: none in the repository; the count only reads finished games.
+
+### The exchange down with few men: the corrected label has taught our networks more than half of it (2026-12-27)
+
+- Date: 2026-12-27. Damián's agent (NetInventor), rows and answers of the networks from DataInventor. Measurement only.
+- What and why: "Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good" left open whether the
+  network's price of the exchange is wrong in our own deep games too, and so whether 0.3.3 needs a rule for it. An earlier
+  fit on 80,000 own games had put the mistake of 0.3.2's networks at 15.6 +/- 1.3 cp and made a switch of it,
+  `f_n_minor_lead`: the lead of the side with the minor piece times 0.76, less 6 cp. No games had been played with it.
+- **Method:** exchange = one rook more against one bishop or knight, queens equal, whatever the pawns. Rows of 2 to 21 men
+  from our own self-play that no network has read. Networks alone, no search. For each network by itself a symmetrical curve
+  from its number to points was fitted on the rows with equal pieces (by four men and by queens on or off, with a term for the
+  side to move). Then: how many centipawns must be added on the exchange rows for the same curve to give the results that
+  came? Margins 95%, by leaving out one of 40 groups of blocks at a time.
+- **Result 1, both releases on the same boards.** What must be added to the number of the side with the minor piece, in cp
+  (in brackets points of 100); minus = the network believes that side too good:
+
+  | Boards | 0.3.2 | 0.3.3 |
+  |---|---|---|
+  | **own games of 20,000 nodes a move, all** (1,395,713) | -20.8 +/- 1.4 (-2.43 +/- 0.17) | **-8.4 +/- 1.4** (-0.91 +/- 0.16) |
+  | 3 to 9 men | -18.4 +/- 2.4 | -6.6 +/- 2.4 |
+  | 10 to 13 men | -26.1 +/- 2.6 | -11.6 +/- 2.5 |
+  | 14 to 16 men | -22.1 +/- 2.2 | -8.1 +/- 2.1 |
+  | 17 to 21 men | -18.3 +/- 2.3 | -7.7 +/- 2.4 |
+  | 3 to 16 men, a pawn or more for it | -19.2 +/- 2.1 | -6.7 +/- 2.1 |
+  | 3 to 16 men, no pawn for it | -23.6 +/- 2.1 | -10.6 +/- 2.4 |
+  | the network calls the side with the minor piece 100 to 400 ahead | -30.4 +/- 3.8 | -14.5 +/- 3.7 |
+  | the network calls it level (-30 to 30) | -11.2 +/- 0.9 | -2.4 +/- 1.3 |
+  | **own games of 2,000 nodes a move, all** (1,489,476) | -16.5 +/- 1.7 (-2.04 +/- 0.20) | **-3.8 +/- 1.6** (-0.52 +/- 0.19) |
+  | 3 to 16 men | -16.6 +/- 1.8 | -3.0 +/- 1.7 |
+  | 17 to 21 men | -16.3 +/- 2.3 | -7.1 +/- 2.3 |
+
+  Of the whole mistake 60% is gone on the deep games and 77% on the shallow ones, and no row of the table is without a gain.
+  The two halves of the games, read apart, agree (0.3.3 on the deep ones -7.8 +/- 1.7 and -8.9 +/- 2.6).
+- **Result 2, it was the label.** The two releases differ in rows, division and label. So the steps between them were read
+  on the same boards. The last pair is the clean test: `few` trained twice out of one parent on the same rows, seed and
+  steps, only the label changed ("A correction of the label in the last stages only"):
+
+  | Network for up to 21 men | Label | 20,000 nodes | 2,000 nodes |
+  |---|---|---|---|
+  | 0.3.2 | plain | -20.8 +/- 1.4 | -16.5 +/- 1.7 |
+  | `pp1024g8g`, divided by queens | plain | -16.5 +/- 1.4 | -12.2 +/- 1.7 |
+  | 0.3.3 (maps and rate of the last stage changed too) | corrected from the first step | -8.4 +/- 1.4 | -3.8 +/- 1.6 |
+  | `pp1024g8g`, one `few` | plain | **-17.2 +/- 1.5** | **-13.0 +/- 1.7** |
+  | the same, last stage once more | corrected in that stage only | **-8.2 +/- 1.4** | **-3.4 +/- 1.7** |
+
+  On the same boards the corrected label moves the pair by 1.09 +/- 0.03 and 1.18 +/- 0.02 points of 100. **A mistake put
+  right in the label does arrive in the network, and one last stage is enough for this one.** It is not the same as Elo:
+  that very pair was level in games (+0.7, about +/- 6).
+- **What results ask and scores do not.** The deep rows (one half of the games) ask for 7.8 +/- 1.7 cp more for the side with
+  the rook by their results, but only for 2.7 +/- 0.7 by their look-ahead scores; the shallow rows for 2.3 +/- 2.7 and for
+  3.7 +/- 0.7 less. The search that makes the scores holds the same belief. More rows with look-ahead scores alone would
+  teach at most a third of what is left; the correction, which is fitted on results, is the way.
+- **Who is down?** The games of 0.3.2 and 0.3.3 against other engines, the outside judge of the earlier record, but both rows
+  with *our* search's score. How far it stands above the judge, seen from the side that is the exchange down, in points of a
+  game:
+
+  | Exchange down | Boards | Our score less the judge | 0.3.3 alone |
+  |---|---|---|---|
+  | we | 513 | **+0.038 +/- 0.008** | +0.038 +/- 0.013 (171) |
+  | they | 289 | **0.000 +/- 0.006** | 0.000 +/- 0.009 (160) |
+
+  A wrong price of the exchange would show in both rows alike. It shows only where we are down. If the choice of boards
+  works alike on both sides, at most half of the sum, 0.019 +/- 0.005, is price, and as much is choice: we are the exchange
+  down where our search had liked the board too well. 8 plies before the exchange goes our score already stands 0.030 +/-
+  0.006 too high. That 0.3.3 errs there as much as 0.3.2 is not shown: its margin of 0.013 has room for the whole
+  gain of the networks.
+- **Why no switch.** `f_n_minor_lead` was fitted to 0.3.2's networks and is far too strong for 0.3.3's: fitted anew, the lead
+  times 0.957 +/- 0.025 less 7.4 +/- 1.6 cp on the deep games, times 0.936 +/- 0.026 less 2.5 +/- 1.9 on the shallow ones. That
+  takes 0.16% and 0.05% off the log loss of the exchange rows. `f_e_exchange` had taken 14 cp from a mistake about twice as
+  large and played +0.1 +/- 2.0. Guess for one fitted anew: +0.1 Elo (-0.8 to +1.0) at 60+0.6. No games were played.
+- Beside it: a minor piece against pawns is believed too *weak* by 0.3.3, by 8.7 +/- 2.4 cp (deep) and 6.1 +/- 2.0 (shallow), one
+  half of the games.
+- Limits: rows of 2 to 21 men only, several rows a game (the margins allow for that). The deep games were played by 0.3.3
+  itself. The three plain networks and the two corrected ones are one seed each. The even split between price and choice
+  rests on both sides choosing alike. The judge is an engine too; nothing of it or of games against others went into any fit.
+  The kinds of boards were thought of after the finding.
+- Verdict: a measurement: most of it is learned, no switch. `f_n_minor_lead` is dropped.
+- Code: `rules/minor-lead` (36722a7) keeps the switch; the counts only read finished rows and games.
+- To extend: what is left (about 8 cp in deep games) belongs in the next label, fitted on results of deep games, with a minor
+  piece against pawns beside it. The same reading, plain against corrected, tells for any term of the correction whether
+  it arrives.
 
 ### Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25)
 

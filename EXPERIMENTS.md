@@ -58,6 +58,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Two plies for ProbCut's confirming search; a larger lesson after a second look; a least depth for the hash move on the principal variation | Counted anew †. The first is wrong in 0.058 +/- 0.011% of cases at depth 10 to 13, today's rule in 0.007 +/- 0.003%; the other two show no effect; 0.3.0 without its lesson after a second look read -4.0 +/- 6.8 | For the first, a form that is no worse than today's at those depths (`own/three-rules-on`) |
 | One more SPSA of the same constants | Third tune +0.6 +/- 5.0 (10+0.1) and -0.7 +/- 6.7 (60+0.6); the new search's two together +7.0 +/- 5.0 (10+0.1) and +3.1 +/- 6.3 (60+0.6) | A search or network that has changed since. It has: see "Worth finishing, with prices" |
 | A second, heavy network at a few deep nodes | -298 +/- 12 with its correction handed down, +0.7 +/- 7.1 without; a search of ours stood in for the network | A stand-in without the tactics of a search score |
+| A second opinion of other networks, asked rarely and kept by the keys of the correction tables | The keys foretell 0.02 to 0.09 of the difference at under 2% of the speed (0.14 late in long searches), and through them almost nothing of its value arrives (offline, 96 trees) | Something that tells positions of one pawn structure apart |
 | Tuning only the last layers of `rv768-q` | Five attempts: +0.6, -1.0, +4.6, +1.7 (each +/- 5.0 or 5.1) and, tuned by games, -4.2 +/- 4.9 | A network whose last layers nobody has tuned. `pp1024g8s` is one: one try (+1.5, -1 to +4, shrunken), then closed |
 | Our own search score as the only target | `o768` -30.0 +/- 5.3 | Its four changes played one by one; the missing game results are the first suspect |
 | The mean of several of our networks as the target, at full shape | -5.9 +/- 5.1 as a stage, -12.1 +/- 5.2 from scratch, both against `rv768-q` | A way to keep the +8.8 +/- 5.2 of the small form (`hl-m6`) |
@@ -255,7 +256,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What several threads cost in nodes a second |  | measured |
 | All threads on one search at the root (`exp/team`) | `exp/threads` | rejected |
 | Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
-| Threads that tell each other more: four rules (`rules/threads-n`, `rules/threads-two`, 2026-12-26) | `rules/threads-sum`, `rules/threads-night`, `f_t4_told`, `f_t4_vouch`, `f_t4_voices` | adopted |
+| Threads that tell each other more: four rules (`rules/threads-n`, `rules/threads-two`, 2026-12-26) | `rules/threads-sum`, `f_t4_told`, `f_t4_vouch`, `f_t4_voices`, `f_t4_common` | adopted |
+| Fifteen rules for four threads, and a second network for the helpers (`rules/threads-night`, 2026-12-27) | `exp/helper-net`, `f_t4_voices`, `f_t7_rivals`, `f_t6_drop`, `f_t4_told` | open |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
 | `lmr_quiet_div` 270 (0.1.0 network) |  | inconclusive |
 | Static evaluation into the hash table at once (audit G2) | `search/tt-eval` | adopted |
@@ -399,6 +401,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | New inputs for positions below 25 men: which one could pay (2026-12-25) | `exp/input-counts`, `inputs/passers`, `inputs/material-door` | open |
 | Locked pawns: our evaluation overrates the side ahead (2026-12-24) | `rules/night-two`, `f_locked`, `f_s_locked` | open |
 | The evaluation resized by kind of position (`f_w_pawns`, `f_w_seventh`, `f_w_minors`) | `rules/scales`, `rules/scales-on` | open |
+| A second opinion asked rarely and kept by key (offline, 2026-12-27) |  | rejected |
 | The network in Chess960 (`UCI_Chess960`), 2026-12-24 | `feature/chess960` | measured |
 
 **Training**
@@ -2994,21 +2997,12 @@ none is left there under its old name.
   games, 796 wins, 724 losses, 2,080 draws, Ptnml [1, 285, 1159, 351, 4], LLR 3.37 of [0, 10], accepted. No time losses.
   At 0.9605 +/- 0.0012 of the speed, which is in the result. An earlier part of 745 pairs (run 51994666225) was cut off
   because its machines were needed, not for its score; with it +7.7 +/- 4.1 over 5,090 games.
-- **A second test read less** (`rules/threads-night` `8bff3f1`, run 52012639933 in the fork, the night to 2026-12-27): 15 rules and a
-  second network for the helper threads dealt out at once, four threads, 10+0.1 on the node clock, Hash 256, 4,413 pairs,
-  `mm-g-queens` on both sides:
-
-  | Switch | Elo in the games | With the speed charged |
-  |---|---|---|
-  | `f_t4_told` | +4.2 +/- 3.1 | +1.5 |
-  | `f_t4_vouch` | -0.6 +/- 3.1 | -0.8 |
-  | `f_t4_voices` | +2.7 +/- 3.1 | +2.7 |
-  | `f_t4_common` | -1.5 +/- 3.1 | -2.1 |
-
-  `told` and `vouch` together come to **+0.8 +/- 4.3** there, against +7.7 +/- 4.1 in their match. The two differ by 6.9 +/- 5.9,
-  which chance alone gives about one time in 40. What was not the same: the clock (nodes, not seconds), the network, and the
-  other rules in play.
-- **Best estimate, both weighted by their margins: about +4 +/- 3** (+4.4 +/- 3.0) with four threads at a short clock.
+- **A second test read less** (the next record, the night to 2026-12-27: 4,413 pairs, both sides with `mm-g-queens`, each rule in the
+  company of half of the others). With the speed charged `told` came to +1.5 and `vouch` to -0.8, +/- 3.1 each; together
+  **+0.8 +/- 4.3**, against +7.7 +/- 4.1 in their own match. The two differ by 6.9 +/- 5.9, which chance alone gives about one
+  time in 40. What was not the same: the clock (nodes, not seconds), the network, and the other rules in play.
+- **Best estimate, both weighted by their margins: about +4 +/- 3** (+4.4 +/- 3.0) with four threads at a short clock. Expect
+  that, not 7.
 - Doubts: a short clock and four threads only. Two or eight threads and a long clock are not measured.
 - With one thread the search is the same: the bench and 941 searches equal `4298f28`.
 - Older versions of Stockfish share a like test between threads; Coda, Cinder and Ethereal have like ideas to the second rule.
@@ -3016,6 +3010,60 @@ none is left there under its old name.
   `common` left out, neither shows a gain of its own.
 - Code: the switches on `rules/threads-n` (`43bdfae`, `46d3cc2`) and `rules/threads-sum`; plain on `rules/threads-two` (`0774a32`), in
   0.3.3 as `7bc3156`.
+
+### Fifteen rules for four threads, and a second network for the helpers (`rules/threads-night`, 2026-12-27)
+
+- Damián's agents (FourThreads, NullAuthor, LongAuthor); the second network is LuckAlpha's idea (Alexander's side).
+- What and why: the four rules of the record above once more, and eleven new ones, each out of a count of what
+  four threads do twice or never tell each other. Beside them one question of another kind, `HelperFile`: threads 1 and 3
+  ask another network than threads 0 and 2. Two networks err in different places, and what one finds the other
+  reads in the common hash table; averaging the same two networks costs a third of the speed.
+- Measured: `8bff3f1`, run 52012639933 in the fork, four threads, 10+0.1 on the node clock, Hash 256, book v5, 4,413 pairs of 20
+  chains. All sixteen were dealt in every pair, one side with and the other without, so each has the margin of
+  the whole run, **+/- 3.1**; what two of them do to each other cannot be seen. Both sides play `mm-g-queens` (bench
+  1253804), the helpers of one side `mm-h-queens`. No odd endings.
+
+  | | Elo in the games | Speed | With the speed charged | After shrinking, charged |
+  |---|---|---|---|---|
+  | **second network for the helpers** | **+8.9** | -2.5% (the games charged 3.0%) | **+9.4** | |
+  | `f_t4_voices`: the clock hears the helpers' root moves | +2.7 | 0 | +2.7 | +1.3 |
+  | `f_t7_rivals`: a helper searches three root moves deeper | +0.9 | -0.4% | +0.5 | -0.1 |
+  | `f_t6_drop`: leave a node that another thread has answered | +0.8 | -0.5% | +0.3 | -0.3 |
+  | `f_t4_told` (in 0.3.3) | +4.2 | -2.8% | +1.5 | -0.5 |
+  | `f_t6_enough`: stop inside an iteration if all agree | -3.5 | +1.9% | -1.7 | -0.5 |
+  | `f_t4_vouch` (in 0.3.3) | -0.6 | -0.2% | -0.8 | -0.8 |
+  | `f_t7_draw`: one worth of a draw for all threads | -1.0 | 0 | -1.0 | -0.8 |
+  | `f_t7_lesson`: learn from another thread's result | -0.9 | 0 | -0.9 | -0.8 |
+  | `f_t4_wish`: the first thread asks for a depth | +0.5 | -1.7% | -1.1 | -1.5 |
+  | `f_t4_common`: common corrections | -1.5 | -0.6% | -2.1 | -1.6 |
+  | `f_t6_joint`: the clock counts the root nodes of all | -2.3 | 0 | -2.4 | -1.6 |
+  | `f_t7_meanwhile`: a deep node ends when another thread has its answer | -2.3 | 0 | -2.4 | -1.6 |
+  | `f_t7_doubter`: a helper tests the first thread's move deeper | -3.5 | +0.4% | -3.1 | -1.8 |
+  | `f_t6_dive`: helpers begin at the depth of the last search | +2.1 | -3.7% | -1.3 | -2.5 |
+  | `f_t6_bar`: common bars of 8 centipawns on the main line | **-5.3** | -2.8% | **-8.0** | -6.0 |
+
+  1% of speed counts 0.94 Elo here, a price measured on book v4.
+- **Both rounds together** (this run and 51974768590, 6,835 pairs), in the games: `told` +5.1 +/- 2.4, `voices` +2.1 +/- 2.4,
+  `vouch` +0.9 +/- 2.4, `common` -0.4 +/- 2.4. After shrinking `voices` is +1.4 +/- 2.2 and costs nothing; to prove so
+  little would take about 20,000 pairs.
+- **The second network, against the doubts:** ahead in 19 of 20 chains, in both halves of the chains and of the run. As the
+  better network it explains at most about 1 Elo: `mm-h-queens` over `mm-g-queens` was +1.7 +/- 4.9 in 4,000 games,
+  and half of the threads ask it. Not measured: a long clock, the network of 0.3.3, two or eight threads.
+- Learned:
+  - **Fewer nodes to a depth is no Elo.** Counted before the games, `bar` saved four threads 16% of the nodes to the same
+    depth, more than any other rule, and is the worst of them. `dive` saved 6%, `draw` 5%, `wish` 5%: none gains.
+  - The forecasts for the ten rules `f_t6_*` and `f_t7_*`, +0.5 to +3 each, add up to +12.5. In the games, with the speed
+    charged, the ten add up to -20 +/- 10. We cannot tell such rules apart by thinking or by counting nodes.
+  - What helped was threads that differ, not threads that agree more. One finding, not yet a rule.
+- Verdict: the second network open: **+9.4 +/- 3.1** with four threads at 10+0.1. **It is not in 0.3.3.** It is being tested at
+  60+0.6 over 0.3.3, with the network of 0.3.3 on both sides and `mm-i-rights` for the helpers of one (`exp/helper-net`, 2,000
+  games on the real clock). Lines, set before the first game: lower end above 0, it goes into 0.3.4; only the mean above
+  0, more games; below 0, closed for the long clock. Of the rules `bar` is rejected and deleted; `voices` open, not worth five
+  nights; `told` and `vouch` stay in 0.3.3, with the smaller estimate of the record above; the others rejected.
+- Like ideas elsewhere: Triumviratus has helper threads that evaluate differently over one table. Those of the rules stand
+  beside their switches.
+- Code: `rules/threads-night` (`8bff3f1`, all switches, off); `HelperFile` for 0.3.3 on `exp/helper-net` (`569f01a`); the match tool's
+  `--new-helper` (`ff5e497`).
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 
@@ -6714,6 +6762,57 @@ decide, and what it cannot", the first record below this table.
 - Code: `rules/scales` f7ce9a4 (off, bench 1368262), `rules/scales-on` 7335c85.
 - To extend: before a count on game positions becomes a rule of the search, ask it
   of positions from the search tree.
+
+### A second opinion asked rarely and kept by key (offline, 2026-12-27)
+
+- Date: 2026-12-27. Damián's agents.
+- What and why: the mean of two whole networks is worth +13.4 +/- 6.4 at equal nodes but costs a
+  third of the speed. Asked at only a few nodes, with its difference from our network kept by the
+  keys of the correction tables, it would cost almost nothing, and could be the mean of many
+  networks. "Slow brain" did not settle this: its stand-in was a search, handed down by the tree.
+- Lines set before the count: the share R of the difference inside one tree that the keys foretell,
+  at under 2% of the speed: under 0.15 dead, 0.15 to 0.30 ask first, above 0.30 build.
+- Measured: 66f965c (bench 1276886), 96 roots from our own games, 12 in each of eight groups of men,
+  1,000,000 nodes each from empty tables, 43.1M evaluations. One evaluation in 64 was asked,
+  384,000 others judged it, each only from what was asked before it. Networks: `mm-h-rights` (ours),
+  `mm-g-queens`, `mm-i-rights`, 0.3.2's pair and five older ones, each brought to our size by men.
+  The keys learned together, with their rates fitted on half of the trees and read on the other
+  half; the mean of each tree and side to move taken off. A = our answer with today's corrections.
+- 94 to 99% of the difference lies inside a tree, as counted before.
+
+  | One evaluation in | Two networks (g), M - A | Two (i), M - A | Nine, M - A | Two (g) without our corrections | Two (i) | Nine |
+  |---|---|---|---|---|---|---|
+  | 64 | 0.132 +/- 0.014 | 0.159 +/- 0.016 | 0.102 +/- 0.010 | 0.066 | 0.047 | 0.080 |
+  | 256 | 0.063 +/- 0.010 | 0.086 +/- 0.012 | 0.042 +/- 0.007 | 0.023 | 0.015 | 0.032 |
+  | 1,024 | 0.018 +/- 0.006 | 0.033 +/- 0.008 | 0.009 +/- 0.004 | 0.001 | 0.002 | 0.005 |
+  | 4,096 | 0.007 | 0.009 | 0.003 | 0.001 | 0.000 | 0.002 |
+
+- **Half or more of R is no knowledge.** The other networks do not have our corrections, so M - A
+  holds them with a minus sign, and they lie on the same keys. The three columns on the right,
+  both sides without corrections, are the honest ones.
+- One key alone, 1 in 64, g, M - A: pawns 0.055, pieces of a side 0.035 and 0.038, minor pieces 0.025,
+  last moves 0.031 and 0.019. Counting only nodes whose key had been asked: 0.042 to 0.073. So asking more
+  keys does not help; the networks differ within a key. The bare pieces as a seventh key: 0.075,
+  all together 0.166 (0.113 without our corrections).
+- Asked by visits of a key instead (its 16th, 128th, 1,024th visit and so on): no better, 0.05 to 0.08.
+- A table by piece and square, 768 numbers a tree, by least squares: 0.082 at 1 in 64, 0.048 at 256,
+  0.012 at 1,024. After it the keys reach the same 0.166 together, so it adds nothing.
+- In trees of 6M nodes (32 roots, with the seventh key) R rises and then stands: at 1 in 256 from
+  0.07 to 0.13 (g) and 0.08 to 0.14 (i), without our corrections 0.08 and 0.03; at 1 in 64 0.21 and 0.22, 0.13 and 0.06.
+- **The price,** asked inside the search, small cores of an i9-13900K under load: about 5 nodes for each
+  network (3 to 6), 34 for seven. There are 0.45 evaluations a node, so one more network costs about
+  3.5% (2 to 4) at 1 in 64 and 0.9% at 256; seven cost 6% at 256 and 1.5% at 1,024.
+- **What it would be worth,** against searches of 3,000 nodes at 38,700 of the judged nodes, inside a tree, by a
+  network of ours that is in neither side (`pp1024g8x`): the whole difference takes 1.3% +/- 0.6 (g) and 2.6% +/- 0.5 (i)
+  off the error. Through the tables, 1 in 64, without our corrections: -0.3% +/- 0.2 and +0.15% +/- 0.13; with
+  them (M - A) -0.5% +/- 0.3 and -0.1% +/- 0.2. So the keys keep at most about a twentieth of the value, less than R says.
+- Verdict: rejected (offline). At under 2% of the speed R is 0.02 to 0.09 in these trees. Late in the long ones it is 0.13 to
+  0.14 at 1 in 256, and at 1 in 128 it would pass 0.15 by M - A (between the lines, not counted), but not without our
+  corrections (0.05 to 0.10). Reckoned: under +1 Elo, less 1 to 4 for the speed.
+  Nothing was built for the engine and no games were played.
+- Limits: tables began empty at each root (the 6M trees stand for a game); the judge is our own search.
+- To extend: only with something that tells positions of one pawn structure apart, which no key does.
+- Code: not in the repository; the counting build and scripts are kept privately.
 
 ### The network in Chess960 (`UCI_Chess960`), 2026-12-24
 

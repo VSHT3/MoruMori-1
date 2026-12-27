@@ -4211,23 +4211,21 @@ mod shared_tests {
         deep(|| {
             let pos = Position::from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3").unwrap();
             for (child, bound) in [(700, BOUND_LOWER), (-700, BOUND_UPPER)] {
-                // (A cut nobody expected is looked at again, deeper than these children are known.)
-                if f_dr_surprise() != 0 && bound == BOUND_UPPER {
-                    continue;
-                }
+                // A cut nobody expected is looked at again a ply deeper, so there all is known a ply deeper.
+                let more = (f_dr_surprise() != 0 && bound == BOUND_UPPER) as i32;
                 for (id, told, left) in [(0, 8 | LENT, 9 | LENT), (0, 9, 10), (1, 9 | LENT, 10 | LENT), (1, 9, 10 | LENT)] {
                     let mut w = one_of_two(id);
                     w.root_depth = 12;
                     for &mv in pos.legal_moves().as_slice() {
                         let mut next = pos;
                         next.make(mv);
-                        w.sh.tt.store(next.table_key(), Move::NONE, child, 0, told, bound, false, 2);
+                        w.sh.tt.store(next.table_key(), Move::NONE, child, 0, told + more, bound, false, 2);
                     }
                     let beta = if bound == BOUND_LOWER { 600 } else { 300 };
                     let score = w.search(&pos, beta - 1, beta, 10, 1, false);
                     assert_eq!(score >= beta, bound == BOUND_UPPER);
                     let e = w.sh.tt.probe(pos.table_key(), 1).unwrap();
-                    assert_eq!(e.depth | if e.lent { LENT } else { 0 }, left, "thread {id}, children {child} at {told}");
+                    assert_eq!(e.depth | if e.lent { LENT } else { 0 }, left + more, "thread {id}, children {child} at {told}");
                 }
             }
         });

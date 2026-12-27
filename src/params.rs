@@ -555,7 +555,7 @@ params! {
     f_dr_surprise = 0, 0, 1;
     surprise_from = 8, 2, 16;
 
-    // ----- Riders in long games (SixthNight): on against off at 400,000 and 1,600,000 nodes -----
+    // ----- Riders in long games: on against off at 400,000 and 1,600,000 nodes -----
     // From nine plies on no null move where the network itself lies below beta and only
     // corrections or a hash score reach it. Counted by two authors apart, in games of ours: 80%
     // of such null moves fail (others 38%), and of those that cut 12 to 34% are wrong (others

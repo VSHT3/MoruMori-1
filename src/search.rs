@@ -2603,16 +2603,23 @@ impl Worker {
             && e.bound & BOUND_LOWER != 0
             && e.score.abs() < MATE_IN_MAX
         {
-            // (Nothing is stored: the entries keep the depth that they were searched to.)
+            // (Nothing is stored: the entries keep the depth that they were searched to. The move
+            // that the table answers with is the reply, for `f_same_reply`, as above.)
             let left = |score: i32, lack: i32| if lack >= lead_from() { score - lack * lead_price() - lead_more() } else { -INF };
             if f_t_lead() != 0 {
                 let own = left(e.score, depth - e.depth);
                 if e.depth > 0 && own >= beta {
+                    if f_same_reply() != 0 {
+                        self.stack[s].reply = tt_move;
+                    }
                     return own;
                 }
                 if let Some((score, known)) = self.said(pos, tt_move, ply) {
                     let after = left(score, depth - 1 - known);
                     if after >= beta && self.holds_here(pos, tt_move, score, ply) {
+                        if f_same_reply() != 0 {
+                            self.stack[s].reply = tt_move;
+                        }
                         return after;
                     }
                 }
@@ -2624,6 +2631,9 @@ impl Worker {
                 // (What this node was searched to more deeply stays, and its move with it.)
                 if known + 1 >= e.depth {
                     self.sh.tt.store(pos.table_key(), mv, score, raw_eval, (known + 1).min(depth), BOUND_LOWER, former_pv, ply);
+                }
+                if f_same_reply() != 0 {
+                    self.stack[s].reply = mv;
                 }
                 return score;
             }

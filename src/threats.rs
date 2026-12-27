@@ -448,7 +448,7 @@ mod places {
     /// `add` and `sub` must have room for all of them and seven more.
     #[cfg(avx512)]
     #[inline(always)]
-    pub unsafe fn rows<const WIDTH: usize>(
+    unsafe fn rows_of<const WIDTH: usize>(
         deltas: &Deltas,
         persp: usize,
         flip: usize,
@@ -510,6 +510,22 @@ mod places {
         }
     }
 
+    /// `rows_of` for each of the sides `persps`.
+    ///
+    /// # Safety
+    /// As there.
+    #[cfg(avx512)]
+    #[inline(always)]
+    pub unsafe fn rows<const WIDTH: usize, const N: usize>(
+        deltas: &Deltas,
+        persps: [usize; N],
+        flips: [usize; N],
+        weights: *const i8,
+        lists: [[*mut *const i8; 2]; N],
+    ) -> [(usize, usize); N] {
+        std::array::from_fn(|v| unsafe { rows_of::<WIDTH>(deltas, persps[v], flips[v], weights, lists[v][0], lists[v][1]) })
+    }
+
     /// The tables of `rows` with AVX2, by piece code, a byte each: `START` in
     /// units of `UNIT` and `seen` for each side, then `SPAN`, the mask that
     /// cuts a place to it, and the type of piece.
@@ -535,99 +551,100 @@ mod places {
     #[cfg(not(avx512))]
     const UNIT: u32 = 1280;
 
-    /// `rows` with AVX2: every lookup is a shuffle of bytes in a register (a
-    /// gather is slow on many processors), and a table of permutations closes
-    /// up the addresses that stay.
+    /// The rows of `deltas` for each of the sides `persps`, as addresses in the
+    /// weights that start at `weights` with `WIDTH` bytes a row: appeared to the
+    /// first of the side's `lists`, gone to the second, the number of each
+    /// returned. Every lookup is a shuffle of bytes in a register (a gather is
+    /// slow on many processors), and a table of permutations closes up the
+    /// addresses that stay.
     ///
     /// # Safety
-    /// `add` and `sub` must have room for all of them and seven more.
+    /// The lists must have room for all of them and eight more.
     #[cfg(not(avx512))]
     #[inline(always)]
-    pub unsafe fn rows<const WIDTH: usize>(
+    pub unsafe fn rows<const WIDTH: usize, const N: usize>(
         deltas: &Deltas,
-        persp: usize,
-        flip: usize,
+        persps: [usize; N],
+        flips: [usize; N],
         weights: *const i8,
-        add: *mut *const i8,
-        sub: *mut *const i8,
-    ) -> (usize, usize) {
-        const { assert!(WIDTH % 64 == 0) };
+        lists: [[*mut *const i8; 2]; N],
+    ) -> [(usize, usize); N] {
+        const { assert!(WIDTH % 64 == 0 && ROWS * WIDTH < 1 << 31) };
         unsafe {
             let load = |t: &[u8; 16]| _mm256_broadcastsi128_si256(_mm_loadu_si128(t.as_ptr().cast()));
-            let (starts, seens) = (load(BYTES.0.get_unchecked(persp)), load(BYTES.1.get_unchecked(persp)));
             let (spans, cuts, types) = (load(&BYTES.2), load(&BYTES.3), load(&BYTES.4));
             let places = [load(&PLACES[0]), load(&PLACES[1])];
-            // Also 64 more for the target's square, so that its distance from
-            // the attacker's is never below zero.
-            let flip = _mm256_set1_epi32((flip * 0x0101 | 64 << 8) as i32);
             // Shuffles write zeros where the top bit of a byte is set.
             let above = _mm256_set1_epi32(0x8080_8000u32 as i32);
-            let (mut na, mut ns) = (0, 0);
+            let weights = _mm256_set1_epi64x(weights as i64);
+            let mask = |x: __m256i| _mm256_movemask_ps(_mm256_castsi256_ps(x)) as usize;
+            let mut n = [(0, 0); N];
             let mut k = 0;
             while k < deltas.n {
                 let d = _mm256_loadu_si256(deltas.list.as_ptr().add(k).cast());
-                let left = deltas.n - k;
-                let live = if left >= 8 { 0xFF } else { (1u32 << left) - 1 };
+                let live = 0xFF >> (8 - (deltas.n - k).min(8));
                 let attacker = _mm256_or_si256(_mm256_srli_epi32::<20>(d), above);
                 let target = _mm256_and_si256(_mm256_srli_epi32::<16>(d), _mm256_set1_epi32(15));
                 let target = _mm256_or_si256(target, above);
-                let x = _mm256_xor_si256(d, flip);
-                let f = _mm256_and_si256(x, _mm256_set1_epi32(63));
-                // The lower 16 bits: 64 and the distance.
-                let apart = _mm256_sub_epi16(_mm256_srli_epi16::<8>(x), f);
-                let place = _mm256_xor_si256(
-                    _mm256_shuffle_epi8(places[0], apart),
-                    _mm256_shuffle_epi8(places[1], _mm256_srli_epi16::<2>(apart)),
-                );
-                let place = _mm256_and_si256(place, _mm256_shuffle_epi8(cuts, attacker));
-                let start = _mm256_madd_epi16(_mm256_shuffle_epi8(starts, attacker), _mm256_set1_epi32(UNIT as i32));
-                let row = _mm256_or_si256(_mm256_slli_epi32::<6>(_mm256_shuffle_epi8(seens, target)), f);
-                let row = _mm256_sllv_epi32(row, _mm256_shuffle_epi8(spans, attacker));
-                let row = _mm256_add_epi32(_mm256_add_epi32(row, start), place);
-                // As in the AVX-512 version.
-                let row = match WIDTH / 64 {
-                    1 => row,
-                    3 => _mm256_add_epi32(row, _mm256_add_epi32(row, row)),
-                    w => _mm256_mullo_epi32(row, _mm256_set1_epi32(w as i32)),
-                };
-                // Of two pieces of one type that hit each other, only the
-                // threat from the lower square is a feature: a distance above
-                // zero, 64 and more here.
+                let (span, cut) = (_mm256_shuffle_epi8(spans, attacker), _mm256_shuffle_epi8(cuts, attacker));
                 let mutual = _mm256_cmpeq_epi32(_mm256_shuffle_epi8(types, attacker), _mm256_shuffle_epi8(types, target));
-                let upward = _mm256_slli_epi32::<25>(apart);
-                let mask = |x: __m256i| _mm256_movemask_ps(_mm256_castsi256_ps(x)) as u32;
-                let keep = live & !mask(_mm256_andnot_si256(upward, mutual));
                 let plus = mask(d);
-                let mut half = |rows: __m128i, keep: u32, plus: u32| {
-                    let at = _mm256_slli_epi64::<6>(_mm256_cvtepu32_epi64(rows));
-                    let at = _mm256_add_epi64(at, _mm256_set1_epi64x(weights as i64));
-                    let (a, b) = (keep & plus & 15, keep & !plus & 15);
-                    let close = |m: u32| _mm256_permutevar8x32_epi32(at, _mm256_load_si256((&raw const CLOSE_UP[m as usize]).cast()));
-                    _mm256_storeu_si256(add.add(na).cast(), close(a));
-                    _mm256_storeu_si256(sub.add(ns).cast(), close(b));
-                    na += a.count_ones() as usize;
-                    ns += b.count_ones() as usize;
-                };
-                half(_mm256_castsi256_si128(row), keep, plus);
-                half(_mm256_extracti128_si256::<1>(row), keep >> 4, plus >> 4);
+                for v in 0..N {
+                    // Also 64 more for the target's square, so that its distance
+                    // from the attacker's is never below zero.
+                    let x = _mm256_xor_si256(d, _mm256_set1_epi32((flips[v] * 0x0101 | 64 << 8) as i32));
+                    let f = _mm256_and_si256(x, _mm256_set1_epi32(63));
+                    // The lower 16 bits: 64 and the distance.
+                    let apart = _mm256_sub_epi16(_mm256_srli_epi16::<8>(x), f);
+                    let place = _mm256_xor_si256(
+                        _mm256_shuffle_epi8(places[0], apart),
+                        _mm256_shuffle_epi8(places[1], _mm256_srli_epi16::<2>(apart)),
+                    );
+                    let place = _mm256_and_si256(place, cut);
+                    let starts = load(BYTES.0.get_unchecked(persps[v]));
+                    let start = _mm256_madd_epi16(_mm256_shuffle_epi8(starts, attacker), _mm256_set1_epi32(UNIT as i32));
+                    let seens = load(BYTES.1.get_unchecked(persps[v]));
+                    let row = _mm256_or_si256(_mm256_slli_epi32::<6>(_mm256_shuffle_epi8(seens, target)), f);
+                    let row = _mm256_add_epi32(_mm256_add_epi32(_mm256_sllv_epi32(row, span), start), place);
+                    let row = match WIDTH / 64 {
+                        1 => row,
+                        3 => _mm256_add_epi32(row, _mm256_add_epi32(row, row)),
+                        w => _mm256_mullo_epi32(row, _mm256_set1_epi32(w as i32)),
+                    };
+                    let at = _mm256_slli_epi32::<6>(row);
+                    // Of two pieces of one type that hit each other, only the
+                    // threat from the lower square is a feature: a distance above
+                    // zero, 64 and more here.
+                    let upward = _mm256_slli_epi32::<25>(apart);
+                    let keep = live & !mask(_mm256_andnot_si256(upward, mutual));
+                    let write = |list: *mut *const i8, which: usize| {
+                        let order = _mm256_cvtepu8_epi32(_mm_loadl_epi64(CLOSE_UP.as_ptr().add(which).cast()));
+                        let at = _mm256_permutevar8x32_epi32(at, order);
+                        let half = |x: __m128i| _mm256_add_epi64(_mm256_cvtepu32_epi64(x), weights);
+                        _mm256_storeu_si256(list.cast(), half(_mm256_castsi256_si128(at)));
+                        _mm256_storeu_si256(list.add(4).cast(), half(_mm256_extracti128_si256::<1>(at)));
+                        which.count_ones() as usize
+                    };
+                    n[v].0 += write(lists[v][0].add(n[v].0), keep & plus);
+                    n[v].1 += write(lists[v][1].add(n[v].1), keep & !plus);
+                }
                 k += 8;
             }
-            (na, ns)
+            n
         }
     }
 
-    /// For each set of four 64-bit numbers the permutation (of their 32-bit
-    /// halves) that brings its members to the front.
+    /// For each set of eight numbers the permutation that brings its members to
+    /// the front.
     #[cfg(not(avx512))]
-    static CLOSE_UP: [Halves; 16] = {
-        let mut t = [const { Halves([0; 8]) }; 16];
+    static CLOSE_UP: [[u8; 8]; 256] = {
+        let mut t = [[0; 8]; 256];
         let mut m = 0;
-        while m < 16 {
+        while m < 256 {
             let (mut n, mut i) = (0, 0);
-            while i < 4 {
+            while i < 8 {
                 if m >> i & 1 != 0 {
-                    t[m].0[2 * n] = 2 * i as u32;
-                    t[m].0[2 * n + 1] = 2 * i as u32 + 1;
+                    t[m][n] = i;
                     n += 1;
                 }
                 i += 1;
@@ -636,9 +653,6 @@ mod places {
         }
         t
     };
-    #[cfg(not(avx512))]
-    #[repr(align(32))]
-    struct Halves([u32; 8]);
 
     /// `place` by the distance modulo 128.
     #[cfg(avx512)]
@@ -1346,7 +1360,11 @@ pub(crate) mod tests {
                         let mut lists = [[std::ptr::null::<i8>(); MAX_DELTAS + 8]; 2];
                         let [add, sub] = &mut lists;
                         // SAFETY: room as asked for; the addresses are only compared.
-                        let n = unsafe { rows::<WIDTH>(d, persp, flip, std::ptr::null(), add.as_mut_ptr(), sub.as_mut_ptr()) };
+                        // The other side beside it, as a step has them.
+                        let mut rest = [[std::ptr::null::<i8>(); MAX_DELTAS + 8]; 2];
+                        let [more, less] = &mut rest;
+                        let lists = [[add.as_mut_ptr(), sub.as_mut_ptr()], [more.as_mut_ptr(), less.as_mut_ptr()]];
+                        let [n, _] = unsafe { rows::<WIDTH, 2>(d, [persp, persp ^ 1], [flip, flip ^ 56], std::ptr::null(), lists) };
                         let mut want = [Vec::new(), Vec::new()];
                         for &d in &d.list[..d.n] {
                             if let (r, true) = row(persp, flip, d) {

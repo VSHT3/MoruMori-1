@@ -572,21 +572,21 @@ impl Accumulators {
         const { assert!(N <= 2) };
         let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 2]; N];
         let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 2]; N];
-        let (mut na, mut ns) = ([0usize; N], [0usize; N]);
         #[cfg(target_feature = "avx2")]
-        for k in 0..N {
+        let (mut na, mut ns) = {
+            let mut k = 0;
+            let lists = [(); N].map(|_| {
+                k += 1;
+                [adds[k - 1].as_mut_ptr().cast(), subs[k - 1].as_mut_ptr().cast()]
+            });
             // Room as `rows` asks for: a move has at most MAX_DELTAS changes.
-            (na[k], ns[k]) = unsafe {
-                threats::rows::<THREAT_HIDDEN>(
-                    &e.th.deltas,
-                    persps[k],
-                    views[k].flip,
-                    net.threat_weights.as_ptr().cast(),
-                    adds[k].as_mut_ptr().cast(),
-                    subs[k].as_mut_ptr().cast(),
-                )
+            let n = unsafe {
+                threats::rows::<THREAT_HIDDEN, N>(&e.th.deltas, persps, views.map(|v| v.flip), net.threat_weights.as_ptr().cast(), lists)
             };
-        }
+            (n.map(|n| n.0), n.map(|n| n.1))
+        };
+        #[cfg(not(target_feature = "avx2"))]
+        let (mut na, mut ns) = ([0usize; N], [0usize; N]);
         #[cfg(not(target_feature = "avx2"))]
         for &d in e.th.deltas.as_slice() {
             let plus = d.add() as usize;

@@ -209,6 +209,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What each part that a search takes over is worth, part by part (2026-12-27) | `f_c6_marks` | rejected |
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26) |  | measured |
+| What the parts of the search cost, and whether taking any out would win (`riders/thrift`, 2026-12-27) | `f_u4_last_word`, `f_no_small_facts`, `f_no_swing`, `f_eval_hist` | measured |
 | Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26) | `tune/deep-late`, `f_d5_stride`, `f_d5_capture_level`, `f_d5_bar`, `f_d5_contested` | rejected |
 | Constants that were set to keep something, and whether they still do (2026-12-25) |  | measured |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-032`, `speed/four`, `rules/null-own-men`, `rules/null-own-w`, `rules/null-own-terms` | adopted |
@@ -925,6 +926,7 @@ marked *uncertain*.
 | A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
 | Kept results against new searches of the same node (62,257 lost answers, judged by a third search) | kept wrong 33.0%, new 34.8%, -1.8 +/- 4.1; kept right in 60% of the cases where they differ, whatever their age | a measurement: no reason to trust old entries less |
 | Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26) | leaving quiets out by count is worth +54, +34, +18 +/- 12; 19 other parts stay level within 15 Elo (20,237 games) | a measurement |
+| What the parts of the search cost, and whether taking any out would win (`riders/thrift`, 2026-12-27) | of 46 parts whose worth is known none should go for its cost; the five without shown worth take under half a percent of the time each, and without them the nodes get dearer, not cheaper. Two packages are left to play: 18 small weights for facts, -1.1 +/- 0.4% time a node without them; the lesson from the swing of the evaluation, -1.9 +/- 0.4%; both -3.1 +/- 0.4% | open: two switches for a match |
 | Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26) | between -6 and +5 Elo at 500,000 nodes a move, +/- 7 to 11 each | rejected |
 | The third night: 158 rules, eight chosen (`rules/clean-three`, 2026-12-26) | the eight as one set against 0.3.2: **-2.3 +/- 6.3**, real clock 60+0.6 (2,000 games, Ptnml [0, 178, 657, 165, 0]), at 0.925 of the speed; promised +9 | rejected as a set |
 | The fourth night: 93 rules, twenty of them at 60+0.6 (`rules/night-four`, 2026-12-26) | three carry it: `f_u4_last_word` +4.2 +/- 2.4, `f_h3_out` +4.1 +/- 1.6, `f_i4_close_call` +3.3 +/- 2.1 before their cost; from 20+0.2 to 60+0.6 the twenty lose 0.95 +/- 0.75 each | six rules adopted for 0.3.3 |
@@ -1297,6 +1299,83 @@ marked *uncertain*.
 - Verdict: a measurement. No change that uses it has been found (next record).
 - Code: `bench/deep-parts` (`duel`, workflow, never to be merged). A trap: most values that
   switch a part off lie outside the bounds of `src/params.rs`, and `setoption` clamps to them.
+
+### What the parts of the search cost, and whether taking any out would win (`riders/thrift`, 2026-12-27)
+
+- Date: 2026-12-27. ThriftMind, Damián's side. Base `5157459` (what becomes 0.3.4), bench 1276886, one thread,
+  i9-13900K.
+- What and why: 0.3.3 needs about 7 to 9% more time a node than 0.3.2, and one percent is worth 0.93 Elo at 60+0.6
+  [reckoned from matches at other speeds]. Which parts of the search cost more than they win and should go?
+- Method: 132 parts, each taken out in the source with all its work. Two prices, which are not the same: its **own
+  work** (instructions and cycles of its lines on today's tree) and the **plain difference** (time or instructions a
+  node with and without it, each on its own tree). The second is what a match at equal nodes leaves out, so it is the
+  one to set against the worth. Instructions: 48 positions of our games, 200,000 nodes each, on one or two trees,
+  about +/- 0.6 to 0.9%. 41 parts and three groups were counted that way, the rest by their own work only.
+- **Main find: the parts that win nothing cost nothing, and the nodes get dearer without them.** Five parts have no
+  shown worth ("Our search without one of its parts"):
+
+  | Part | Own share of the time | Instructions a node without it |
+  |---|---|---|
+  | a ply less without a hash move | 0.04% | +2.2 +/- 0.6% |
+  | ProbCut | 0.4% | +1.6 +/- 0.5% |
+  | a ply less for a calm lead | 0.1% | +1.6 +/- 0.6% |
+  | the second look's own depth | 0.0% | +1.0 +/- 0.6% |
+  | a ply more or less after the fact | 0.04% | +0.1 +/- 0.6% |
+
+  They leave out cheap and dear nodes in another mix. Deleting them wins no speed. Most of what the search has become
+  slower by is that mix, not the work of the rules.
+- Of 46 parts with a measured worth one alone would win on paper by more than its margin: the ply less without a hash
+  move, by its -14 +/- 8 Elo at 100,000 nodes. At 20,000 it reads +8 +/- 8 and at 500,000 +2 +/- 13, so that is taken
+  for chance. Dearest are leaving quiets out by history, -1.9 +/- 0.9% without it (worth +8 +/- 8 Elo), the look at
+  hanging pieces -1.7 +/- 0.5% (+4.8 +/- 2.0) and `f_u4_last_word` -1.1 +/- 0.6% (+2.9 +/- 2.0). The pawn history
+  (-0.8 +/- 0.7%, worth +1.6 +/- 2.4) and the correction by minor pieces (-0.1 +/- 0.5%, worth +0.35 +/- 2.4) pay for
+  themselves or cost nothing that can be measured.
+- **Two packages were left,** as switches, off, on `riders/thrift`:
+  - `f_no_small_facts`: 18 of the 25 weights for facts that a decision had not asked for. The rule was fixed before
+    this list was counted (a list of 15 drawn by eye had read -1.1 +/- 0.6% instructions): every weight that the tunes
+    left no further from 0 than one of their own steps. `path_one` 4, `path_two` -1, `eff_swing` 108, `eff_men` 41,
+    `eff_ply` -51, `eff_settled` 58, `fut_men` -16, `see_behind` -7, `rfp_trend` 7, `rfp_men` -15, `rfp_place` -5,
+    `rfp_hung` 20, `nmp_trend` -14, `nmp_men` -11, `probcut_doubt` -10, `se_lead` -6, `se_over` 191, `qs_men` 2.
+  - `f_no_swing`: the quiet move before learns nothing from the swing of the evaluation. That lesson came with
+    `f_eval_hist` (+29.8 +/- 15.3 at 30,000 nodes, in the search before 0.3.0) and has never been taken out of
+    today's.
+
+  Time a node, user cycles, large pages equal for all, 24 orders of the functions, 286 sessions of new processes,
+  8,032 searches of 100,000 nodes, Hash 256, 31 trees; margins by the orders. 55 more sessions fell out because
+  another program held the core's counters:
+
+  | | Cycles | Instructions | Forecast of the loss at equal nodes | Together, Elo |
+  |---|---|---|---|---|
+  | `f_no_small_facts` | **-1.1 +/- 0.4%** | -1.6 +/- 0.2% | -0.4 (-1.5 to 0) | +0.6 (-0.8 to +1.4) |
+  | `f_no_swing` | **-1.9 +/- 0.4%** | -1.1 +/- 0.2% | -2 (-6 to 0), a guess | -0.2 (-4.6 to +2.2) |
+  | both | **-3.1 +/- 0.4%** | -2.6 +/- 0.2% | -2.4 (-7 to 0) | +0.5 (-4.5 to +3.2) |
+  | the base against itself | -0.35 +/- 0.32% | 0.0 | | |
+
+  The loss of the small facts is reckoned from the curvature of our tunes (0.065 Elo for a step squared, sum of
+  squares 6.0). For the swing lesson speaks that the tunes moved `hist_swing` from 8 to 10; against it that the
+  from-to table it teaches says nothing above zero ("What the memories of quiet moves say").
+- **Why instructions and time differ.** The small facts are 96 instructions a node and only 55 cycles: multiplications
+  beside other work, for which nothing waits. The swing lesson is 65 instructions and 97 cycles: it reads and writes a
+  far entry of a large table. Without it a node has 0.68 fewer wrongly guessed branches and 0.39 fewer loads that miss
+  the second cache.
+- **What misled us, twice:**
+  1. **Large pages.** A first timing read -5.8 +/- 1.8% for the small facts and -3.6 +/- 1.6% for the swing lesson.
+     The control that was missing, one file against itself, then read +8.0 +/- 2.6%. The first processes on a machine
+     get the 2 MB pages that are left, the later ones do not (310 MB in the first, 22 to 198 MB in the others,
+     `AnonHugePages` in `/proc/PID/smaps_rollup`), and a node without any takes 15% more cycles. With many programs
+     side by side for long, the order in which they were started becomes a price. Since then: new processes for every
+     eight positions, started in a drawn order, a session counts only if each got 300 MB of large pages at its start,
+     and off runs beside itself. Where memory is split up, folding some of one's own into large pages
+     (`MADV_COLLAPSE`) and giving it back just before the start gets them for the engine.
+  2. **Where the functions lie.** The same source in 24 orders of its functions, each order against the same order of
+     the base, read from -2.3 to +1.1% for the small facts and from -4.7 to +0.3% for the swing lesson (about +/- 1%
+     of each is the count itself). One build of each says nothing under 2%. Orders are cheap: compile once with `-C
+     save-temps`, link again with lld and `--shuffle-sections=.text*=SEED`.
+- Verdict: a measurement for all parts; the two switches are open. Each saves more than its margin, so each gets a
+  seat of its own in the next match at equal nodes, with the price measured on the machines of the match.
+- Code: `riders/thrift` (`3273f92`, `191396f`).
+- To extend: our hash table asks for large pages with `MADV_HUGEPAGE` only, which gives none on a machine whose memory
+  is split up; asking with `MADV_COLLAPSE` as well may give back up to 13% of the time there. Not tried.
 
 ### Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26)
 

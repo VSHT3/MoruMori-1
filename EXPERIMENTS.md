@@ -752,6 +752,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
 | Child hash prefetch and other search speed work |  | adopted |
 | Hash table on transparent huge pages (Linux) |  | open |
+| Huge pages on Linux when the memory is in small pieces: asking once more, 2026-12-28 |  | rejected |
 | Format-3 evaluation speed, 2026-12-17 (branch `speed/f3-eval`) |  | adopted |
 | Network inference speed (huge pages, prefetch, reductions), 2026-12-16 | `experiment/eval-prefetch-push`, `experiment/eval-prefetch-view`, `experiment/eval-one-reduction` | adopted |
 | Search speed: picker, exchange evaluation, generator, 2026-12-16 | `experiment/see-floor` | adopted |
@@ -16121,6 +16122,7 @@ node count unchanged unless noted.
 | What a look into the hash table costs, and two exact changes (`speed/table-door`, `rules/known-fast`, `rules/replies-fast`, 2026-12-28) | `f_v_known`: +5% cycles a node, nearly all of it another mix of nodes; the table asked without a jump -0.25 +/- 0.10% (13900K), -0.51 +/- 0.06% (Xeon 8581C); `f_v_replies` -0.56 +/- 0.04% | open |
 | The old hash table goes before a new one is made (`fix/reading-2` `998af68`) | most memory held with Hash 400 and then Threads 2: 1,139 MB before, 719 MB after; same bench | fixed in `next/0.3.1` |
 | Hash table on huge pages | not measured | open |
+| Huge pages on Linux when the memory is in small pieces: asking once more (`MADV_COLLAPSE`), or waiting longer | neither brings them; without them 13.8% more cycles at `Hash` 256, 6.8% at 16 | not worth it |
 | Network weights on huge pages | +1.4% nps Nimue P-core, +2.2% oci1; node clock SPRT [-10, 0] passed | adopted |
 | Prefetching input weight rows (at the move, or the second view) | -1.3% to -9.5% nps, +1.4% to +5.3% cycles | rejected |
 | One horizontal sum for both views | +0.2% cycles, -0.2% to -0.4% nps | rejected |
@@ -16823,6 +16825,44 @@ node count unchanged unless noted.
   `MADV_HUGEPAGE`. Exact. Nodes per second with a large hash never
   measured; transparent huge pages were already `always` on Nimue. Open
   (`9d3c881`).
+
+### Huge pages on Linux when the memory is in small pieces: asking once more, 2026-12-28
+
+- The question: on a machine up for four days (i9-13900K, 64 GB, load 40 to 60 on 32
+  threads) engines started with a part of their huge pages or none. Would the
+  kernel's direct request for memory already in use (`MADV_COLLAPSE`, Linux 6.1)
+  bring them, or more patience than the two seconds that the engine waits since `threads/many`?
+- How often: one start a minute for half an hour, of `next/0.3.4-both-pages`. At
+  `Hash` 256, 19 of 28 starts got less than all 336 MB (4 to 334), at `Hash` 16, 11
+  of 28 less than all 96. Every one of them fell into a minute with less than 336 MB
+  free in pieces of 2 MB and more; with more free no start missed a page. A part of
+  that load was our own measuring. A short start took 3 s to `readyok` in the middle, 6 at most; a
+  full one mostly 0.1.
+- Neither helps at such a moment. A test program that asks for 1 GB with no
+  limit of time waited 11 s and had 252 MB; `MADV_COLLAPSE` over 1 GB took 17 s and
+  gave 272. Ten minutes earlier the first touch alone had brought all of 1 GB in 0.06 s,
+  and there was nothing left to ask for. Five areas of 256 MB that came short were asked for again, a
+  quarter of a second at a time, 3 to 120 seconds later: three filled within ten
+  seconds, one had 192 MB after two minutes, one 30.
+- On GitHub's Linux runners (Xeon 8573C, kernel 7.0) every start had all its pages, one engine
+  or eight at once, and no request was refused: no match of ours was played without them there.
+- What they are worth, cycles a node when an area lies on ordinary pages, the
+  same tree, one thread, the busy i9-13900K (14 sessions at `Hash` 16, 5 at 256):
+
+  | On ordinary pages | `Hash` 16 | `Hash` 256 |
+  |---|---|---|
+  | hash table | +2.8 +/- 0.5% | +10.5 +/- 0.8% |
+  | networks | +3.6 +/- 0.7% | +2.3 +/- 0.3% |
+  | tables of the thread | +1.6 +/- 0.5% | +1.1 +/- 1.2% |
+  | all | +6.8 +/- 0.7% | +13.8 +/- 1.3% |
+  | none (control) | 0.0 +/- 0.6% | +0.7 +/- 0.7% |
+
+  On the runner, nodes a second with huge pages against without, six pairs each: +4.9% at `Hash` 16, +13.3% at 256.
+  An i5-12600KF, nearly idle, lost only 5% at `Hash` 256 ("What several threads cost in
+  nodes a second"); why less was not looked into.
+- Verdict: not worth it. No code. Who times two builds on a machine at work has to
+  look at `AnonHugePages` in `/proc/PID/smaps_rollup` of both: one that
+  has its pages beside one that has not reads 14% faster and is not.
 
 ### Format-3 evaluation speed, 2026-12-17 (branch `speed/f3-eval`)
 

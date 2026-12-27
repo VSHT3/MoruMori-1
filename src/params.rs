@@ -609,14 +609,16 @@ params! {
     // table for nothing, and there at the whole depth, so that it answers.
     // 0: every thread. 1: the helpers. 2: every second helper (1, 3, ...). 3: the first thread.
     f_dr_who = 0, 0, 3;
-    // No second look at a node of more plies than this (0: no limit). With the helpers alone
+    // No second look for `f_dr_broken` and `f_dr_surprise` at a node of more plies than this (0: no
+    // limit; the move that `f_dr_near` asks for after a null move is not held by it). With the helpers alone
     // and 10, the looks take 13% of their nodes at 40 million a move, not 33, and the first
     // thread still finds 73% of what they turned.
     who_most = 0, 0, 64;
 
     // What a helper does otherwise than the first thread: added to the constant that is named,
-    // in every thread but the first. Up is less effort in each: more is left out or looked at
-    // shallower (for the window: fewer searches once more). A helper is of use only by what the first
+    // in every thread but the first. Up is less effort: more is left out or looked at
+    // shallower (for the window: fewer searches once more). Only `aid_ply` turns: up is less effort
+    // from ply 14 on and more nearer to the root. A helper is of use only by what the first
     // thread reads of it, 3 to 6% of its results: nearer to the root more of them.
     // Every late move: how much shallower (1/1024 ply).
     aid_effort = 0, -1024, 1024;

@@ -30,6 +30,9 @@ pub struct State {
     look: f64,
     rise: f64,
     vain: f64,
+    least: i32,
+    deny: bool,
+    elsewhere: f64,
     budget: f64,
 }
 
@@ -46,7 +49,7 @@ static mut S: Option<State> = None;
 pub fn s() -> &'static mut State {
     unsafe { S.get_or_insert_with(|| State {
         on: false, copy: false, tag: String::new(), dice: 1, case: 0, i: 0, mood: 0, rival: false,
-        behind: [(0, 0, 0); 2], table: BTreeMap::new(), look: var("L_LOOK", 1.0), rise: var("L_RISE", 1.0), vain: var("L_VAIN", 0.01), budget: 1.0,
+        behind: [(0, 0, 0); 2], table: BTreeMap::new(), look: var("L_LOOK", 1.0), rise: var("L_RISE", 1.0), vain: var("L_VAIN", 0.01), budget: 1.0, least: var("L_MIN", 0.0) as i32, deny: var("L_DENY", 0.0) != 0.0, elsewhere: var("L_OFF", 0.03),
     }) }
 }
 
@@ -96,29 +99,39 @@ pub struct Look {
 pub const NONE: Look = Look { id: 0, shift: 0, deny: false, weight: 0.0, fd: -1, pid: 0 };
 
 fn chance(depth: i32) -> f64 {
-    0.004 * 1.45f64.powi(depth.min(16))
+    0.004 * 1.45f64.powi(depth.min(13))
 }
 
 /// Before a later look at a main-line node.
-pub fn before(depth: i32, seen: usize, nodes: u64) -> Look {
+pub fn before(depth: i32, seen: usize, nodes: u64, off: bool) -> Look {
     let s = s();
-    if !s.on || s.copy {
+    if !s.on || s.copy || depth < s.least {
         return NONE;
     }
-    let c = (chance(depth) * s.look * if seen <= 5 { 2.0 } else { 1.0 } * s.far(nodes)).min(0.5);
+    let c = (chance(depth) * s.look * if off { s.elsewhere } else { 1.0 } * if seen <= 5 { 2.0 } else { 1.0 } * s.far(nodes)).min(0.5);
     if !drawn(s, c) {
         return NONE;
     }
     s.case += 1;
     let id = s.case;
     let me = Look { id, weight: 1.0 / c, ..NONE };
-    for shift in if drawn(s, 0.2) { [-1, 1] } else { [0, 0] } {
-        if shift == 0 {
-            continue;
+    let mut says = [0; 4];
+    for (k, shift) in [-2, -1, 0, 1].into_iter().enumerate() {
+        match copy() {
+            0 => return Look { shift: if shift == 0 { 10 } else { shift }, ..me },
+            code => says[k] = code,
         }
-        if copy() == 0 {
-            return Look { shift, ..me };
+    }
+    // Where they disagree four plies more decide.
+    if says.iter().any(|&x| x != says[0]) {
+        for shift in [4, 5] {
+            if copy() == 0 {
+                return Look { shift, ..me };
+            }
         }
+    }
+    if !s.deny {
+        return me;
     }
     let _ = std::io::stdout().flush();
     unsafe {
@@ -145,7 +158,7 @@ pub fn before(depth: i32, seen: usize, nodes: u64) -> Look {
 
 /// A copy with another depth has its answer.
 pub fn tell(l: &Look, yes: bool, nodes: u64, stopped: bool) -> ! {
-    end(format!("S {} {} {} {} {nodes} {}", s().i, l.id, l.shift, yes as u8, stopped as u8), 0)
+    end(format!("S {} {} {} {} {nodes} {}", s().i, l.id, l.shift, yes as u8, stopped as u8), yes as i32)
 }
 
 pub struct Facts {
@@ -157,12 +170,18 @@ pub struct Facts {
     pub nodes: u64,
     pub root_depth: i32,
     pub quiet: bool,
+    /// How far the best move so far lies below alpha, and the plies the first look is spared.
+    pub short: i32,
+    pub spared: i32,
+    /// Not on the main line.
+    pub off: bool,
+    pub cut: bool,
 }
 
 impl Facts {
     fn say(&self) -> String {
         let s = s();
-        format!("{} {} {} {} {} {} {} {} {} {}", self.ply, self.depth, self.seen, self.raised, self.new_depth, self.nodes, self.root_depth, s.rival as u8, s.mood, self.quiet as u8)
+        format!("{} {} {} {} {} {} {} {} {} {} {} {}", self.ply, self.depth, self.seen, self.raised, self.new_depth, self.nodes, self.root_depth, if self.off { 2 + self.cut as u8 } else { s.rival as u8 }, s.mood, self.quiet as u8, self.short.clamp(0, 999), self.spared)
     }
 }
 
@@ -174,7 +193,7 @@ pub fn after(l: &Look, f: &Facts, rival: bool, first: bool, rose: bool, gain: i3
         return;
     }
     let band = match f.seen { 0..=2 => 2, 3..=5 => 3, 6..=10 => 6, _ => 11 };
-    let e = s.table.entry([f.ply.min(20) as i32, f.depth, band, f.raised.min(3), rival as i32]).or_default();
+    let e = s.table.entry([if f.off { 30 + f.cut as i32 } else { f.ply.min(20) as i32 }, f.depth, band, f.raised.min(3), rival as i32]).or_default();
     e[0] += 1.0;
     e[1] += scout as f64;
     e[2] += all as f64;
@@ -189,9 +208,11 @@ pub fn after(l: &Look, f: &Facts, rival: bool, first: bool, rose: bool, gain: i3
         let b = go as u8;
         println!("L {} {} {:.4} {} {} {} {gain} {scout} {all} {} {}", s.i, l.id, l.weight, f.say(), first as u8, rose as u8, go as u8, stopped as u8);
         let _ = std::io::stdout().flush();
-        write(l.fd, &b, 1);
-        close(l.fd);
-        waitpid(l.pid, std::ptr::null_mut(), 0);
+        if l.pid != 0 {
+            write(l.fd, &b, 1);
+            close(l.fd);
+            waitpid(l.pid, std::ptr::null_mut(), 0);
+        }
     }
 }
 
@@ -295,13 +316,14 @@ pub fn run(args: &[String]) {
         // FILE JOBS FIRST STEP NODES; a job: stretch move
         let jobs = std::fs::read_to_string(&args[2]).unwrap();
         for j in jobs.lines().skip(n(3, 0) as usize).step_by(n(4, 1) as usize) {
-            let (i, m) = j.split_once(' ').unwrap();
+            let p: Vec<&str> = j.split(' ').collect();
+            let (i, t, m) = (p[0], p[1].parse::<usize>().unwrap(), p[2]);
             let (fen, at, moves) = board(i.parse().unwrap());
             e.new_game();
-            e.set_position(fen, &moves[..at + 6]).unwrap();
+            e.set_position(fen, &moves[..at + 2 * t]).unwrap();
             let only = vec![e.pos.parse_move(m).unwrap()];
             let r = e.go_sync(Limits { nodes: Some(n(5, 3_000_000)), silent: true, searchmoves: only, ..Limits::default() });
-            println!("J {i} {m} {} {}", r.score, r.depth);
+            println!("J {i} {t} {m} {} {}", r.score, r.depth);
             let _ = std::io::stdout().flush();
         }
         return;

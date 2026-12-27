@@ -2628,7 +2628,8 @@ impl Worker {
             if seen > 1 && let Some(m) = picker.upcoming() {
                 self.sh.tt.prefetch(pos.table_key_after(m));
             }
-            let lab = if pv_node && seen > 1 && !testing { crate::lab::before(depth, seen, self.nodes) } else { crate::lab::NONE };
+            let lab_here = seen > 1 && !testing && (pv_node || depth >= 4);
+            let lab = if lab_here { crate::lab::before(depth, seen, self.nodes, !pv_node) } else { crate::lab::NONE };
             let mut next = *pos;
             self.play(pos, &mut next, mv, ply);
             tried += 1;
@@ -2660,12 +2661,31 @@ impl Worker {
                 new_depth += 1;
                 self.stack[s].extended += 1;
             }
-            new_depth += lab.shift;
+            new_depth += if lab.shift == 10 || lab.shift == 5 { 0 } else { lab.shift };
             if lab.deny {
                 continue;
             }
             let mut lab_yes = false;
             let mut lab_scout = 0;
+            let mut lab_spared = 0;
+            // The judge with empty tables: from depth 1 up to three plies more than the full look.
+            if lab.shift == 5 {
+                self.sh.tt.clear();
+                for told in &self.sh.told {
+                    told.store(0, Relaxed);
+                }
+                self.clear();
+                self.node_limit = self.nodes + 4_000_000;
+                let (mut yes, mut reached) = (false, 0);
+                for d in 1..=depth + 2 {
+                    let v = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
+                    if self.stopped {
+                        break;
+                    }
+                    (yes, reached) = (v > alpha, d);
+                }
+                crate::lab::tell(&lab, yes, reached as u64, false);
+            }
             let mut score = 0;
 
             // ----- How deep is the first look? -----
@@ -2742,6 +2762,7 @@ impl Worker {
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look).max(1);
+                lab_spared = new_depth - d;
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -2777,7 +2798,7 @@ impl Worker {
                     score = -self.search(&next, -alpha - 1, -alpha, 1, ply + 1, !cut_node);
                 }
             }
-            if pv_node && seen > 1 && !testing {
+            if lab_here {
                 lab_yes = score > alpha;
                 lab_scout = self.nodes - nodes_before;
                 if lab.shift != 0 {
@@ -2790,14 +2811,14 @@ impl Worker {
             if pv_node && (seen == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
             }
-            if pv_node && !testing {
-                let facts = crate::lab::Facts { ply, depth, seen, raised, new_depth, nodes: self.nodes, root_depth: self.root_depth, quiet };
+            if (pv_node || lab_here) && !testing {
+                let facts = crate::lab::Facts { ply, depth, seen, raised, new_depth, nodes: self.nodes, root_depth: self.root_depth, quiet, off: !pv_node, cut: cut_node, short: (alpha - best_score).min(9999), spared: lab_spared };
                 let gain = score - alpha;
                 if seen > 1 {
-                    let rival = !root && crate::lab::s().rival;
+                    let rival = pv_node && !root && crate::lab::s().rival;
                     crate::lab::after(&lab, &facts, rival, lab_yes, !self.stopped && score > alpha, gain, lab_scout, self.nodes - nodes_before, self.stopped);
                 }
-                if score > alpha && !self.stopped && score.abs() < MATE_IN_MAX && alpha.abs() < MATE_IN_MAX {
+                if pv_node && score > alpha && !self.stopped && score.abs() < MATE_IN_MAX && alpha.abs() < MATE_IN_MAX {
                     let (k, counts, id) = crate::lab::rise(&facts, gain);
                     if k > 0 {
                         let (n, len) = (self.nodes, self.pv_len[ply + 1]);

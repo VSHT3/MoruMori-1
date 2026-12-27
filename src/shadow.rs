@@ -43,14 +43,14 @@ const SETS: [Set; N] = [
     set("pieces common", [0, 1, 1, 0, 0, 0], 1, 1, 16),
     set("(joint, own part)", [0; 6], 1, 1, 16),
     set("two moves common", [0, 0, 0, 0, 1, 0], 1, 1, 16),
-    set("(joint, common part)", [1; 6], 1, 1, 16),
+    set("(joint, common part)", [1; 6], 1, 1, 18),
     set("boards common", [1, 1, 1, 1, 0, 0], 1, 1, 16),
     set("moves common", [0, 0, 0, 0, 1, 1], 1, 1, 16),
 ];
 /// Readings that nobody learns for: nothing, the mean of the four threads' own,
 /// that of those which know the cell, own or else the common one, the mean of
 /// own and common.
-const MORE: [&str; 6] = ["none", "mean of four", "mean of who knows", "own, else common", "own and common", "own and common, taught together"];
+const MORE: [&str; 7] = ["none", "mean of four", "mean of who knows", "own, else common", "own and common", "own and common 18, taught together", "own and common 18"];
 const JOINT: [usize; 2] = [9, 11];
 const ALL: usize = N + MORE.len();
 
@@ -125,6 +125,7 @@ pub fn look(id: usize, keys: [u64; TABLES], stm: usize, sample: bool, known: boo
     all[N + 3] = cp(sum(&std::array::from_fn(|t| if own[t] != 0 { own[t] } else { common[t] })) as f32);
     all[N + 4] = (all[0] + all[4]) / 2.0;
     all[N + 5] = (all[JOINT[0]] + all[JOINT[1]]) / 2.0;
+    all[N + 6] = (all[0] + all[5]) / 2.0;
     let mut tally = TALLY[id].lock().unwrap();
     tally.wrong += (stale[0] != actual) as u64;
     for other in (0..THREADS).filter(|&k| k != id) {

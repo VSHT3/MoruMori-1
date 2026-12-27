@@ -113,8 +113,9 @@ fn spare(quiet: bool, depth: i32, number: usize) -> i32 {
     SPARE[quiet as usize][depth.min(63) as usize][number.min(63)].load(Relaxed) as i32
 }
 
-/// What a late look is spared while one reply goes on refuting every move, in 1/1024 ply.
-const SAME_REPLY: i32 = 1024;
+/// What a late look is spared while one reply goes on refuting every move, and what it is given
+/// when there have been two and this is not so, in 1/1024 ply.
+const SAME_REPLY: i32 = PLY / 2;
 
 /// Whole plies of an effort, to the nearest.
 #[inline(always)]
@@ -2773,10 +2774,15 @@ impl Worker {
                     spared += eff_back();
                 }
                 // One reply has refuted two moves already, and this one does not make it
-                // impossible. By our counts such a look finds half as many good moves for
-                // its nodes as other late looks of its depth.
-                if f_same_reply() != 0 && !same.is_none() && next.is_pseudo_legal(same) && next.is_legal(same) {
-                    spared += SAME_REPLY;
+                // impossible. By our counts such a look finds two thirds of the good moves for
+                // its nodes that others find after two replies. What it is spared goes to
+                // those: at every depth late looks are as deep as before on average.
+                if f_same_reply() != 0 {
+                    if !same.is_none() && next.is_pseudo_legal(same) && next.is_legal(same) {
+                        spared += SAME_REPLY;
+                    } else if !same.is_none() || n_replies >= 2 {
+                        spared -= SAME_REPLY;
+                    }
                 }
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.

@@ -474,8 +474,9 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
-    // A late move gets a shallower first look if one reply has refuted two moves before it
-    // and is still possible after it.
+    // A late move gets half a ply less for its first look if one reply has refuted two moves before
+    // it and is still possible after it, and half a ply more if two replies were
+    // needed or it makes that one impossible.
     f_same_reply = 0, 0, 1;
 
     // ----- Rules of our records that were only read in short searches, or hardly -----

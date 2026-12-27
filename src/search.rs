@@ -186,12 +186,13 @@ fn answers(known: u64, mark: u64, id: usize, bar: i32, beta: i32, look: i32) -> 
     (known >> 32 << 32 == mark && then != 0 && holds).then_some(score)
 }
 
-static ASKED: AtomicU64 = AtomicU64::new(0);
-static NEAR: AtomicU64 = AtomicU64::new(0);
-static PASSED: AtomicU64 = AtomicU64::new(0);
-static KEPT: AtomicU64 = AtomicU64::new(0);
-static SUM: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-static SUMNEAR: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+const BANDS: usize = 4;
+type Tally = std::sync::atomic::AtomicI64;
+static T: [[Tally; 8]; BANDS] = [const { [const { Tally::new(0) }; 8] }; BANDS];
+fn tally(depth: i32, what: usize, by: i32) {
+    let band = match depth { ..=2 => 0, 3..=5 => 1, 6..=9 => 2, _ => 3 };
+    T[band][what].fetch_add(by as i64, Relaxed);
+}
 
 /// State shared by all search threads.
 pub struct Shared {
@@ -2602,7 +2603,7 @@ impl Worker {
                 // The depth the move would get, in 1/1024 ply.
                 let own = if f_s7_loud() != 0 && quiet { own - (hist - s7_mid()) * (s7_times() - 128) / 128 * PLY / eff_hist_quiet() } else { own };
                 let reach = (depth * PLY - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
-                if quiet { ASKED.fetch_add(1, Relaxed); SUM.fetch_add(hist as i64, Relaxed); NEAR.fetch_add((reach <= prune_depth() * PLY) as u64, Relaxed); if reach <= prune_depth() * PLY { SUMNEAR.fetch_add(hist as i64, Relaxed); } }
+                if quiet { tally(depth, 0, 1); tally(depth, 1, hist); }
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
@@ -2610,7 +2611,9 @@ impl Worker {
                         let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
                             + fut_trend() * slope / 128
                             + fut_men() * men(pos) / 8;
+                        tally(depth, 2, 1); tally(depth, 3, hist);
                         if hope <= alpha {
+                            tally(depth, 4, 1);
                             // The moves still to come have less history,
                             // unless this one was put before them for
                             // another reason. (Incipit has this idea too.)
@@ -2621,6 +2624,7 @@ impl Worker {
                         }
                     }
                     if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen {
+                        tally(depth, 5, 1);
                         continue;
                     }
                     // With at most four plies to go a quiet that leaves a piece hanging for
@@ -2632,7 +2636,6 @@ impl Worker {
                             continue;
                         }
                     }
-                    PASSED.fetch_add(1, Relaxed);
                     // Likely to be searched: ask for its hash entry.
                     if !picker.asked {
                         self.sh.tt.prefetch(pos.table_key_after(mv));
@@ -2644,9 +2647,10 @@ impl Worker {
                         loss += see_hung();
                     }
                     if near && !pos.see_ge(mv, -loss) {
+                        tally(depth, 6, 1);
                         continue;
                     }
-                    KEPT.fetch_add(1, Relaxed);
+                    tally(depth, 7, 1);
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
@@ -3251,7 +3255,7 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
-        eprintln!("COUNT asked {} near {} kept {} sum {} sumnear {}", ASKED.load(Relaxed), NEAR.load(Relaxed), KEPT.load(Relaxed), SUM.load(Relaxed), SUMNEAR.load(Relaxed));
+        eprintln!("COUNT {}", T.iter().flatten().map(|x| x.load(Relaxed).to_string()).collect::<Vec<_>>().join(" "));
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }

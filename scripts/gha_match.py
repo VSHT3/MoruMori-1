@@ -26,7 +26,10 @@ clock physical cores / threads), --base-threads the baseline another number:
 with one build on both sides, what more cores give. The node clock then plays
 as if every thread had a core of its own. --engine NAME lets an engine of
 gha_gauntlet.py play itself in place of our builds: how much more cores give
-it, beside how much they give ours (measurement only). --real-clock
+it, beside how much they give ours (measurement only). --tc 8000000v1000000n
+with --real-clock takes the clock away and gives new and base that many nodes a
+move: what a doubling is worth, three at once, to our build or to an --engine;
+as many games at a time as CPUs, for load changes nothing. --real-clock
 plays on the wall clock, without NodeTime and with nothing else running
 beside the games: for changes of the time management, and for several threads, because the node clock adds up the
 nodes of all threads and cannot see how they shared the processor. --rate
@@ -582,6 +585,8 @@ def kind(threads, clock, book):
 def dispatch(a):
     if a.real_clock and a.equal_nodes:
         sys.exit("--equal-nodes needs the node clock")
+    if a.tc.endswith("n") and not a.real_clock:
+        sys.exit("nodes a move play without the node clock: --real-clock")
     if a.engine:
         from gha_gauntlet import ENGINES
         if a.engine not in ENGINES:
@@ -796,7 +801,7 @@ def main():
     d.add_argument("--base-net", default="-")
     d.add_argument("--new-bench", type=int)
     d.add_argument("--base-bench", type=int)
-    d.add_argument("--tc", default="60+0.6")
+    d.add_argument("--tc", default="60+0.6", help="seconds+increment, moves/seconds, or with --real-clock NODESvNODESn: nodes a move of new and of base, no clock")
     d.add_argument("--hash", default=256, type=int)
     d.add_argument("--shards", default=20, type=int)
     d.add_argument("--pairs", default=50, type=int)

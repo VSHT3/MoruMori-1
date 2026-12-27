@@ -95,6 +95,17 @@ class TwoThreadCounts(unittest.TestCase):
         self.assertEqual((new, base), ({"option.Threads": "4"}, {"option.Threads": "2"}))
         self.assertIn("4 against 2 threads real clock", event)
 
+    def test_nodes_a_move(self):
+        out, setup, args = shell("Games", THREADS="1", BASE_THREADS="1", CLOCK="real", RATE="none", TC="8000000v1000000n")
+        engines = ["\n".join(args).split("-engine\n")[i].split("\n-")[0].splitlines() for i in (1, 2)]
+        self.assertEqual([[o for o in e if o.startswith(("name=", "nodes=", "option."))] for e in engines],
+                         [["name=new", "option.Threads=1", "nodes=8000000"], ["name=base", "option.Threads=1", "nodes=1000000"]])
+        self.assertFalse([a for a in args if a.startswith(("tc=", "timemargin="))])
+        self.assertIn("option.Hash=256", args)
+        self.assertEqual(setup["tc"], "8000000v1000000n")
+        self.assertEqual(gha_match.plan_of("match a: R vs R book MoruMori-v5 8000000v1000000n real 40x12"), (40, 12, "1", "real"))
+        self.assertEqual(shell("Runner", THREADS="1", BASE_THREADS="1", CLOCK="real", TC="8000000v1000000n")[0]["GAMES_AT_ONCE"], "4")
+
     def test_one_count_for_both_is_as_before(self):
         for n, words in ((1, "MoruMori-1 test node clock"), (4, "MoruMori-1 test 4 threads node clock")):
             new, base, setup, event = self.games(n, n, CLOCK="node")

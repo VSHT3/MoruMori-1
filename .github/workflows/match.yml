@@ -35,7 +35,7 @@ on:
         description: Expected bench node count of the baseline build
         required: true
       tc:
-        description: Node clock (seconds+increment, or 40/12 for 40 moves in 12 seconds; each side at its own measured NodeTime)
+        description: Node clock (seconds+increment, or 40/12 for 40 moves in 12 seconds; each side at its own measured NodeTime), or with clock real 8000000v1000000n, nodes a move for each side and no clock
         required: true
         default: "60+0.6"
       hash:
@@ -147,7 +147,7 @@ jobs:
           if [[ $VARIANT == fischerandom ]]; then [[ $BOOK == *-frc-* ]]; else [[ $BOOK != *-frc-* ]]; fi || { echo "Chess960 needs a -frc- book, standard chess one without: $BOOK"; exit 1; }
           # The node clock needs an increment or a period that is refilled
           # (src/uci.rs, node_clock).
-          [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ || $TC =~ ^[1-9][0-9]*/[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0, or moves/seconds"; exit 1; }
+          [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ || $TC =~ ^[1-9][0-9]*/[1-9][0-9.]*$ || ( $CLOCK == real && $TC =~ ^[1-9][0-9]{2,9}v[1-9][0-9]{2,9}n$ ) ]] || { echo "tc must be seconds+increment, increment > 0, or moves/seconds, or with clock real NODESvNODESn"; exit 1; }
           for net in "$NEW_NET" "$BASE_NET"; do
             [[ $net == - || $net == https://* ]] || { echo "nets must be - or an https URL: $net"; exit 1; }
           done
@@ -254,9 +254,9 @@ jobs:
           echo "CPU=$CPU" >> "$GITHUB_ENV"
           echo "NPROC=$(nproc)" >> "$GITHUB_ENV"
           # Under the real clock a game needs a core of its own: two on the two
-          # threads of one core would take time from each other.
+          # threads of one core would take time from each other. Fixed nodes ask no time.
           CPUS=$(nproc)
-          [[ $CLOCK == node ]] || CPUS=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l)
+          [[ $CLOCK == node || $TC == *n ]] || CPUS=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l)
           GAMES_AT_ONCE=$(( CPUS / (THREADS > BASE_THREADS ? THREADS : BASE_THREADS) ))
           echo "GAMES_AT_ONCE=$(( GAMES_AT_ONCE > 0 ? GAMES_AT_ONCE : 1 ))" >> "$GITHUB_ENV"
           echo "$CPU, $(nproc) CPUs"; free -m; rustc -V; cargo -V
@@ -366,6 +366,11 @@ jobs:
             # More than the engines keep back (Move Overhead, 30 ms): a hiccup
             # of the runner decides no game, a side that overruns still loses.
             NEW_CLOCK=() BASE_CLOCK=() MARGIN=100 WORDS="real clock"
+            # 8000000v1000000n: what more nodes give one engine against itself.
+            if [[ $TC == *n ]]; then
+              NODES=${TC%n} WORDS="no clock, nodes a move"
+              NEW_CLOCK=(nodes=${NODES%v*}) BASE_CLOCK=(nodes=${NODES#*v})
+            fi
           else
             # The node clock adds up the nodes of all threads. Bench measures
             # one, so the clock runs as if every thread had a core to itself.
@@ -380,6 +385,8 @@ jobs:
               NEW_CLOCK=(option.NodeTime=$(( (NEW_RATE + 5) / 10 ))) BASE_CLOCK=(option.NodeTime=$(( (BASE_RATE + 5) / 10 )))
             fi
           fi
+          LIMIT=(tc=${GUI_TC:-$TC} timemargin=$MARGIN)
+          [[ $TC != *n ]] || LIMIT=()
           echo "NEW_RATE=$NEW_RATE" >> "$GITHUB_ENV"
           echo "BASE_RATE=$BASE_RATE" >> "$GITHUB_ENV"
           if (( THREADS != BASE_THREADS )); then WORDS="$THREADS against $BASE_THREADS threads $WORDS"
@@ -429,7 +436,7 @@ jobs:
           "${PLAY[@]}" ~/fastchess/fastchess \
             -engine cmd=new/target/release/MoruMori-1 name=new option.Threads=$THREADS "${NEW_CLOCK[@]}" \
             -engine cmd=base/target/release/MoruMori-1 name=base option.Threads=$BASE_THREADS "${BASE_CLOCK[@]}" \
-            -each tc=${GUI_TC:-$TC} timemargin=$MARGIN option.Hash=$HASH_MB \
+            -each "${LIMIT[@]}" option.Hash=$HASH_MB \
             -resign movecount=3 score=600 -draw movenumber=34 movecount=8 score=20 \
             -event "MoruMori-1 $NAME $WORDS $TC shard $SHARD/$SHARDS new=$NEW_REF@$NEW_RATE base=$BASE_REF@$BASE_RATE" \
             -pgnout file=$OUT/games.pgn append=true nodes=true nps=true \

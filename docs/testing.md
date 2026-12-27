@@ -181,6 +181,15 @@ scripts/gha_match.py dispatch --name cores-reckless --engine Reckless-0.9.0 --th
     --real-clock --book MoruMori-v5 --tc 60+0.6 --hash 256 --shards 40 --pairs 6
 ```
 
+`--tc 8000000v1000000n` with `--real-clock` takes the clock away: `new` searches 8,000,000
+nodes a move and `base` 1,000,000, one build (or one `--engine`) against itself. It says what
+three doublings bring, and load cannot change it, so as many games play at once as there are CPUs:
+
+```
+scripts/gha_match.py dispatch --name eight-reckless --engine Reckless-0.9.0 --real-clock \
+    --book MoruMori-v5 --tc 8000000v1000000n --hash 256 --shards 40 --pairs 12
+```
+
 ### What a node costs
 
 On the node clock a build pays for its nodes at its own rate, so a rate that is

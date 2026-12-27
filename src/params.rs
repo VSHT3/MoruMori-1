@@ -521,6 +521,8 @@ params! {
     // Parts taken out, their cost with them. The facts whose weights stand within
     // one step of zero, all at once (`small` in search.rs).
     f_no_small_facts = 0, 0, 1;
+    // What the swing of the evaluation teaches about the quiet move before.
+    f_no_swing = 0, 0, 1;
 
     // A late move gets half a ply less for its first look if one reply has refuted two moves before
     // it and is still possible after it, and half a ply more if two replies were

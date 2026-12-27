@@ -483,6 +483,15 @@ params! {
     // move grow with the search, 6.5, 10, 14, 19% at 20,000 to 2,000,000, what it is worth does
     // not: +7, +16, +11 Elo. (Read before at 20+0.2 for the most part: -1.4 +/- 2.0.)
     f_t3_null_raw = 0, 0, 1;
+    // The history of a late quiet speaks twice as loud where it is asked how far the move is from
+    // being left out; the depth of its look keeps today's weight. Counted on 1,500,000 late
+    // quiets of 116 of our games, each searched at every depth: with the history 1.75 to 2.5
+    // times as loud (one size for both uses) 5.7 [4.0, 7.5]% and 6.0 [4.2, 7.7]% fewer good
+    // moves are missed at the same work, and a size of its own for leaving out misses 1.9 and
+    // 2.0% fewer again. (UseLab and HistLab, 24 December; `prune_hist` of `exp/hist-weights`, 128 to
+    // 256. It waited for a tune that was never played.)
+    f_s7_loud_out = 0, 0, 1;
+
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

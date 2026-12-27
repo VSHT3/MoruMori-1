@@ -2873,7 +2873,7 @@ impl Worker {
                         let lead = -e.score - alpha;
                         if e.bound & BOUND_UPPER != 0 && lead > 0 {
                             spared -= (1000 + 300 * lead.min(256) / 128) * trust / 256;
-                        } else if e.bound & BOUND_LOWER != 0 && lead <= 0 {
+                        } else if e.bound & BOUND_LOWER != 0 && lead <= 0 && !(f_pat_no_vote() != 0 && e.stood_pat()) {
                             spared += (700 + 300 * (-lead).min(256) / 128) * trust / 256;
                         }
                     } else if let Some(e) = child {

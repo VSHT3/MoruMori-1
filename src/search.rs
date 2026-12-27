@@ -576,6 +576,7 @@ pub struct Worker {
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
+    weighed: bool,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1324,6 +1325,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             borrowed: 0,
+            weighed: false,
         }
     }
 
@@ -1731,6 +1733,10 @@ impl Worker {
         }
 
         let entry = self.probe(pos, ply);
+        if !pv_node && crate::keep::on() && crate::keep::watched(pos.table_key()) && pos.halfmove < 90 {
+            let real = entry.filter(|e| e.settles(alpha, beta)).map(|e| e.score);
+            crate::keep::asked(pos.table_key(), 0, alpha, beta, pos.occ().count_ones() as i32, real);
+        }
         let mut tt_move = Move::NONE;
         let mut former_pv = pv_node;
         if let Some(e) = entry {
@@ -2006,6 +2012,7 @@ impl Worker {
             return self.qsearch(pos, alpha, beta, ply);
         }
         self.pv_len[ply] = 0;
+        let nodes_at = self.nodes;
         self.nodes += 1;
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
@@ -2055,6 +2062,22 @@ impl Worker {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
+        if !pv_node && !testing && crate::keep::on() && !self.weighed {
+            let real = entry.filter(|e| e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta)).map(|e| e.score);
+            if crate::keep::watched(pos.table_key()) && pos.halfmove < 90 {
+                crate::keep::asked(pos.table_key(), depth, alpha, beta, pos.occ().count_ones() as i32, real);
+            }
+            // What such a search takes: it is called once more and weighed.
+            if real.is_none() {
+                self.weighed = true;
+                let v = self.search(pos, alpha, beta, depth, ply, cut_node);
+                if !self.stopped {
+                    crate::keep::took(depth, self.nodes - nodes_at - 1);
+                }
+                return v;
+            }
+        }
+        self.weighed = false;
         if let Some(e) = entry {
             // The first thread borrows the last ply from a helper's result, and
             // whatever it finds with it is told to the table a ply less deep: so

@@ -17,6 +17,7 @@ mod eval;
 mod hanging;
 #[cfg(not(single))]
 mod journal;
+mod keep;
 mod machine;
 /// Only the PSP uses it; tested here, beside a C library.
 #[cfg(test)]
@@ -84,6 +85,7 @@ pub fn main() {
     position::init_cuckoo();
     search::init_tables();
     nnue::init();
+    keep::init();
     #[cfg(target_os = "uefi")]
     return boot::main();
     #[cfg(not(target_os = "uefi"))]
@@ -95,6 +97,7 @@ fn run_command() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None => uci::run(),
+        Some("keep") => keep::run(&args[1..]),
         Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
         Some("perft") => {
             if !perft_suite() {

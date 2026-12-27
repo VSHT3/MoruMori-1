@@ -430,6 +430,7 @@ impl TT {
     ) {
         // The mark does not count when results are compared.
         let (depth, lent) = (depth & (LENT - 1), depth & LENT);
+        let mut noted = false;
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
         let mut slot = &bucket.0[0];
@@ -447,6 +448,15 @@ impl TT {
                 }
                 let old = unpack(data);
                 let old_age = (data >> 59) as u8;
+                if crate::keep::watched(hash) {
+                    crate::keep::met(
+                        hash,
+                        (old.depth, score_from_tt(old.score, ply), old.bound, old.pv),
+                        (depth, score, bound, pv),
+                        (age.wrapping_sub(old_age) & AGE_MASK) as i32,
+                    );
+                    noted = true;
+                }
                 if mv.is_none() {
                     mv = old.mv;
                 }
@@ -471,6 +481,9 @@ impl TT {
                 worst = quality;
                 slot = e;
             }
+        }
+        if !noted && bound != BOUND_NONE && crate::keep::watched(hash) {
+            crate::keep::stored(hash, depth, score, bound);
         }
         let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);
         slot[0].store(hash ^ data, Relaxed);

@@ -525,6 +525,17 @@ params! {
     // (No like idea known to us.)
     f_dr_surprise = 0, 0, 1;
     surprise_from = 8, 2, 16;
+    // A null move cut with the evaluation less than this over beta: a move has to beat beta
+    // too, at this percentage of the depth, as in a squeeze.
+    // Such cuts were wrong in 4.8, 2.3 and 2.2% at 5 to 7, 8 to 10 and 11 to 14 plies, with 40 cp and
+    // more in 0.1%. The look finds 54, 39 and 28% of the wrong ones and doubts under 1% of the right,
+    // 2.5, 0.5 and 0.3 found for 1,000 nodes; the pass itself a ply deeper finds half as many or fewer
+    // and doubts 2 to 7%. (100,000 nodes a move, tables carried. Checking a null move by a
+    // real search is a known idea, see `nmp_look`. When to ask comes from our own count.)
+    f_dr_near = 0, 0, 1;
+    near_from = 5, 3, 16;
+    near_lead = 10, 0, 100;
+    near_look = 60, 20, 100;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

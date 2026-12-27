@@ -2331,8 +2331,12 @@ impl Worker {
                     // node goes on as if passing had failed.
                     // (Nodes below ask for themselves, so nothing has to be
                     // forbidden there or put back.)
-                    if f_null_check() != 0 && Self::squeezed(pos) {
-                        let look = (depth * nmp_look() / 100).max(1);
+                    // (With little lead the pass is wrong more often: the same
+                    // look, not so deep.)
+                    let squeeze = f_null_check() != 0 && Self::squeezed(pos);
+                    let near = f_dr_near() != 0 && depth >= near_from() && static_eval < beta + near_lead();
+                    if squeeze || near {
+                        let look = (depth * if squeeze { nmp_look() } else { near_look() } / 100).max(1);
                         let real = self.by_a_move(pos, beta, look, ply);
                         if self.stopped {
                             return 0;

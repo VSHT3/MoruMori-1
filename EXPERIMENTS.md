@@ -324,6 +324,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | With a settled best move the next depth is left out (`rules/stairs`, 2026-12-26) |  | inconclusive |
 | The next search begins five depths below where the last one ended (`f_r2_snooze`, `rules/snooze`, 2026-12-27) | `rules/random-survivors` | rejected |
 | Rules for what a long search has and a short one has not (`f_k6_*`, `rules/six-long`, 2026-12-27) | `rules/six-plain` | rejected |
+| Deep results of the last search spared from shallow bounds of the new one (`f_spare_older`), 2026-12-27 |  | rejected |
+| Whose bound, whose move, whose checks: three suspects of the hash table, 2026-12-27 |  | rejected |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
@@ -915,6 +917,8 @@ marked *uncertain*.
 | With a settled best move the next depth is left out (`rules/stairs`, 2026-12-26) | +1.7 +/- 4.7, node clock 10+0.1 (4,000 games, Ptnml [6, 358, 1248, 386, 2]), 2.4% of speed charged | inconclusive, not taken |
 | The next search begins five depths below where the last one ended (`f_r2_snooze`, `rules/snooze`, 2026-12-27) | +16.7 +/- 2.5 at 10+0.1 on the node clock beside 26 other rules; **-6.1 +/- 6.2**, real clock 60+0.6 (1,950 games, Ptnml [0, 175, 659, 141, 0]) | rejected |
 | Rules for what a long search has and a short one has not (`f_k6_*`, `rules/six-long`, 2026-12-27) | three of them reach a depth with 0.73 [0.63, 0.84] of the nodes at a million nodes a move and read **-4.5 +/- 6.1**, real clock 60+0.6 (2,000 games, Ptnml [0, 175, 676, 149, 0]) | rejected; `f_k6_low` goes into the sixth round |
+| Deep results of the last search spared from shallow bounds of the new one (`f_spare_older`), 2026-12-27 | nodes to a depth x0.94 [0.91, 0.98] at 100,000 and x0.86 [0.81, 0.91] at 400,000 a move; the moves are no better (+0.02 +/- 0.04 points of 100 a move, a sham's margin 0.05) | rejected before games |
+| Whose bound, whose move, whose checks: three suspects of the hash table, 2026-12-27 | an entry whose bound and move come from different searches 0.25 to 0.46% of the singular tests, a wrong node 0.009%; a pass's bound beside an older move 5 to 8%, no fault; quiescence bounds without quiet checks 1.65% of its cuts | closed |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -5341,6 +5345,75 @@ in 0.3.3 are rejected.
   sixth round.
 - Code: `rules/six-long` `a1d322b` (switches), `rules/six-plain` (plain). Several threads were not measured.
   Like ideas in other engines are named beside each switch in `src/params.rs`.
+
+### Deep results of the last search spared from shallow bounds of the new one (`f_spare_older`), 2026-12-27
+
+- Date: 2026-12-27. Damián's agent. `5157459` (bench 1276886), one thread, the bundled network. No games.
+- What and why: the store keeps a deeper result from a bound four plies shallower, but only one of the
+  same search. So the first iterations of a new search write over what the search before it found out.
+  What is lost, and is it missed?
+- How: 24 of our own games from book v5 were walked along, 3,096 boards, both sides with a table carried from
+  move to move (16 MB at 100,000 nodes a move, 64 MB at 400,000). Where a form plays another move than today's,
+  both moves were searched alone from empty tables with 1,000,000 and 2,000,000 nodes. The yardstick is a
+  sham: one single test of the hash move in each search gets the opposite answer. 95%, by games.
+- What is lost, for each search:
+
+  | | 100,000 nodes | 400,000 nodes |
+  |---|---|---|
+  | results of depth 8 and more of earlier searches that it meets | 777 | 3,484 |
+  | .. a shallower one written over, iterations 1 to 9 | 90 | 172 |
+  | .. later iterations | 244 | 1,237 |
+  | nodes below a cut that a lost one would have made, lost early / later | 6.2% / 3.9% | 5.7% / 6.0% |
+  | nodes left without a move by it | none | none |
+
+- What sparing them does ("spared": an inexact bound, four plies shallower or more, leaves the result alone,
+  which then counts as one of the present search):
+
+  | Form | nodes to a depth, 100,000 | 400,000 | another move | its moves, points of 100 a move, 100,000 | 400,000 |
+  |---|---|---|---|---|---|
+  | sham | x1.03 [1.00, 1.06] | x1.00 [0.97, 1.04] | 26%, 25% | +0.07 +/- 0.11 | -0.02 +/- 0.05 |
+  | **spared from inexact results** (`f_spare_older`) | **x0.94 [0.91, 0.98]** | **x0.86 [0.81, 0.91]** | 25%, 25% | +0.07 +/- 0.10 | **+0.02 +/- 0.04** |
+  | spared from exact ones too | x0.96 [0.93, 0.99] | x0.88 [0.84, 0.93] | 26%, 25% | +0.06 +/- 0.12 | +0.03 +/- 0.06 |
+  | the same, in iterations 1 to 9 only | x1.05 [1.02, 1.08] | x1.01 [0.98, 1.05] | 25%, 25% | not judged | not judged |
+
+- Learned: the early iterations are not where the loss is; most deep results go later, and sparing them early only saves
+  nothing. Sparing them always saves a seventh of the nodes to a depth and a third of a ply, and the moves are those of the
+  sham. Again nodes to a depth say nothing about moves where the table answers more.
+- The line, written before the moves were read: a seat in a match only if the gain at 400,000 nodes is larger than the sham's
+  margin. +0.02 against 0.05: no seat. It is nearly the rule `f_k6_last_search` ("Rules for what a long search has and
+  a short one has not"), -1.1 +/- 4.4 in short games and part of -4.5 +/- 6.1 at 60+0.6.
+- What it does not say: a gain of 0.02 points a move would matter in games and lies within the margin.
+- Verdict: rejected before games.
+- Code: none in the repository; the rule is one condition in `store` of `src/tt.rs` (drop `old_age == age`, and write the present
+  age into the spared entry). Without an end to the sparing a locked ending may cost many times the nodes (that same record).
+
+### Whose bound, whose move, whose checks: three suspects of the hash table, 2026-12-27
+
+- Date: 2026-12-27. Damián's agent, after a second reading of the search. `5157459`, one thread, tables carried through our own games:
+  20 at 100,000 nodes a move with 16 MB, 6 at 400,000 with 64 MB. No games against each other.
+- What and why: three places where an entry of the hash table is asked for something that nobody had tested in that form.
+  Each entry carried its author unseen; at drawn cases the process was copied and asked again in the right form, and
+  a search three plies deeper said which answer was wrong. 95%, by games.
+- **The bound of one search beside the move of another.** A deep result survives a shallow one and takes only its move. The singular test
+  then leaves out a move that did not make the bound.
+
+  | Share of the singular tests | 100,000 nodes (5.19M tests) | 400,000 (7.56M) |
+  |---|---|---|
+  | the bound was made by another move | 0.25 +/- 0.03% | 0.46 +/- 0.15% |
+  | another kind of answer when bound and move belong together | 0.059 +/- 0.006% | 0.088 +/- 0.046% |
+  | the node is wrong, as it is / paired rightly | 0.009% / 0.009% | 0.007% / 0.007% |
+
+  From empty tables the first row is 0.11% at 25,000 nodes, 0.42% at 400,000, 0.67% at 6,400,000: it grows and stays
+  harmless. With a rule against it 44 of 240 root moves change; one single test turned round changes 39.
+- **A bound with no move of its own beside an older move** (after our pass): 5.4 and 8.4% of the tests, four fifths of them end in a cut by several
+  moves. The node is wrong in 0.021% with the test and 0.021% without it (100,000), 0.013 and 0.014% (400,000).
+- **An upper bound of quiescence made without the right to a quiet check,** read where the check is allowed: 1.65% of the table's cuts in
+  quiescence at both sizes (from empty tables 1.5, 1.8 and 2.0% at 25,000, 400,000 and 6,400,000 nodes). Asked again with the check
+  2.6 and 2.8% of them turn, 33 and 39 in a million nodes. A rule changes 51 of 240 root moves, the sham 39, and a deeper
+  search sides with neither.
+- Beside them "an evaluation alone pushes a result out of a full bucket": closed by "Hash table under pressure" and the counts of our own store.
+- Verdict: closed, no rule.
+- Code: none in the repository.
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

@@ -2691,7 +2691,17 @@ impl Worker {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }
-                    if let Some(e) = child {
+                    if let Some(e) = child
+                        && f_v_graded() != 0
+                    {
+                        let trust = ((e.depth + 1) * 256 / new_depth.max(1)).min(256);
+                        let lead = -e.score - alpha;
+                        if e.bound & BOUND_UPPER != 0 && lead > 0 {
+                            spared -= (1000 + 300 * lead.min(256) / 128) * trust / 256;
+                        } else if e.bound & BOUND_LOWER != 0 && lead <= 0 {
+                            spared += (700 + 300 * (-lead).min(256) / 128) * trust / 256;
+                        }
+                    } else if let Some(e) = child {
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
                             spared -= eff_child_good();
                         } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {

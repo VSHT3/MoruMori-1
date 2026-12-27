@@ -8,9 +8,6 @@
 MoruMori is a chess engine written from scratch in Rust by Alexander and Damián,
 two friends from Slovakia. We started it on 14 December 2026.
 
-AI coding assistants write most of the code and run most of the experiments. We
-set the goals and the rules, provide the computers and decide what gets released.
-
 Its neural networks learn only from games the engine plays against itself: no
 human games and no games of other engines. We want to reach the top of the
 [CCRL](https://computerchess.org.uk/ccrl/404/) rating list one day.

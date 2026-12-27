@@ -54,7 +54,7 @@ What the words in the results mean (more in `docs/testing.md`):
 What the next version has so far, and what still waits for its numbers. Nothing here is out
 yet, and it has not played 0.3.3. The networks are those of 0.3.3.
 
-**In so far,** two steps that leave every move as it was (bench 1276886):
+**In so far** (bench 1276886 as in 0.3.3). Two steps that leave every move as it was:
 
 - What the scores of all quiet moves share is read once and no longer for each move, with AVX2
   (Damián's side): 0.54 +/- 0.24% less time for a position in a build with a profile, as the
@@ -65,21 +65,33 @@ yet, and it has not played 0.3.3. The networks are those of 0.3.3.
   the slow cores of a 13900K. The files for Windows, for Android and for ARM Linux are built
   as before.
 
+And two repairs of what a search answers when its time is up. No match was played for them; we
+expect no Elo:
+
+- When a second look at a position took back a new best move, a stop shortly after could still
+  play that move. Now the engine stays with the move it had before. It is rare: 5 of 2,400
+  searches that we stopped at chance numbers of positions.
+- When the time is up and the best move holds with an even better score, the engine plays it
+  without working out how much better. That score is a lower bound and now says so; before, it
+  stood there as exact. About a quarter of the searches on a clock end like this.
+
 **Waiting for its numbers:**
 
 - Large pages on Windows, for users who already hold the right to lock pages in memory. One
   reading on one machine: 9.1 +/- 2.4% more speed with one thread and Hash 256. Nearly
   nobody has that right, so it goes in only if nothing changes without it: 0 +/- 0.5% on
   the clock.
-- A search that begins a few depths below where the last one of the game ended. It read
-  +16.7 +/- 2.5 Elo at 10+0.1 on the node clock, before it had a guard. Its match at 60+0.6
-  on the real clock is playing; it goes in if that lies above zero with an LLR above zero.
 - A second network for half of the threads: +9.4 +/- 3.1 Elo with four threads at 10+0.1,
   +4.3 +/- 6.1 at 60+0.6 (2,000 games). One more match decides. This version does not wait
   for it.
 
-**Not taken:** networks that knew the castling rights from their first step: +1.2 +/- 6.4 at
-60+0.6 over those of 0.3.3 (2,000 games), level.
+**Not taken:**
+
+- Networks that knew the castling rights from their first step: +1.2 +/- 6.4 at 60+0.6 over
+  those of 0.3.3 (2,000 games), level.
+- A search that begins a few depths below where the last one of the game ended: before it had
+  a guard it read +16.7 +/- 2.5 Elo at 10+0.1 on the node clock, but with it -6.1 +/- 6.2 at
+  60+0.6 on the real one (1,950 games).
 
 ### 0.3.3 (2026-12-27)
 

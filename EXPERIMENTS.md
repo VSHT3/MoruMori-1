@@ -656,6 +656,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Nodes until a build settles on the right move, as a measure without games | `exp/long-think-count` | rejected |
 | An exam for searches: short ones judged by deep ones | `search/v5b`, `exp/v4-own-A`, `test/plain-evidence-1`, `search/v2a`, `rules/all` | rejected |
 | An exam for search rules: the price of the moves they choose | `experiment/price-exam` | rejected |
+| Twelve minutes of short games as an exam for search rules | `rules/six-plain`, `f_h4_near_least`, `f_c4_capture_rising`, `f_y4_alone_doubt`, `f_w4_cut_again` | rejected |
 | One board is no test: warm tables, several sets of constants, and the last release beside it (2026-12-26) |  | measured |
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
@@ -13584,6 +13585,52 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Verdict: rejected. With "An exam for searches" that makes two forms, scores and moves; do not build a third on
   single positions of our good games.
 - Code: `experiment/price-exam`.
+
+### Twelve minutes of short games as an exam for search rules
+
+- Date: 2026-12-27. Alex's agent.
+- What and why: the price of the moves (record above) needs nearly as many searches as games do. So: do short games
+  foretell the long rounds? All rules in the same games, each on for one side of a pair by lot and off for the other,
+  50,000 nodes a move, Hash 32, book v5; 20 machines, 12 minutes, about four machine-hours for a set.
+- **Two sets,** chosen before any short game: the 50 rules of the record above on the third round's own build (3,773 pairs,
+  noise 2.2 Elo, one standard error), and 35 rules of round four on 0.3.3's (3,522 pairs): all at -2.5 and below that
+  were still switches, the others by lot. Lines sealed; everything read once.
+
+  | | Third round, 50 rules | Fourth round, 35 rules |
+  |---|---|---|
+  | Correlation with the long worths | **0.55 [0.38, 0.70]** | 0.43 [-0.06, 0.70] |
+  | at best, by the noise of both | 0.82 | 0.73 |
+  | Read below -4: losers of 3 Elo and more, false alarms (above -1.5 there) | 9 of 16, 3 of 29 | 1 of 7, 0 of 22 |
+  | below -6 | 5 of 16, 0 of 29 | 1 of 7, 0 of 22 |
+
+  Asked for: 0.65, ten of the 16 and four of the seven, with at most 3 false alarms each. None of it is met, nor is
+  the line for "dead" (0.45). Forecast 0.75, eleven and four.
+- **It beats the exam of moves** (0.26) by 0.29, in 99 of 100 sets drawn anew; the error of the score (0.42) by 0.14 in 84.
+- **What it misses is not chance alone.** Short and long worths differ by more than their noise (chi-square 125 with 50).
+  `f_h4_near_least` -9.6 +/- 2.0 there and -0.8 +/- 4.3 here, `f_c4_capture_rising` -14.8 and -5.2, `f_y4_alone_doubt`
+  -10.1 and -3.1, `f_w4_cut_again` -8.9 and -1.1. The best fit keeps 0.7 (0.5 to 0.9) of a long worth and is off by another 2.5 Elo
+  (2 to 3.5) however many short games are played.
+- **What an hour buys** [reckoned from that fit]: for four machine-hours these games know a long worth to about 4.8 Elo
+  (3.3 to 8.3, one standard error), a round at 20+0.2 to 6.5. From about ten machine-hours (2 to 30) the round knows more, and it goes on learning.
+- **Winners are not foretold.** Its best twelve of the third round read +0.7 in all rounds together. There was little to
+  find: of eleven rules between +1.4 and +3.4 in the third round ten were asked again and read +0.1 on average in the fourth.
+- **Switches of the night of 27 December,** short games, +/- 4.4 (where only one of two forms is on, +/- 6.3), beside what games said:
+
+  | Switch | Short games | Long games |
+  |---|---|---|
+  | `f_k6_last_search`, `f_k6_lead`, `f_k6_far` | -1.1, +0.1, -0.5 | together (`rules/six-plain`) -5.5 +/- 6.3 at 60+0.6, 950 pairs |
+  | `f_r2_snooze` | +3.4 for 1.3% of speed | -6.1 +/- 6.2 at 60+0.6 |
+  | `f_w4_cut_again` | -1.1 | -8.9 +/- 2.2, fourth round |
+  | `f_r2_stumble` | **-7.0, marked** | not yet |
+  | `f_c6_marks` | -5.2, close to the mark | not yet |
+  | `f_k6_deeper`, `f_w6_half`, `f_w6_deep` | -3.3, -2.4, +1.5 | not yet |
+  | `f_k6_low`, `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_r2_palindrome` | +0.8, -0.4, -0.8, -0.2, -0.2 | not yet |
+
+  It would have stopped none of the three that games have turned down.
+- Verdict: rejected as the exam that saves a round; left as a sieve. What reads below -6 may be left out of a round;
+  what does not has shown nothing. A rule of the clock is not seen at all.
+- Code: `scripts/rule_exam.py` (`tools/rule-exam`); games `bench/rule-exam-three`, `bench/rule-exam-four`.
+- To extend: more nodes a move, not more games. 200,000 cost four times as much; whether they keep more than 0.7 is not known.
 
 ### One board is no test: warm tables, several sets of constants, and the last release beside it (2026-12-26)
 

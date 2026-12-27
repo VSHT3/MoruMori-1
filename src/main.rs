@@ -13,6 +13,7 @@ mod boot;
 mod cpu;
 #[cfg(not(single))]
 mod datagen;
+mod duel;
 mod eval;
 mod hanging;
 #[cfg(not(single))]
@@ -95,6 +96,8 @@ fn run_command() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None => uci::run(),
+        #[cfg(feature = "tune")]
+        Some("duel") => duel::duel(&args[1..]),
         Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
         Some("perft") => {
             if !perft_suite() {

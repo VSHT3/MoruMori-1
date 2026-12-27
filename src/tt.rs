@@ -431,6 +431,9 @@ impl TT {
         // The mark does not count when results are compared.
         let (depth, lent) = (depth & (LENT - 1), depth & LENT);
         let mut noted = false;
+        if bound != BOUND_NONE && crate::keep::watched(hash) {
+            crate::keep::result(hash, depth, score, bound);
+        }
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
         let mut slot = &bucket.0[0];

@@ -14,8 +14,30 @@ impl Word {
     }
 }
 struct Case { old: Word, new: Word, facts: [i32; 6], has: [Word; 2], open: [bool; 2], spared: [f64; 2], asked: i32, search: u32, men: i32 }
+/// What one position's place in the table holds under each rule, over all searches.
+const RULES: usize = 12;
+const NAMES: [&str; RULES] = ["newest", "deeper1", "deeper2", "deeper3", "deeper4", "deeper6", "yields1", "yields2", "yields3", "deeper1last", "yields1last", "yields2last"];
+#[derive(Clone, Copy)]
+struct Slot { word: Word, search: u32, open: bool }
+const NONE: Slot = Slot { word: Word { depth: -1, score: 0, bound: 0 }, search: 0, open: false };
+fn put(rule: usize, s: &mut Slot, n: Word, now: u32) {
+    let o = s.word;
+    let ago = now - s.search;
+    let (margin, yields, far) = [(99, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 0), (6, 0, 0), (1, 1, 0), (1, 2, 0), (1, 3, 0), (1, 0, 2), (1, 1, 2), (1, 2, 2)][rule];
+    if o.depth >= 0 && ago <= far && n.depth + margin <= o.depth {
+        // It stays, but it could not answer.
+        s.word.depth -= yields;
+        s.search = now;
+    } else {
+        *s = Slot { word: n, search: now, open: false };
+    }
+}
+
 #[derive(Default)]
 struct State {
+    slots: HashMap<u64, [Slot; RULES]>,
+    spared: [f64; RULES],
+    paid: f64,
     on: bool,
     search: u32,
     cases: HashMap<u64, Vec<Case>>,
@@ -41,6 +63,37 @@ pub fn watched(key: u64) -> bool {
     s.on && key & s.mask == 0
 }
 const ASKERS: i32 = 10;
+/// The result of a search that somebody waited for.
+pub fn result(key: u64, depth: i32, score: i32, bound: u8) {
+    let s = s();
+    if bound == BOUND_NONE { return; }
+    let now = s.search;
+    let slots = s.slots.entry(key).or_insert([NONE; RULES]);
+    let n = Word { depth, score, bound };
+    for (r, slot) in slots.iter_mut().enumerate() {
+        if std::mem::take(&mut slot.open) || slot.word.depth < 0 {
+            put(r, slot, n, now);
+        }
+    }
+}
+fn asks(key: u64, depth: i32, alpha: i32, beta: i32, real: Option<i32>) {
+    let s = s();
+    let (sum, n) = s.cost[depth.clamp(0, 129) as usize];
+    let now = s.search;
+    let Some(slots) = s.slots.get_mut(&key) else { return };
+    let count = now >= 1;
+    if count { s.paid += sum / n; }
+    for (r, slot) in slots.iter_mut().enumerate() {
+        slot.open = false;
+        if slot.word.depth >= 0 && slot.word.answers(depth, alpha, beta) {
+            if count { s.spared[r] += sum / n; }
+        } else if let Some(score) = real {
+            put(r, slot, Word { depth, score, bound: if score >= beta { BOUND_LOWER } else { BOUND_UPPER } }, now);
+        } else {
+            slot.open = true;
+        }
+    }
+}
 /// Two results of one position have met in the table.
 pub fn met(key: u64, old: (i32, i32, u8, bool), new: (i32, i32, u8, bool), age: i32) {
     let s = s();
@@ -75,6 +128,7 @@ pub fn stored(key: u64, depth: i32, score: i32, bound: u8) {
 }
 /// A search of this depth and window comes to the position; `real` is what the table answers.
 pub fn asked(key: u64, depth: i32, alpha: i32, beta: i32, men: i32, real: Option<i32>) {
+    asks(key, depth, alpha, beta, real);
     let s = s();
     let Some(v) = s.cases.get_mut(&key) else { return };
     let (sum, n) = s.cost[depth.clamp(0, 129) as usize];
@@ -153,6 +207,7 @@ pub fn run(args: &[String]) {
         for (k, v) in sum {
             println!("K {} {}", k[..9].iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "), v.map(|x| format!("{x:.1}")).join(" "));
         }
+        println!("G {:.0} {}", st.paid, st.spared.iter().zip(NAMES).map(|(x, n)| format!("{n}:{x:.0}")).collect::<Vec<_>>().join(" "));
         println!("E {i}");
     }
 }

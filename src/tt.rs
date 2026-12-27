@@ -16,7 +16,7 @@ pub const BOUND_EXACT: u8 = 3;
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
 /// The two lowest bits of the key hold `TTEntry::times`; 62 tell positions apart.
-const NOTE: u64 = 15;
+const NOTE: u64 = 63;
 
 /// Added to the depth of a result that the first thread may count a ply deeper
 /// than it is (`Worker::signed`). No search is this deep, so the bit is free.
@@ -473,7 +473,7 @@ impl TT {
                     bound != BOUND_EXACT && ago == 0 && depth + 4 + 2 * pv as i32 <= old.depth
                 };
                 if stays {
-                    let note = (note & 3) | (stayed + 1).min(3) << 2;
+                    let note = (note & 3) | (stayed + 1).min(15) << 2;
                     if mv != old.mv || old_age != age || crate::params::k_margin() != 0 {
                         let patched = (data & !0xFFFF & !(31 << 59)) | mv.0 as u64 | (age as u64) << 59;
                         e[0].store(hash ^ note ^ patched, Relaxed);

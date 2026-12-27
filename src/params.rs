@@ -555,6 +555,14 @@ params! {
     f_dr_surprise = 0, 0, 1;
     surprise_from = 8, 2, 16;
 
+    // ----- Riders in long games (SixthNight): on against off at 400,000 and 1,600,000 nodes -----
+    // From nine plies on no null move where the network itself lies below beta and only
+    // corrections or a hash score reach it. Counted by two authors apart, in games of ours: 80%
+    // of such null moves fail (others 38%), and of those that cut 12 to 34% are wrong (others
+    // 1 to 3%); with a lead under 50 8 to 12% are wrong at every depth. The nodes inside a null
+    // move grow with the search, 6.5, 10, 14, 19% at 20,000 to 2,000,000, what it is worth does
+    // not: +7, +16, +11 Elo. (Read before at 20+0.2 for the most part: -1.4 +/- 2.0.)
+    f_t3_null_raw = 0, 0, 1;
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

@@ -2079,12 +2079,12 @@ impl Worker {
     }
 
     /// The stack for a second search of the node in this place: what the move into it
-    /// had left (`door`), and the cutoffs below as the first search found them before
-    /// its moves. Else the first search's own cutoffs would make the late moves of the
-    /// second one shallower.
-    fn once_more(&mut self, s: usize, door: Option<Stack>, cutoffs_below: i32) {
+    /// had left (`door`, and the fraction of a ply that the first search has taken), and the
+    /// cutoffs below as the first search found them before its moves. Else the first
+    /// search's own cutoffs would make the late moves of the second one shallower.
+    fn once_more(&mut self, s: usize, door: Option<Stack>, cutoffs_below: i32, carried: i32) {
         if let Some(door) = door {
-            self.stack[s] = Stack { cutoffs: self.stack[s].cutoffs, whole: true, ..door };
+            self.stack[s] = Stack { cutoffs: self.stack[s].cutoffs, whole: true, carried, ..door };
         }
         self.stack[s + 1].cutoffs = cutoffs_below;
     }
@@ -2105,9 +2105,13 @@ impl Worker {
             return None;
         }
         let score = -e.score - lack * known_price();
-        // The entry holds on any road. On this one the child may be a draw, or have one at hand.
+        // The entry holds on any road. On this one the child may be a draw, or have one at hand,
+        // or stand so near fifty moves that it would not trust the table itself.
         let mut next = *pos;
         next.make(mv);
+        if next.halfmove >= 90 {
+            return None;
+        }
         self.keys.push(pos.hash);
         let drawn = self.is_draw(&next, ply + 1) || score > self.drawn(ply) && self.can_repeat(&next, ply + 1);
         self.keys.pop();
@@ -3092,7 +3096,7 @@ impl Worker {
         // No move kept the promise that had cost the node its depth. (Before
         // anything is learned or told: the second search does that.)
         if f_dr_broken() != 0 && promised && best_score <= alpha_before && asked >= broken_from() && !pv_node && !testing && !root {
-            self.once_more(s, door, cutoffs_below);
+            self.once_more(s, door, cutoffs_below, carried);
             let score = self.search(pos, alpha_before, beta, asked, ply, cut_node);
             self.stack[s].again = true;
             return score;
@@ -3119,7 +3123,7 @@ impl Worker {
                 let score = (best_score * depth * 128 + beta * beta_weight()) / (depth * 128 + beta_weight());
                 self.sh.tt.store(pos.table_key(), best_move, score, raw_eval, self.signed(depth, owed_last), BOUND_LOWER, former_pv, ply);
             }
-            self.once_more(s, door, cutoffs_below);
+            self.once_more(s, door, cutoffs_below, carried);
             let score = self.search(pos, alpha_before, beta, asked + 1, ply, cut_node);
             self.stack[s].again = true;
             return score;
@@ -3825,9 +3829,9 @@ mod drift_tests {
         w.stack[s].lost = 2;
         let door = w.stack[s];
         (w.stack[s].number, w.stack[s].lost, w.stack[s].cutoffs, w.stack[s + 1].cutoffs) = (3, 4, 6, 9);
-        w.once_more(s, Some(door), 1);
+        w.once_more(s, Some(door), 1, 300);
         let now = w.stack[s];
-        assert_eq!((now.number, now.lost, now.cutoffs, now.whole, w.stack[s + 1].cutoffs), (7, 2, 6, true, 1));
+        assert_eq!((now.number, now.lost, now.cutoffs, now.whole, now.carried, w.stack[s + 1].cutoffs), (7, 2, 6, true, 300, 1));
     }
 }
 

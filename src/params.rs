@@ -1732,6 +1732,14 @@ params! {
     f_t5_quiet_fade = 0, 0, 1;
     // What castling is worth beside the network, which does not see the rights.
     f_t5_rights = 0, 0, 1;
+
+    // Mends, off until games have judged them.
+    // A node with a repetition at hand never says less than the draw, also where
+    // it was asked above it.
+    f_y6_draw_floor = 0, 0, 1;
+    // A late quiet left out by its number ends the quiets only if its history
+    // put it where it stood.
+    f_y6_count_lifted = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

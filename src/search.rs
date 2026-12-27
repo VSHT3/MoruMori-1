@@ -2682,6 +2682,14 @@ impl Worker {
         if ply & 1 == 0 { self.draw } else { -self.draw }
     }
 
+    /// The score of the node at `ply`, or the draw where a repetition is at hand:
+    /// also who asks above the draw is told no less, or it takes its move into
+    /// this node for better than it is and tells the hash table so.
+    #[inline(always)]
+    fn no_less(&self, pos: &Position, ply: usize, score: i32) -> i32 {
+        if f_y6_draw_floor() != 0 && score < self.drawn(ply) && self.can_repeat(pos, ply) { self.drawn(ply) } else { score }
+    }
+
     fn update_pv(&mut self, ply: usize, mv: Move) {
         let child = self.pv_len[ply + 1];
         self.pv[ply * PV_W] = mv;
@@ -3015,7 +3023,7 @@ impl Worker {
             tt_move = e.mv;
             former_pv |= e.pv;
             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
-                return handed_up(&e, beta);
+                return self.no_less(pos, ply, handed_up(&e, beta));
             }
             // (`f_l3_near_doubt`: whether the node before expects the opposite.)
             let asked = f_l3_near_doubt() != 0 && ply == self.entered;
@@ -3315,7 +3323,7 @@ impl Worker {
         if f_q4_spare_table() == 0 || entry.is_none_or(|e| e.bound == BOUND_NONE || e.depth == 0) {
             self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
         }
-        best.max(least)
+        self.no_less(pos, ply, best.max(least))
     }
 
     /// The hash move against all others: they are searched alone to half the
@@ -3696,7 +3704,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                     let rows = self.cont_rows(ply - 1);
                     self.learn_cont(pt, &rows, -malus);
                 }
-                return handed_up(&e, beta);
+                return self.no_less(pos, ply, handed_up(&e, beta));
             }
             // An answer from a ply or two less, "at least beta", with 25 to spare
             // for each ply that is missing, which the parent expected and the
@@ -4691,7 +4699,16 @@ entry.map_or(Move::NONE, |e| e.mv)
             if quiet && (asks && ended != 0 || count > few && !praised) && prunable && best_score > -MATE_IN_MAX {
                 if !asks || !glances && in_vain >= CALL_TRIES {
                     left_out = true;
-                    picker.skip_quiets = ended != 0 || !more;
+                    // The moves still to come have less history, unless this one was put
+                    // before them for another reason (`f_y6_count_lifted`).
+                    let lifted = || {
+                        let (pt, from, to) = (type_of(pos.piece_on(mv.from())), mv.from(), mv.to());
+                        at.danger.gives_check(pt, to)
+                            || at.danger.attacks_dearer(pt, to)
+                            || at.danger.stake(pt, from, to) > 0
+                            || picker.lifted[0] & bit(from) != 0 && picker.lifted[1] & bit(to) != 0
+                    };
+                    picker.skip_quiets = ended != 0 || !more && !(f_y6_count_lifted() != 0 && lifted());
                     asked += (threats || within || paired) as usize;
                     continue;
                 } else {
@@ -5793,7 +5810,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                 return self.search(pos, beta - 1, beta, full_depth.max(depth) + 1, ply, cut_node);
             }
         }
-        best_score
+        if root || testing { best_score } else { self.no_less(pos, ply, best_score) }
     }
 
     /// One iteration at the root, in a window around `guess` that widens until
@@ -6684,11 +6701,19 @@ mod count_tests {
             pos.make(mv);
         }
         for depth in 0..=4 {
-            let mut w = Worker::new(0, Shared::new(1, 1));
-            w.keys.clone_from(&keys);
-            w.root_depth = depth.max(1);
-            let score = w.search(&pos, -3000, 3000, depth, 3, false);
-            assert!(score >= 0, "depth {depth}: {score}");
+            for (alpha, beta) in [(-3000, 3000), (200, 201)] {
+                if alpha > 0 && f_y6_draw_floor() == 0 {
+                    continue;
+                }
+                let mut w = Worker::new(0, Shared::new(1, 1));
+                w.keys.clone_from(&keys);
+                w.root_depth = depth.max(1);
+                // The second time the hash table may answer.
+                for _ in 0..2 {
+                    let score = w.search(&pos, alpha, beta, depth, 3, false);
+                    assert!(score >= 0, "depth {depth}, above {alpha}: {score}");
+                }
+            }
         }
     }
 

@@ -351,6 +351,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The clock priced in Elo (2026-12-24) | `f_k_late`, `f_k_worth` | rejected |
 | 0.3.1 leaves a fifth of its clock, and two ways to spend it (`time/travel`, `f_k_even`, `f_k_plan`, 2026-12-25) | `time/plan` | superseded |
 | The clock planned over the moves to come: at 60+0.6, with moves to go and beside other clock rules (`f_k_plan`, 2026-12-25) | `time/plan` | adopted |
+| The time that is left when the game ends, and two rules that spend it in the middle (`f_k_rest`, `f_k_middle`, 2026-12-27) | `rules/clock-middle` | rejected |
 | Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`, 2026-12-26) |  | inconclusive |
 | Time by how open the game is, counted on by the plan (`f_k_open`, 2026-12-26) |  | rejected |
 | A last look at the chosen move from the other side of the board (`f_i6_ask`, 2026-12-27) | `experiment/six-chess` | rejected |
@@ -5961,6 +5962,71 @@ in 0.3.3 are rejected.
   default list has only three others.
 - To extend: `f_k_early` and `f_k_trouble` beside it (played, level: the next record). Its counts
   come from 0.3.1; count them again from the games of 0.3.2.
+
+### The time that is left when the game ends, and two rules that spend it in the middle (`f_k_rest`, `f_k_middle`, 2026-12-27)
+
+- Date: 2026-12-27. Damián's agent (PeriodClock), on 0.3.4 in the making (5157459).
+- Why: 0.3.3 ends its games with more of its time unspent than strong engines do, and
+  slow losses begin with 26 to 20 men on the board.
+- How much: in our own games at 60+0.6 (runs 52045253077 and 52086116327, 3,900 sides of
+  0.3.3) 13.0% of all time, 12.9 s a side; the medians are 21.6 s in won games, 10.7 s in
+  drawn and 3.5 s in lost ones. 0.3.2 left 9.8%: probably because 0.3.3 also
+  ends an iteration that has only shown its move to be better than hoped.
+- Where it stays, every game played over with one cause taken away at a time:
+
+  | Taken away | Left at the end | Sides under 1 s on the way |
+  |---|---|---|
+  | nothing | 12.9 s | 19% |
+  | the reserve | 12.9 s | 19% |
+  | the ceiling of the plan (`tm_plan_most`, 1.5 times the usual target) | 8.3 s | 45% |
+  | half of it: 3 times with 26 men and fewer and 12 increments on the clock | 9.6 s | 23% |
+
+  The ceiling binds at 38% of moves 21 to 25, 73% of moves 26 to 30 and nearly all later
+  ones. The last ten moves use 643 ms each, so no increments pile up. What is left without
+  the ceiling is games that end early or grow quiet. So 1 to 3 of the 13 s can be spent
+  while hardly more sides run low.
+- What a second more a game is worth, in Elo (first by the prices of a doubling, at the
+  real node counts; then by 11,704 judged searches at a fifth of them, a quarter more time):
+
+  | Men or moves | prices | judged searches |
+  |---|---|---|
+  | 27 to 32 men | 0.67 | 0.26 +/- 0.27 |
+  | 20 to 26 men | 1.08 | 0.35 +/- 0.28 |
+  | 11 to 19 men | 1.32 | 0.54 +/- 0.46 |
+  | moves 1 to 10 | 0.64 | 0.10 +/- 0.20 |
+  | moves 21 to 30 | 0.96 | 0.28 +/- 0.39 |
+  | moves 41 to 60 | 1.21 | 0.75 +/- 0.51 |
+  | best move new in the last iteration | | 0.22 +/- 0.43 |
+  | best move the same for eight iterations and more | | 0.39 +/- 0.22 |
+  | under half of the nodes on the best move | | 0.39 to 0.49 +/- 0.45 |
+  | over 95% of them on it | | 0.38 +/- 0.35 |
+
+  The band from 26 to 20 men is worth more than the opening and no more than what follows
+  it. A changed best move or a close second one asks for nothing beyond what the stopping
+  rule gives it already. The margins overlap nearly everywhere.
+- What: `f_k_rest` lets the plan ask for 2.5 times the usual target instead of 1.5 with 26
+  to 11 men, `f_k_middle` makes targets 1.2 times as long with 26 to 17 men, both only
+  while the clock holds more than twelve increments. Off, the bench is unchanged (1276886).
+- On paper (2,040 of those sides played over with the real time management, set to take of
+  its targets what 0.3.3 took; prices / judged searches, the margins hold the sides only):
+
+  | Switch | 60+0.6 | 12 minutes + 8 seconds | Left at 60+0.6 | Left at 12+8 |
+  |---|---|---|---|---|
+  | none | | | 12.8 s | 219 s (17.7%) |
+  | `f_k_rest` | +3.0 / -0.5 +/- 1.0 | +1.8 / +2.5 +/- 1.2 | 10.9 s | 186 s |
+  | `f_k_middle` | +1.1 / -0.8 +/- 1.2 | +0.8 / +0.8 +/- 1.2 | 11.4 s | 196 s |
+
+  The searches judged stand for ones a hundred times as long at 12+8, so that column is
+  rather too high. No side lost on time and the least clock did not move (0.90 s and 12.0 s;
+  with every answer 100 ms late 1.11 s and 11.8 s), but more sides go below 1.7 increments
+  at 60+0.6: 142 and 161 against 102. No real games were played with them.
+- A third reading failed: 427 moves of those games searched with 1.5 times their nodes and
+  judged by four times as many gave -4 +/- 51 Elo for that time, so it was stopped.
+- Forecast at 60+0.6: `f_k_rest` about +1 (-1.5 to +3), `f_k_middle` about 0 (-2 to +1.5);
+  at 12+8 about +1 and +0.5. A match of 1,000 pairs reads +/- 6.
+- Verdict: rejected on paper, not played. The unspent time is mostly the price of not knowing when
+  the game ends; it is no gap of 5 Elo that a rule of the clock could close.
+- Code: `rules/clock-middle` (`31b00f4`, both switches off).
 
 ### Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`, 2026-12-26)
 

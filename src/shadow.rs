@@ -14,38 +14,38 @@ struct Set {
     name: &'static str,
     /// Which tables all threads have in common.
     common: [bool; TABLES],
+    /// Its step, in shares of the usual one.
+    times: i32,
     div: i32,
-    /// Learns from the reading taken when the node was entered, not from one taken now.
-    stale: bool,
     bits: u32,
 }
 
-const fn set(name: &'static str, common: [u8; TABLES], div: i32, stale: bool, bits: u32) -> Set {
+const fn set(name: &'static str, common: [u8; TABLES], times: i32, div: i32, bits: u32) -> Set {
     let mut c = [false; TABLES];
     let mut i = 0;
     while i < TABLES {
         c[i] = common[i] == 1;
         i += 1;
     }
-    Set { name, common: c, div, stale, bits }
+    Set { name, common: c, times, div, bits }
 }
 
 pub const N: usize = 14;
 const SETS: [Set; N] = [
-    set("own", [0; 6], 1, true, 16),
-    set("own fresh", [0; 6], 1, false, 16),
-    set("common/4 stale", [1; 6], 4, true, 18),
-    set("common stale", [1; 6], 1, true, 18),
-    set("common fresh", [1; 6], 1, false, 18),
-    set("common/2 fresh", [1; 6], 2, false, 18),
-    set("common fresh 16 bits", [1; 6], 1, false, 16),
-    set("pawns common", [1, 0, 0, 0, 0, 0], 1, false, 18),
-    set("pieces common", [0, 1, 1, 0, 0, 0], 1, false, 18),
-    set("minor common", [0, 0, 0, 1, 0, 0], 1, false, 18),
-    set("two moves common", [0, 0, 0, 0, 1, 0], 1, false, 18),
-    set("four moves common", [0, 0, 0, 0, 0, 1], 1, false, 18),
-    set("boards common", [1, 1, 1, 1, 0, 0], 1, false, 18),
-    set("moves common", [0, 0, 0, 0, 1, 1], 1, false, 18),
+    set("own", [0; 6], 1, 1, 16),
+    set("own, double steps", [0; 6], 2, 1, 16),
+    set("common, quarter steps", [1; 6], 1, 4, 18),
+    set("common, half steps", [1; 6], 1, 2, 18),
+    set("common", [1; 6], 1, 1, 16),
+    set("common 18 bits", [1; 6], 1, 1, 18),
+    set("common, double steps", [1; 6], 2, 1, 16),
+    set("pawns common", [1, 0, 0, 0, 0, 0], 1, 1, 16),
+    set("pieces common", [0, 1, 1, 0, 0, 0], 1, 1, 16),
+    set("minor common", [0, 0, 0, 1, 0, 0], 1, 1, 16),
+    set("two moves common", [0, 0, 0, 0, 1, 0], 1, 1, 16),
+    set("four moves common", [0, 0, 0, 0, 0, 1], 1, 1, 16),
+    set("boards common", [1, 1, 1, 1, 0, 0], 1, 1, 16),
+    set("moves common", [0, 0, 0, 0, 1, 1], 1, 1, 16),
 ];
 /// Readings that nobody learns for: nothing, the mean of the four threads' own,
 /// that of those which know the cell, own or else the common one, the mean of
@@ -80,28 +80,29 @@ pub struct Seen {
     stm: usize,
     stale: [i32; N],
     all: Option<[f32; ALL]>,
+    known: bool,
 }
 
 #[derive(Clone)]
 struct Tally {
-    /// [depth to 3, to 7, deeper][reading]
-    loss: [[f64; ALL]; 3],
-    n: [u64; 3],
+    /// [depth to 3, to 7, deeper; the same where the hash table knew the position][reading]
+    loss: [[f64; ALL]; 6],
+    n: [u64; 6],
     /// [table; the sixth the sum][both know it, only this thread, only the other, aa, bb, ab]
     apart: [[f64; 6]; TABLES + 1],
     wrong: u64,
 }
-const EMPTY: Tally = Tally { loss: [[0.0; ALL]; 3], n: [0; 3], apart: [[0.0; 6]; TABLES + 1], wrong: 0 };
+const EMPTY: Tally = Tally { loss: [[0.0; ALL]; 6], n: [0; 6], apart: [[0.0; 6]; TABLES + 1], wrong: 0 };
 static TALLY: [Mutex<Tally>; THREADS] = [const { Mutex::new(EMPTY) }; THREADS];
 
 /// A node is entered; `actual` is what the search itself reads.
-pub fn look(id: usize, keys: [u64; TABLES], stm: usize, sample: bool, actual: i32) -> Seen {
+pub fn look(id: usize, keys: [u64; TABLES], stm: usize, sample: bool, known: bool, actual: i32) -> Seen {
     let mut stale = [0; N];
     if !sample {
-        for s in (0..N).filter(|&s| SETS[s].stale) {
+        for s in 0..N {
             stale[s] = sum(&cells(s, &keys, stm, id)) / 256 / GRAIN;
         }
-        return Seen { keys, stm, stale, all: None };
+        return Seen { keys, stm, stale, all: None, known };
     }
     let mut all = [0.0; ALL];
     let cp = |sum: f32| sum / (256 * GRAIN) as f32;
@@ -112,16 +113,16 @@ pub fn look(id: usize, keys: [u64; TABLES], stm: usize, sample: bool, actual: i3
     }
     let four: [[i32; TABLES]; THREADS] = std::array::from_fn(|k| cells(0, &keys, stm, k));
     let w = weights();
-    let mut known = 0.0;
+    let mut by_known = 0.0;
     for t in 0..TABLES {
         let n = four.iter().filter(|c| c[t] != 0).count().max(1);
-        known += w[t] as f32 * four.iter().map(|c| c[t]).sum::<i32>() as f32 / n as f32;
+        by_known += w[t] as f32 * four.iter().map(|c| c[t]).sum::<i32>() as f32 / n as f32;
     }
     all[N + 1] = cp(four.iter().map(|c| sum(c) as f32).sum::<f32>() / 4.0);
-    all[N + 2] = cp(known);
-    let (own, common) = (cells(1, &keys, stm, id), cells(4, &keys, stm, id));
+    all[N + 2] = cp(by_known);
+    let (own, common) = (cells(0, &keys, stm, id), cells(4, &keys, stm, id));
     all[N + 3] = cp(sum(&std::array::from_fn(|t| if own[t] != 0 { own[t] } else { common[t] })) as f32);
-    all[N + 4] = (all[1] + all[4]) / 2.0;
+    all[N + 4] = (all[0] + all[4]) / 2.0;
     let mut tally = TALLY[id].lock().unwrap();
     tally.wrong += (stale[0] != actual) as u64;
     for other in (0..THREADS).filter(|&k| k != id) {
@@ -142,7 +143,7 @@ pub fn look(id: usize, keys: [u64; TABLES], stm: usize, sample: bool, actual: i3
             *x += y;
         }
     }
-    Seen { keys, stm, stale, all: Some(all) }
+    Seen { keys, stm, stale, all: Some(all), known }
 }
 
 /// Its result: the error of the bare evaluation was `error`, or that is a bound of it.
@@ -150,7 +151,7 @@ pub fn teach(id: usize, seen: &Seen, error: i32, bound: u8, depth: i32) {
     let holds = |left: f32| !(bound == BOUND_LOWER && left <= 0.0) && !(bound == BOUND_UPPER && left >= 0.0);
     if let Some(all) = &seen.all {
         let mut tally = TALLY[id].lock().unwrap();
-        let d = if depth <= 3 { 0 } else if depth <= 7 { 1 } else { 2 };
+        let d = if depth <= 3 { 0 } else if depth <= 7 { 1 } else { 2 } + 3 * seen.known as usize;
         tally.n[d] += 1;
         for (r, p) in all.iter().enumerate() {
             let left = error as f32 - p;
@@ -162,12 +163,11 @@ pub fn teach(id: usize, seen: &Seen, error: i32, bound: u8, depth: i32) {
     let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
     let limit = corr_limit() * GRAIN;
     for s in 0..N {
-        let p = if SETS[s].stale { seen.stale[s] } else { sum(&cells(s, &seen.keys, seen.stm, id)) / 256 / GRAIN };
-        let left = error - p;
+        let left = error - seen.stale[s];
         if !holds(left as f32) {
             continue;
         }
-        let step = left.clamp(-corr_clip(), corr_clip()) * GRAIN * share / 256 / SETS[s].div;
+        let step = left.clamp(-corr_clip(), corr_clip()) * GRAIN * share / 256 * SETS[s].times / SETS[s].div;
         for t in 0..TABLES {
             let e = &CELLS[s][index(s, t, seen.keys[t], seen.stm, id)];
             let v = e.load(Relaxed) as i32;

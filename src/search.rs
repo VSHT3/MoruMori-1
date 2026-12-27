@@ -2173,7 +2173,7 @@ impl Worker {
             let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);
             let pair = |n: usize| ((last + self.stack[ply + SS - n].cont) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
             let keys = [pos.pawn_hash as u64, pos.nonpawn_hash[WHITE] as u64, pos.nonpawn_hash[BLACK] as u64, pos.minor_hash as u64, pair(2), pair(4)];
-            crate::shadow::look(self.id, keys, pos.stm, pos.hash >> 44 & 3 == 0, self.correction(pos, ply))
+            crate::shadow::look(self.id, keys, pos.stm, pos.hash >> 44 & 3 == 0, entry.is_some_and(|e| e.bound != BOUND_NONE), self.correction(pos, ply))
         });
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.

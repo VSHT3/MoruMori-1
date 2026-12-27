@@ -537,6 +537,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27) |  | rejected |
 | Where the error lies that all our networks share (2026-12-26) |  | measured |
 | What the inputs do not say: 215 facts about a position, counted (offline, 2026-12-27) |  | measured |
+| Attacks on the squares about the kings as inputs, and what an input may cost (`net/ring-material`, 2026-12-27) | `net/material` | rejected |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) |  | measured |
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
 | A last stage on results alone: it loses, and what had foretold it (`pp1024g8i`, 2026-12-27) | `exp/castle-rows` | rejected |
@@ -8344,6 +8345,7 @@ Recipe, loss, schedule.
 | How much of a network's error is luck, and what that luck costs in games (2026-12-26) | 5.5% of the error on quiet rows, 2.3 +/- 0.1% on the boards a search asks about; the whole of it 43 +/- 8 Elo at 20,000 nodes, less with every doubling | a measurement |
 | Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) | forked half way the mean of the weights keeps 70% of what the mean of the answers wins, at twice the length 28%; +1 to +3 on the ruler. Mean of the answers of two whole runs +10, with other starts +18.5, speed not charged | rejected for the weights |
 | What the inputs do not say: 215 facts about a position, counted (offline, 2026-12-27) | told all facts of the board, boosted trees take 3.1 / 3.4 / 3.0% off the finished network's error (full boards / with queens / without); as new rows no fact wins more than 0.05 +/- 0.09%, where castling rights had won 3.09 +/- 0.22%; line 0.5% | a measurement: no input to train |
+| Attacks on the squares about the kings as inputs, and what an input may cost (`net/ring-material`, 2026-12-27) | 1.05 +/- 0.26% less error in the last stage of `fewq`, at +18% cycles a node on its boards, +11.8 +/- 0.8% in whole games with `fewq` and `fewn`; x% less error pays for about 3x% of speed at 60+0.6 | rejected for its price; `material` alone (+1.2%) goes on |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) | twice the steps 2.6 to 3.8% less error, a wider first layer 0.6 to 1.5%, half the rows 0.2 to 1.5% more; rows beside the games weighed three times: leaves -3.5%, **-6.5 +/- 5.4** in 4,000 games at 10+0.1, Ptnml [19, 477, 1075, 418, 11] | a measurement |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way, at the rate of the full runs: 0.67% less error, at double length 0.88%, two seeds each; games at twice that rate, 10+0.1: **+3.7 +/- 5.2** (4,000, two seeds); at 4 billion rows +0.22 +/- 0.14% more error; never joined 2.7 +/- 1.1% more error between moves | rejected |
 | Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, four seeds, +4.4 +/- 4.9 at 5+0.05 and +0.5 +/- 6.7 at 60+0.6 (2,000 games, Ptnml [2, 187, 618, 192, 1]) | rejected |
@@ -10591,6 +10593,59 @@ Recipe, loss, schedule.
   training would be missed; even the rights showed only 60% of theirs. The best fact, 0.05 +/- 0.09%, stays below the line after that correction. The ceiling is read on boards of games, not on nodes of the search.
 - Verdict: a measurement. No fact of the list is worth a training.
 - Code: none in the repository.
+
+### Attacks on the squares about the kings as inputs, and what an input may cost (`net/ring-material`, 2026-12-27)
+
+- Date: 2026-12-27. Idea, inputs and training NextRun; engine and price InputEngine (Alexander's side). No games.
+- What and why: the threat inputs name attacks of a man on a man. An attack on an EMPTY square stands in none of them, and
+  to find it in sums takes the attacker, the square and every man between. Counted: for each king the squares about it that
+  the other side attacks, by one man or more, with a queen or not, how many guard the square, and what stands there. With
+  11 squares about each king 792 rows, with all 24 of the five by five 1,728; beside them `material`, one row for the
+  pieces of both sides (5,184) and one for their pawns (81).
+- Error to the look-ahead scores against the same training without the rows:
+
+  | Inputs | Small nets in true shape, two seeds: all game rows / up to 21 men | A last stage at full size, read as files |
+  |---|---|---|
+  | 11 squares | -0.57 / -0.76% | `fewn` -0.36 +/- 0.22% |
+  | 24 squares | -1.19 / -1.14% | not alone |
+  | `material` | -0.66 / -1.07% | `fewn` -0.82 +/- 0.27% |
+  | 11 squares and `material` | -1.18 / -1.85% | none |
+  | 24 squares and `material` | none | `fewq` **-1.05 +/- 0.26%** (about -0.9% against the mean of three plain runs) |
+  | the attacks on all 64 squares | -1.72%, one seed | none |
+
+- **Price, 24 squares and `material`, whole games** (40 games of `scripts/speed_games.txt`, 100,000 nodes a move, one
+  program with both files; the rows are zeros, so both sides search the same tree; i9-13900K under load, AVX2):
+
+  | Who has the rows | Instructions a node | Cycles a node |
+  |---|---|---|
+  | all three networks | +15.5 +/- 0.5% | **+15.9 +/- 0.5%** |
+  | the same, boards of 22 men and more / of fewer with a queen / without | +12.5 / +17.7 / +18.1% | +13.5 / +18.2 / +17.7% |
+  | `fewq` and `fewn` alone (two programs, 40,000 nodes a move) | +12.4 +/- 0.8% | +11.8 +/- 0.8% |
+  | the same (400,000 nodes, 12 games) | +12.7 +/- 1.4% | +10.5 +/- 2.4% |
+
+- **So it does not pay, by a factor of four to five.** On their own boards the rows take 18% more cycles for 1% less error. At 0.93
+  Elo a percent of speed (60+0.6) that is some -10 Elo with the rows in `fewq` and `fewn`, for a gain of 2 to 3, both reckoned.
+- Where it goes (`bench`), about 1,000 instructions a step of the accumulators: 290 find the squares anew, 340 number what
+  changed, 320 add the rows, 50 carry them there. An evaluated view changes 6.0 of these rows, beside 10.0 of threats and pawn pairs.
+  **Adding the rows alone costs more than the gain is worth, so no quicker way to find them would save it.**
+- The engine's side was built for speed: all lines and leaps of both sides at once in four numbers of 64 bits, without a
+  loop over the men; attacks on a square counted as sets; only the difference of two positions numbered. The plain form
+  cost 21% where this one costs 15.5%. Tried and worse: to bring the rows up to date only at positions that are evaluated
+  and pass them by on the way; a parent that lags makes every child pay again (7.8 rows a view in place of 6.0).
+- **A trap:** the first price, "+3.7% instructions", came from 60 positions piped into the program and a fixed pause: it was
+  ended before the searches were. Rows a move changes had foretold 4 to 5%. Count what a node costs in whole games, with the same nodes on both sides.
+- **What an input may cost:** learning pays 3 to 4 Elo for a percent of error, a percent of speed is worth 0.93 +/- 0.16 at 60+0.6 and
+  1.65 at 10+0.1, and both count on the same boards: **x% less error pays for about 3x% of speed at 60+0.6, and for 2x% at 10+0.1.** So
+  0.8% may cost 2.4%, and a gain under 0.5% only comes in by inputs that hardly any move changes, such as `material` (a
+  capture or a promotion; 1.1 to 1.2% of cycles alone).
+- Checks: the engine gives the trainer's integers on 1,500 of 1,500 boards, among them networks with random rows, in the
+  full and the lean form; walks through random games equal the definition written square by square; bench with the network
+  of 0.3.3 1276886 as before.
+- Verdict: rejected for its price. Do not train attacks on squares again, about the kings or on the whole board, unless a move
+  changes far fewer rows. `material` goes on alone (`net/material`).
+- Limits: priced on one processor, with rows of zeros. The gain in Elo is reckoned, not played.
+- Code: `net/ring-material` (engine, format, `src/kings.rs`). There bit 14 of header word 13 means both inputs, on
+  `net/material` material alone; a program of one refuses files of the other by their size.
 
 ### An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26)
 

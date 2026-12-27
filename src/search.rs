@@ -1989,6 +1989,11 @@ impl Worker {
         if let Some(score) = self.told(pos, e.mv, bar, beta, look) {
             return (bar - score, score);
         }
+        if f_v_replies() != 0
+            && let Some(score) = self.known_rival(pos, e.mv, bar, beta, look, ply)
+        {
+            return (bar - score, score);
+        }
         let owed = self.borrowed;
         let kept = (self.stack[s], self.stack[s + 1]);
         self.stack[s].excluded = e.mv;
@@ -1996,6 +2001,33 @@ impl Worker {
         (self.stack[s], self.stack[s + 1]) = kept;
         self.tell(pos, e.mv, bar, self.honest(look, owed), score);
         (bar - score, score)
+    }
+
+    /// The score of a move other than `mv` that reaches `bar` by what the hash table holds on the
+    /// position it leads to, as deep as a test of `look` plies would search it. Two plies
+    /// less will do for a score below `beta`: it only says how deep to search `mv`, while
+    /// one from beta on may end the node. (Asking the table about the replies is a known idea,
+    /// "enhanced transposition cutoffs"; there it is asked of a node, not of this test.)
+    fn known_rival(&self, pos: &Position, mv: Move, bar: i32, beta: i32, look: i32, ply: usize) -> Option<i32> {
+        // An entry knows nothing of the path: neither of a repetition at hand nor
+        // of the end of the fifty moves.
+        if pos.halfmove >= 90 || self.can_repeat(pos, ply) {
+            return None;
+        }
+        let mut list = MoveList::new();
+        pos.gen_moves(&mut list, true, true);
+        for &m in list.as_slice() {
+            self.sh.tt.prefetch(pos.table_key_after(m));
+        }
+        for &m in list.as_slice() {
+            let Some(e) = self.sh.tt.probe(pos.table_key_after(m), ply + 1) else { continue };
+            let score = -e.score;
+            let deep = e.depth >= look - 1 || e.depth >= (look - 3).max(1) && score < beta;
+            if e.bound & BOUND_UPPER != 0 && score >= bar && score < MATE_IN_MAX && deep && m != mv && pos.is_legal(m) {
+                return Some(score);
+            }
+        }
+        None
     }
 
     /// Whether the side to move may be in a squeeze, where every move spoils
@@ -4589,6 +4621,36 @@ mod slow_tests {
             assert_eq!((left.cutoffs, left.static_eval), (70 + n as i32, 20));
         }
         assert!(w.keys.is_empty());
+    }
+
+    /// The table answers the test of the hash move only by another move, from deep enough for
+    /// what the score is used for, and not near the end of the fifty moves.
+    #[test]
+    fn a_known_rival_answers_the_test() {
+        crate::tests::init();
+        let w = Worker::new(0, Shared::new(1, 1));
+        let mut pos = Position::startpos();
+        let (hash, rival) = (pos.parse_move("e2e4").unwrap(), pos.parse_move("d2d4").unwrap());
+        let (bar, beta, look) = (10, 50, 8);
+        let ask = |pos: &Position, mv| w.known_rival(pos, mv, bar, beta, look, 2);
+        let tell = |pos: &Position, score: i32, depth, bound| {
+            w.sh.tt.clear();
+            w.sh.tt.store(pos.table_key_after(rival), Move::NONE, -score, 0, depth, bound, false, 3);
+        };
+        tell(&pos, 60, look - 1, BOUND_UPPER);
+        assert_eq!(ask(&pos, hash), Some(60));
+        assert_eq!(ask(&pos, rival), None, "the hash move is no rival of its own");
+        tell(&pos, 60, look - 3, BOUND_UPPER);
+        assert_eq!(ask(&pos, hash), None, "too shallow to end the node");
+        tell(&pos, 20, look - 3, BOUND_UPPER);
+        assert_eq!(ask(&pos, hash), Some(20));
+        tell(&pos, 5, look - 1, BOUND_UPPER);
+        assert_eq!(ask(&pos, hash), None, "below the bar");
+        tell(&pos, 60, look - 1, BOUND_LOWER);
+        assert_eq!(ask(&pos, hash), None, "the reply is worth that much at least, so the move at most");
+        pos.halfmove = 90;
+        tell(&pos, 60, look - 1, BOUND_UPPER);
+        assert_eq!(ask(&pos, hash), None);
     }
 
     /// However a search ends, it leaves the line before the root as it was:

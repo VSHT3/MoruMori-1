@@ -385,6 +385,18 @@ impl TT {
         self.age.store(0, Relaxed);
     }
 
+    /// (Lab) A copy of the whole table, and back.
+    pub fn save(&self) -> (Vec<u64>, u8) {
+        let n = self.buckets.len() * 8;
+        let mut v = vec![0u64; n];
+        unsafe { std::ptr::copy_nonoverlapping(self.buckets.ptr.as_ptr().cast::<u64>(), v.as_mut_ptr(), n) };
+        (v, self.age.load(Relaxed))
+    }
+    pub fn load(&self, v: &(Vec<u64>, u8)) {
+        unsafe { std::ptr::copy_nonoverlapping(v.0.as_ptr(), self.buckets.ptr.as_ptr().cast::<u64>(), v.0.len()) };
+        self.age.store(v.1, Relaxed);
+    }
+
     pub fn new_search(&self) {
         self.age.store((self.age.load(Relaxed) + 1) & AGE_MASK, Relaxed);
     }

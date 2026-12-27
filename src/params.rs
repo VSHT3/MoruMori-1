@@ -472,6 +472,29 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // Lab: the children in the table, from this depth on: 1 before the moves, 2 at a low
+    // node's end, 4 at a table answer "at most"; 0 all off.
+    f_v_children = 0, 0, 63;
+    v_child_depth = 6, 1, 64;
+    // 8: also inside the test of the hash move, 16: shallower children by so many plies for
+    // so many centipawns each.
+    v_child_lack = 2, 1, 20;
+    v_child_price = 30, 0, 1000;
+    v_check = 0, 0, 1;
+    v_child_scan = 6, 1, 100;
+    // First look yes, shortened second look no: the full depth decides, from this depth on.
+    f_v_third = 0, 0, 1;
+    v_third_depth = 3, 1, 64;
+    // The child gives beta, whatever its depth: no pass (1), no ProbCut (2).
+    f_v_skip = 0, 0, 3;
+    // Plies asked beyond a full look where the hash move would be tested.
+    v_child_tested = 0, 0, 100;
+    f_v_teach = 0, 0, 200;
+    // Lab: after a fall at the root the others are asked first whether they beat what is
+    // left of the favourite.
+    f_v_heir = 0, 0, 1;
+    v_heir_less = 0, 0, 400;
+    v_keep = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -101,6 +101,20 @@ fn run_command() {
                 std::process::exit(1);
             }
         }
+        Some(c @ ("mt-find" | "mt-trace" | "mt-line" | "mt-root" | "mt-show" | "mt-rule" | "mt-price" | "mt-judge")) => {
+            let a = args[1..].to_vec();
+            let run = match c {
+                "mt-find" => search::trace::find,
+                "mt-root" => search::trace::roots,
+                "mt-show" => search::trace::show,
+                "mt-judge" => search::trace::judge_known,
+                "mt-price" => search::trace::price,
+                "mt-rule" => search::trace::rule,
+                "mt-line" => search::trace::line,
+                _ => search::trace::trace,
+            };
+            std::thread::Builder::new().stack_size(64 << 20).spawn(move || run(&a)).unwrap().join().unwrap()
+        }
         Some("play") => play::run(&args[1..]),
         #[cfg(not(single))]
         Some("datagen") => datagen::run(&args[1..]),

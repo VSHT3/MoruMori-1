@@ -45,7 +45,7 @@
 //! spread over the threads whole, so the output does not depend on the number
 //! of threads.
 
-use crate::datagen::{is_beside, is_leaf_start, pack, RECORD_SIZE, SIBLING_STEPS};
+use crate::datagen::{is_beside, is_leaf_start, label, pack, RECORD_SIZE, SIBLING_STEPS};
 use crate::nnue;
 use crate::position::{Position, BK, BQ, WK, WQ};
 use crate::search::{Limits, Shared, Worker};
@@ -265,7 +265,7 @@ pub(crate) fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8]
         worker.keys.clone_from(keys);
         let res = search(worker, &pos);
         let white = |s: i32| if pos.stm == WHITE { s } else { -s };
-        r[24..26].copy_from_slice(&(white(res.score).clamp(-32000, 32000) as i16).to_le_bytes());
+        r[24..26].copy_from_slice(&(label(&pos, white(res.score)).clamp(-32000, 32000) as i16).to_le_bytes());
         let eval = nnue::network().map_or(0, |net| nnue::evaluate_fresh(net, &pos));
         let s = &mut side[i * SIDE_SIZE..(i + 1) * SIDE_SIZE];
         s[0..4].copy_from_slice(&(res.nodes.min(u32::MAX as u64) as u32).to_le_bytes());

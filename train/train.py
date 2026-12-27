@@ -30,6 +30,7 @@ import torch
 import torch.nn.functional as F
 
 import grow
+from deadkinds import dead_kinds
 import own_drawers as OD
 from sparse_rows import BH as SPARSE_BH, ClippedAdamW, add_rows, gather_sum
 import pawn_pairs as PP
@@ -985,6 +986,10 @@ class RecordFile:
         score = data[:, 24:26].copy().view("<i2")[:, 0]
         if self.factor is not None:
             score = np.clip(np.rint(score * self.factor), -32767, 32767).astype("<i2")
+        # Dead draws that the search takes for a lead: the generator writes 0 itself since 2026-12-27.
+        dead = dead_kinds(data)
+        score[(dead == 1) | (dead == 2)] = 0
+        quiet &= dead != 3
         steady = quiet & (np.abs(score.astype(np.int32)) <= args.max_score)
         keep = steady & ~beside_game(data) if args.no_siblings else steady
         if args.score_input:

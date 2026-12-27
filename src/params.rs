@@ -492,6 +492,15 @@ params! {
     // (No like idea known to us.)
     f_dr_cap = 0, 0, 1;
     doubt_most = 28, 0, 128;
+    // A late quiet that never had a lesson under these very pawns is spared more, any
+    // other one less. The pawn history cannot tell: its 512 rows are shared.
+    // Of the late quiets known from elsewhere three in ten are new under their pawns. At equal history
+    // they pass 0.7 times as often as the others at 7 to 13 plies, and a full look at them
+    // finds 0.6 times as many faults for its nodes (100,000 and 400,000 nodes a move).
+    // (No like idea known to us.)
+    f_dr_new = 0, 0, 1;
+    new_more = 300, -500, 2048;
+    new_less = 130, -500, 2048;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

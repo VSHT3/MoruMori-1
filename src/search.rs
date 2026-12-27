@@ -2747,8 +2747,8 @@ impl Worker {
                 }
             } else if !pv_node || seen > 1 {
                 let mut d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
-                // The more the evaluation lies above beta, the less will show
-                // it.
+                // The more the evaluation lies above beta, the less will show it.
+                // (Like idea: Feldmann's chess program Zugzwang, Stockfish, Viridithas.)
                 if cut_node && !pv_node && !testing && depth >= lead_depth() {
                     let high = if in_check { 0 } else { (static_eval - beta).clamp(0, 384) };
                     let less = lead_high() * high / 128;

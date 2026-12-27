@@ -66,6 +66,12 @@ pub struct Tally {
     pub pass_rfp: [[u64; 3]; 5],
     pub pass_pat: [[u64; 3]; 5],
     pub total: u64,
+    pub pat: [bool; MAX_PLIES],
+    heat: [i32; MAX_PLIES],
+    table: Vec<i32>,
+    mean: i32,
+    rows: u64,
+    out: Option<std::io::BufWriter<std::fs::File>>,
 
     // State.
     pub place: usize,
@@ -89,6 +95,8 @@ pub fn t() -> &'static mut Tally {
             let mut b: Box<Tally> = Box::new(std::mem::MaybeUninit::zeroed().assume_init());
             std::ptr::write(&mut b.tables, (0..SIZES).map(|i| vec![0; 1 << (8 + 2 * i)]).collect());
             std::ptr::write(&mut b.big, vec![(0, 0, 0); 1 << BIG]);
+            std::ptr::write(&mut b.out, None);
+            std::ptr::write(&mut b.table, Vec::new());
             b
         })
     }
@@ -223,7 +231,44 @@ impl Tally {
         }
     }
 
+    /// What earlier passes have said of being on move: at this ply, two above, by
+    /// the other side one above, by pawns and side, and on the whole.
+    pub fn heats(&mut self, ply: usize, pawns: u64, stm: usize, row: &mut [i32; 23]) {
+        const NONE: i32 = 9999;
+        row[14] = self.heat[ply];
+        row[15] = if ply >= 2 { self.heat[ply - 2] } else { NONE };
+        row[16] = if ply >= 1 { self.heat[ply - 1] } else { NONE };
+        if self.table.is_empty() {
+            self.table = vec![NONE; 1 << 15];
+        }
+        row[17] = self.table[(pawns as usize & 0x3FFF) * 2 + stm];
+        row[18] = self.mean / 64;
+    }
+
+    pub fn passed_with(&mut self, ply: usize, pawns: u64, stm: usize, row: &[i32; 23]) {
+        use std::io::Write;
+        if row[19] != crate::types::NO_SCORE {
+            let heat = row[4] + row[19];
+            self.heat[ply] = heat;
+            self.mean += heat - self.mean / 64;
+            let slot = &mut self.table[(pawns as usize & 0x3FFF) * 2 + stm];
+            *slot = if *slot == 9999 { heat } else { *slot + (heat - *slot) / 4 };
+        }
+        self.rows += 1;
+        if self.rows % 7 == 0 {
+            if self.out.is_none() {
+                let path = std::env::var("PASSES").expect("PASSES");
+                self.out = Some(std::io::BufWriter::new(std::fs::File::create(path).unwrap()));
+            }
+            let line: Vec<String> = row.iter().map(|v| v.to_string()).collect();
+            writeln!(self.out.as_mut().unwrap(), "{}", line.join(" ")).unwrap();
+        }
+    }
+
     pub fn print(&self) {
+        if let Some(out) = &mut t().out {
+            std::io::Write::flush(out).unwrap();
+        }
         eprintln!("ASKS {{");
         macro_rules! show { ($($f:ident),*) => { $(eprintln!("\"{}\": {:?},", stringify!($f), self.$f);)* } }
         show!(nodes, depths, after, asked, lone_king, around, nodes_around, passed, fates, far, again, caches, caches_after, own, way, built, lone, shared, pass_sum, pass_far, pass_rfp, pass_pat);

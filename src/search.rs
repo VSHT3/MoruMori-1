@@ -1890,6 +1890,7 @@ impl Worker {
             let correction = self.correction(pos, ply);
             doubt = correction.abs();
             let own_eval = self.adjusted(pos, raw_eval, correction);
+            t().raw[ply] = raw_eval;
             self.stack[ply + SS].static_eval = own_eval;
             let [two, one] = [2, 1].map(|back| self.stack[ply + SS - back].static_eval);
             let swing = if one == NO_SCORE { 0 } else { own_eval + one };
@@ -1911,6 +1912,7 @@ impl Worker {
                     self.sh.tt.store(pos.table_key(), Move::NONE, best, raw_eval, 0, BOUND_LOWER, former_pv, ply);
                 }
                 t().fate(end, 0, 8);
+                t().pat[ply] = true;
                 return best;
             }
             alpha = alpha.max(best);
@@ -2375,6 +2377,7 @@ impl Worker {
                             && beats(rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32))
                 {
                     t().fate(end, depth, 0);
+                    t().pat[ply] = true;
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
             }
@@ -2412,8 +2415,25 @@ impl Worker {
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
                 let owed = self.borrowed;
                 let ctx = std::mem::replace(&mut t().ctx, 1);
+                let danger = Danger::new(pos).threatened;
+                let hung = (PAWN..KING).filter(|&pt| danger & pos.pieces[pt] != 0).map(|pt| crate::position::SEE_VALUE[pt]).max().unwrap_or(0);
+                let mut row = [
+                    depth, left, static_eval - beta, eval - beta, raw_eval, swing, trend, doubt, men(pos), hung, danger.count_ones() as i32,
+                    (tt_move.is_none()) as i32, previous.mv.is_noisy() as i32, previous.number, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                ];
+                t().heats(ply, pos.pawn_hash, pos.stm, &mut row);
+                t().raw[ply + 1] = NO_SCORE;
+                t().pat[ply + 1] = false;
+                let nodes_before = self.nodes;
                 let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
                 t().ctx = ctx;
+                row[19] = t().raw[ply + 1];
+                row[20] = t().pat[ply + 1] as i32;
+                row[21] = (score >= beta) as i32;
+                row[22] = (self.nodes - nodes_before) as i32;
+                if !self.stopped {
+                    t().passed_with(ply, pos.pawn_hash, pos.stm, &row);
+                }
                 self.null_floor = floor;
                 self.keys.pop();
                 if self.stopped {

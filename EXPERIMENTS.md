@@ -9786,7 +9786,8 @@ Recipe, loss, schedule.
   **+1.0 +/- 7.2** (518-512-970), Ptnml [6, 199, 583, 207, 5], at 0.996 of the speed, forecast +3 (-5 to +11); `sj16b` over `vc`
   **+6.4 +/- 7.4** (564-527-909), Ptnml [3, 192, 584, 207, 14]. Together **+3.7 +/- 5.2**, forecast +4 (-3 to +10).
   The networks at 1e-3 have not played.
-- Price: 6 to 8% more blocks that are not zero, under half a percent of speed; training is 8% slower.
+- Price: 6 to 8% more blocks that are not zero. At 1e-3 that is 1.7% more instructions a node (bench of the two pairs at double
+  length), about 1.3 Elo at 60+0.6; at 2e-3 there was no difference. Training is 8% slower.
 - It takes no luck away: `sj16` and `sj16b` stand 18.5% of the error apart, as any two trainings do. What it wins
   is a better use of the products.
 - Verdict: open for the form joined half way, both lines held; rejected for two halves to the end.

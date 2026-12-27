@@ -11684,6 +11684,15 @@ volume.
   positions with up to 13 and with 14 to 20 men count 0.33 and 0.50, because our
   games at 10+0.1 spend that much less on a move there (14,856 games). Games that
   began at a leaf draw none. No files, no position from outside.
+- **Other shares since 2026-12-27: 0.48 and 0.66.** 0.33 and 0.50 are shares of
+  time, and a node with few men costs less; of the nodes our games at 60+0.6 give a
+  move there 0.48 and 0.66 of what one with more men gets (134,474 moves). Over
+  5,700 starts each, those with up to 13 men went from 17.7 to 21.4%, with 14 to 20
+  from 18.7 to 19.7%, with more from 63.6 to 58.9% (+/- 1.2). With one seed every
+  row from a thread's first game at a leaf on is another one (39,301 of 39,301),
+  so a generation under way must not change its program: v033, v034 and v035d were
+  made with the old shares, and only a new generation takes the new ones. Without
+  `leafstart` the rows stay the same byte for byte.
 - **Skipped:** a position in check, one whose search of the full budget answers
   with a capture or promotion, and one whose score would end a game as won (`win`).
 - **The record.** Byte 27 had no bit left (the castling rights took 4 to 7), so the
@@ -11719,8 +11728,10 @@ volume.
   fleet: on ordinary rows of the same files the net `council-arm3` leads
   `council-arm4` (+67 +/- 9 units), on leaves it must not. Tried on a set known to be
   right (-21 +/- 25: pass) and on game rows marked as starts (+76 +/- 21: fail).
-- Verdict: open. Not rolled out.
-- Code: `data/leaf-start`.
+- In the generator with N = 7 since v033 (369 such games in the first 400,000 rows
+  of one file); how much a network gains by them has not been measured.
+- Verdict: open.
+- Code: `datagen leafstart`, off by default; first on `data/leaf-start`.
 
 ### A first look before the search of a side position (`datagen ... siblook N`)
 

@@ -41,8 +41,9 @@
 //! budget that made it, and one with them does not. `cold` clears the table
 //! and histories before every record instead. A game is what the trainer
 //! takes it to be: the ply counter rising, side positions following as a
-//! block, and a leaf (`leafstart`) always the first of a new one. Games are spread over the threads whole, so the output does not
-//! depend on the number of threads.
+//! block, and a leaf (`leafstart`) always the first of a new one. Games are
+//! spread over the threads whole, so the output does not depend on the number
+//! of threads.
 
 use crate::datagen::{is_beside, is_leaf_start, pack, RECORD_SIZE, SIBLING_STEPS};
 use crate::nnue;
@@ -398,8 +399,9 @@ mod tests {
     use crate::datagen::{EXPLORED_FLAG, Rng, SIBLING_FLAG, dfrc_start};
 
     /// Random games from the start position and from double Fischer-random
-    /// ones, written as `datagen` writes them, come back with the rights, en passant square, fifty-move
-    /// counter and history they had, and so do positions beside them.
+    /// ones, written as `datagen` writes them, come back with the rights, en
+    /// passant square, fifty-move counter and history they had, and so do
+    /// positions beside them.
     #[test]
     fn records_get_their_game_back() {
         crate::tests::init();
@@ -464,6 +466,7 @@ mod tests {
                 let Place { from, pos: p, keys: found, joined } = line.place(r);
                 all += 1;
                 if !joined {
+                    assert!(is_beside(r), "a position of the game itself: {}", pos.fen());
                     missed += 1;
                     continue;
                 }

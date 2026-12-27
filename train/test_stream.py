@@ -24,11 +24,13 @@ import train  # noqa: E402
 from train import EXPLORED_FLAG, NOISY_FLAG, RECORD, SIBLING_FLAG  # noqa: E402
 
 
-def old_look_ahead(score, ply, own_only, decay, k, terms=24, beside=None):
+def old_look_ahead(score, ply, own_only, decay, k, terms=24, beside=None, leaf=None):
     n = len(score)
     rising = ply[1:] > ply[:-1]
     if beside is not None:
         rising &= beside[1:] == beside[:-1]
+    if leaf is not None:
+        rising &= ~leaf[1:]
     last = np.flatnonzero(np.r_[~rising, True])
     index = np.arange(n)
     end = last[np.searchsorted(last, index)]
@@ -43,28 +45,35 @@ def old_look_ahead(score, ply, own_only, decay, k, terms=24, beside=None):
 
 
 def whole(paths, args):
-    """The loading of train.py before 2026-12-15: (training records, held-out records)."""
+    """The loading of train.py before 2026-12-15: (training records, held-out records).
+
+    Two things are newer than that and come with files since 2026-12-25: the
+    castling rights, moved to byte 26, and games that begin at a leaf.
+    """
     out, held = [], []
     for path in paths:
         raw = np.fromfile(path, dtype=np.uint8)
         data = raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD)
+        data = train.move_rights(data, train.knows_rights(path))
         quiet = (data[:, 27] & NOISY_FLAG) == 0
         if args.keep_noisy:
             quiet[:] = True
         explored = (data[:, 27] & EXPLORED_FLAG) != 0
+        side = (data[:, 27] & SIBLING_FLAG) != 0
+        beside, leaf = side & explored, side & ~explored
         score = data[:, 24:26].copy().view("<i2")[:, 0]
         if args.normalise:
             trusted = quiet & ~explored & (np.abs(score.astype(np.int32)) <= args.max_score)
-            k = train.fit_scale(score[trusted], data[trusted, 26] / 2)
+            k = train.fit_scale(score[trusted], (data[trusted, 26] & 3) / 2)
             score = np.clip(np.rint(score * (args.normalise / k)), -32767, 32767).astype("<i2")
         ahead = None
         ply = data[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32) if args.lookahead or args.min_ply else None
         if args.lookahead:
             ahead = old_look_ahead(score, ply, explored, args.lookahead, args.sigmoid_scale,
-                                   beside=(data[:, 27] & SIBLING_FLAG) != 0)
+                                   beside=beside, leaf=leaf)
         keep = quiet & (np.abs(score.astype(np.int32)) <= args.max_score)
         if args.no_siblings:
-            keep &= (data[:, 27] & SIBLING_FLAG) == 0
+            keep &= ~beside
         data = data[keep]
         data[:, 24:26] = score[keep].view(np.uint8).reshape(-1, 2)
         head = min(len(data) // 50, 500_000)

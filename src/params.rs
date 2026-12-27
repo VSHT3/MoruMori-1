@@ -482,7 +482,7 @@ params! {
     // mended beyond the 29 to 34 of a thread's own tables, at 2.5, 12.5 and 37.5 million
     // nodes a move: with 1 +5.3, +3.6 and +2.7 (without the added room +5.1, +2.8
     // and +1.7), with 2 +3.8, +3.0 and +2.4; the divided step -2.5, -3.0 and -3.0.
-    f_t8_common = 0, 0, 2;
+    f_t8_common = 1, 0, 2;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

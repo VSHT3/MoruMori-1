@@ -669,6 +669,14 @@ def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=(), o
     return dict(x=x, y=y, share=share, b=b, se=se, left=left, z=z, belief=belief, on=on, cost=cost)
 
 
+def whole_line(line):
+    try:
+        json.loads(line)
+    except ValueError:
+        return False
+    return True
+
+
 def read(sources):
     """Rows of all chains. A run may know switches that an earlier one did not have yet: those were off."""
     files, wheres, rows = [], [], []
@@ -683,7 +691,21 @@ def read(sources):
                 files.append(Path(source))
                 wheres.append(source)
         texts = [path.read_text().splitlines() for path in files]
+    # A chain that was cut off may have left nothing, or half a line at the end.
+    for i, text in enumerate(texts):
+        if text and not whole_line(text[-1]):
+            print(f"note: chain {files[i].parent.name}/{files[i].name} of {wheres[i]} ends in the middle of a line, which is left out")
+            text.pop()
+        if not text:
+            print(f"note: chain {files[i].parent.name}/{files[i].name} of {wheres[i]} is empty and left out")
+    files, wheres, texts = map(list, zip(*(t for t in zip(files, wheres, texts) if t[2]))) if any(texts) else sys.exit("no chain has anything to read")
     heads = [json.loads(text[0]) for text in texts]
+    # Each chain deals by a seed of its own. The same one twice would count its games twice and make every margin too small.
+    seeds = {}
+    for head, path, where in zip(heads, files, wheres):
+        if head["seed"] in seeds:
+            sys.exit(f"{path.parent.name}/{path.name} of {where} has the seed of {seeds[head['seed']]}: the same chain twice?")
+        seeds[head["seed"]] = f"{path.parent.name}/{path.name} of {where}"
     books = {}
     for head, where in zip(heads, wheres):
         books.setdefault(head["book"], where)
@@ -746,6 +768,8 @@ def analyse(a):
               f"{[int((result == v).sum()) for v in (-2, -1, 0, 1, 2)]}; first side {y.mean():+.2f} +/- {1.96 * y.std() / math.sqrt(n):.2f} Elo (should be 0)")
         if not real:
             print("What a bundle costs in speed is not taken off here, beyond the speed= it was given.")
+        for name in set(a.own_line.split(",")) - set(names) - {""}:
+            print(f"NOTE: --own-line {name}: no bundle of that name was dealt. Misspelt?")
         tell_lines(names, bundles, (plus - minus).astype(float), y, rate, timed, [str(line) for r in rows for line in r[8]], a.own_line.split(","))
         return
     # Worths are those at the longest clock, in the company of its last run.

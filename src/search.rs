@@ -2147,7 +2147,7 @@ impl Worker {
     #[inline(always)]
     fn asked(&mut self, pos: &Position, mv: Move, key: Option<u64>, beta: i32, depth: i32, ply: usize) -> Option<(i32, i32)> {
         crate::lab::enter(13);
-        let v =         if lab_lean() != 0 { self.known_lean(pos, mv, key?, beta, depth, ply) } else { self.known(pos, mv, depth, ply) };
+        let v =         if lab_lean() != 0 { key.and_then(|key| self.known_lean(pos, mv, key, beta, depth, ply)) } else { self.known(pos, mv, depth, ply) };
         crate::lab::leave();
         v
     }

@@ -60,7 +60,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Two whole networks, every answer the mean of both (`exp/second-opinion`) | +13.4 +/- 6.4 at 60+0.6 with equal nodes, at 0.687 of the speed, which costs 35 there and 10 to 11 at 180+1.8, where the gain has faded to about as much | Both together: a much cheaper form (the cut to the tree, tried since, is not enough) and a pair worth clearly more than +13 |
 | A network cut to the products its tree needs (`exp/cut-to-tree`) | -5.8 +/- 4.7 at 10+0.1 with equal nodes and 768 of 1,024 products, for +5% of speed on x86 and +9% on ARM; one cut for all trees -52.5 +/- 17.6 with its speed credited | A cut that loses under 2 at equal nodes, or a pair of networks worth clearly more than +13 |
 | A second network asked only where the first lies near the window (`exp/second-reader`) | -13.7 +/- 6.8 at 10+0.1 with its price, 0.872 of the speed; near the window alone it won nothing at equal nodes either (-12.5 +/- 12.1 at 20,000) | Nothing |
-| The luck of one training taken out of one network: copies averaged on the way, the best products of two, two halves to the end | -0.5% error where -1.8% was hoped for; choosing wins nothing of the stranger's; halves of 512 err 2.7 +/- 1.1% more between moves | Halves joined half way are open: 1.07% less error, level in the first games |
+| The luck of one training taken out of one network: copies averaged on the way, the best products of two, two halves to the end | -0.5% error where -1.8% was hoped for; choosing wins nothing of the stranger's; halves of 512 err 2.7 +/- 1.1% more between moves | Halves joined half way are open, though they take no luck away: 0.7 to 0.9% less error at the rate of the full runs, +3.7 +/- 5.2 in games |
 | A second, heavy network at a few deep nodes | -298 +/- 12 with its correction handed down, +0.7 +/- 7.1 without; a search of ours stood in for the network | A stand-in without the tactics of a search score |
 | A second opinion of other networks, asked rarely and kept by the keys of the correction tables | The keys foretell 0.02 to 0.09 of the difference at under 2% of the speed (0.14 late in long searches), and through them almost nothing of its value arrives (offline, 96 trees) | Something that tells positions of one pawn structure apart |
 | Tuning only the last layers of `rv768-q` | Five attempts: +0.6, -1.0, +4.6, +1.7 (each +/- 5.0 or 5.1) and, tuned by games, -4.2 +/- 4.9 | A network whose last layers nobody has tuned. `pp1024g8s` is one: one try (+1.5, -1 to +4, shrunken), then closed |
@@ -85,7 +85,8 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | A second result in the hash table, skipped evaluations, a small network beside the large one | `exp/long-think-beside` -4.3 +/- 7.2, though deeper; `exp/skip-eval` -8.2 +/- 7.5, with the price of speed on v4 -3.0 +/- 7.6; small network reckoned at -7 (-14 to -1) | For the small network the one gate named in its record |
 | `exp/square-holders`, additive tactical heads, threat rows 384 wide, `exp/correction-net` | What they gain at equal nodes is less than their speed costs | A much cheaper form |
 | 32-byte hash clusters (`tt/cluster`) | -2.7 +/- 5.5; even a crowded table loses at most 3.5% of the nodes to entries pushed out | A store of our own that costs no speed: the first form lost -6.7 +/- 5.7, the second reads -2.5 +/- 5.9 (Hash 8, 10+0.1) |
-| Warm-up over 2% of the steps, `--min-ply 16`, loss power, `explore 20` | Level, or no more than two seeds differ | Nothing. A climb of the rate over the first tenth or fifth is open: "Five gentler beginnings of a training" |
+| Warm-up over 2% of the steps, `--min-ply 16`, loss power, `explore 20` | Level, or no more than two seeds differ | Nothing |
+| A climb of the rate over the first fifth or tenth, as the runs are now | inputs at 1e-3: +0.17% error over two seeds. It had won 0.98% at 2e-3, a rate we have left ("Five gentler beginnings of a training") | A run whose inputs learn at 2e-3 or more |
 | Endgame tables of our own | Under +1 Elo, counted | Games won by endings, see the record |
 | `tune/v3-step`, `tune/v3-half`, `test/sing-first`, `test/sing-clean`, `test/sing-long`, `test/sib-gap`, `search/cuckoo`, `search/cuckoo-qs`, `f_capt_fut`, `f_rfp_ttpv`, `f_qs_exact`, `f_nmp_cut` | Their search or their constants are gone, and none was shown above zero on a clock | The same question to the new search |
 
@@ -517,7 +518,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Copies laid together on the way, and the best products of two networks (offline, 2026-12-26) |  | rejected |
 | Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) |  | rejected |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) |  | open |
-| Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27) |  | open |
+| Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27) |  | rejected |
 | Where the error lies that all our networks share (2026-12-26) |  | measured |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) |  | measured |
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
@@ -657,6 +658,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 | One board is no test: warm tables, several sets of constants, and the last release beside it (2026-12-26) |  | measured |
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
+| Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27) |  | measured |
+| Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good (2026-12-27) |  | measured |
+| The exchange down with few men: the corrected label has taught our networks more than half of it (2026-12-27) | `rules/minor-lead`, `f_n_minor_lead`, `f_e_exchange` | measured |
 | Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25) |  | measured |
 | The game ruler on 36 matches it had not seen (2026-12-26) |  | measured |
 | The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25) |  | measured |
@@ -3170,17 +3174,22 @@ none is left there under its old name.
   little would take about 20,000 pairs.
 - **The second network, against the doubts:** ahead in 19 of 20 chains, in both halves of the chains and of the run. As the
   better network it explains at most about 1 Elo: `mm-h-queens` over `mm-g-queens` was +1.7 +/- 4.9 in 4,000 games,
-  and half of the threads ask it. Not measured: a long clock, the network of 0.3.3, two or eight threads.
+  and half of the threads ask it. Not measured: two or eight threads.
+- **The same at 60+0.6 over 0.3.3** (`ff5e497` on both sides with the network of 0.3.3, `mm-i-rights` for the helpers of one;
+  run 52059775164 in the fork, four threads, real clock, Hash 256, book v5): **+4.3 +/- 6.1**, 2,000 games, 414 wins, 389
+  losses, 1,197 draws, Ptnml [0, 149, 677, 174, 0], LLR 0.96 of [0, 10], no time losses, at 0.980 +/- 0.002 of the speed, which is
+  in the result. By the lines set before the first game: only the mean is above 0. It fits the +9.4 of the short clock,
+  which had other networks, and also nothing at all.
 - Learned:
   - **Fewer nodes to a depth is no Elo.** Counted before the games, `bar` saved four threads 16% of the nodes to the same
     depth, more than any other rule, and is the worst of them. `dive` saved 6%, `draw` 5%, `wish` 5%: none gains.
   - The forecasts for the ten rules `f_t6_*` and `f_t7_*`, +0.5 to +3 each, add up to +12.5. In the games, with the speed
     charged, the ten add up to -20 +/- 10. We cannot tell such rules apart by thinking or by counting nodes.
   - What helped was threads that differ, not threads that agree more. One finding, not yet a rule.
-- Verdict: the second network open: **+9.4 +/- 3.1** with four threads at 10+0.1. **It is not in 0.3.3.** It is being tested at
-  60+0.6 over 0.3.3, with the network of 0.3.3 on both sides and `mm-i-rights` for the helpers of one (`exp/helper-net`, 2,000
-  games on the real clock). Lines, set before the first game: lower end above 0, it goes into 0.3.4; only the mean above
-  0, more games; below 0, closed for the long clock. Of the rules `bar` is rejected and deleted; `voices` open, not worth five
+- Verdict: the second network open: **+9.4 +/- 3.1** with four threads at 10+0.1. **It is not in 0.3.3.** At 60+0.6
+  +4.3 +/- 6.1, which decides nothing. One more match does: 2,000 pairs at 60+0.6 on the network of 0.3.4, with a
+  network of another training run and another seed (run j) for the helpers, whose errors should differ more. It is read alone:
+  lower end above 0, it goes in; otherwise closed. There is no third. Of the rules `bar` is rejected and deleted; `voices` open, not worth five
   nights; `told` and `vouch` stay in 0.3.3, with the smaller estimate of the record above; the others rejected.
 - Like ideas elsewhere: Triumviratus has helper threads that evaluate differently over one table. Those of the rules stand
   beside their switches.
@@ -7690,7 +7699,7 @@ Recipe, loss, schedule.
 | How much of a network's error is luck, and what that luck costs in games (2026-12-26) | 5.5% of the error on quiet rows, 2.3 +/- 0.1% on the boards a search asks about; the whole of it 43 +/- 8 Elo at 20,000 nodes, less with every doubling | a measurement |
 | Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) | forked half way the mean of the weights keeps 70% of what the mean of the answers wins, at twice the length 28%; +1 to +3 on the ruler. Mean of the answers of two whole runs +10, with other starts +18.5, speed not charged | rejected for the weights |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) | twice the steps 2.6 to 3.8% less error, a wider first layer 0.6 to 1.5%, half the rows 0.2 to 1.5% more; rows beside the games weighed three times: leaves -3.5%, **-6.5 +/- 5.4** in 4,000 games at 10+0.1, Ptnml [19, 477, 1075, 418, 11] | a measurement |
-| The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way 1.07% less error over two seeds, +1.0 +/- 7.2 in games at 10+0.1 (2,000, one seed); never joined 2.7 +/- 1.1% more error between moves | open; never joined rejected |
+| The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way, at the rate of the full runs: 0.67% less error, at double length 0.88%, two seeds each; games at twice that rate, 10+0.1: **+3.7 +/- 5.2** (4,000, two seeds); never joined 2.7 +/- 1.1% more error between moves | open; never joined rejected |
 | Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, four seeds, +4.4 +/- 4.9 at 5+0.05 and +0.5 +/- 6.7 at 60+0.6 (2,000 games, Ptnml [2, 187, 618, 192, 1]) | rejected |
 | A last stage on results alone (`pp1024g8i`, 2026-12-27) | **-21.4 +/- 6.6**, node clock 10+0.1 (2,000 games, Ptnml [5, 240, 629, 125, 1]); results of unseen games read better, starts nobody chose -120 +/- 8 units | rejected |
 | Castling rights known from the first step: `pp1024g8i` (2026-12-27) | over 0.3.3's three networks +4.8 +/- 6.8, node clock 10+0.1 (2,192 games, Ptnml [4, 208, 640, 242, 2]); -2.90% error where the last stage alone gave -2.81% | open: 60+0.6 decides |
@@ -9762,20 +9771,38 @@ Recipe, loss, schedule.
   | plain | 0 | 0 | 22% |
   | `sp2a`: two halves to the end | +0.68 +/- 0.40% | **+2.7 +/- 1.1%** | 27% |
   | `sj16`: joined into one ordinary network half way, seed 1 | **-0.87 +/- 0.42%** | -0.5 +/- 1.2% | 23% |
-  | `sj16b`: the same, seed 2 | **-1.27 +/- 0.43%** | -1.4% | |
+  | `sj16b`: the same, seed 2 | **-1.27 +/- 0.43%** | -1.4 +/- 1.3% | 23% |
 
 - **Never joined: dead.** The halves do stand as far apart as strangers and their mean takes 4.2% off,
   but each half alone errs 7.2% more than the whole width. A quarter more blocks have to be multiplied.
 - **Joined half way it holds in the readings:** forecasts were -1.0% and -0.6%, the line for both seeds together
-  -0.7%, read -1.07%. The ruler of whole games says +7.7 +/- 2.9 and +8.9 +/- 3.1.
-- **In games, so far, nothing:** `sj16` over `w10a`, node clock 10+0.1, Hash 64, book v4: **+1.0 +/- 7.2**, 2,000 games
-  (518-512-970), Ptnml [6, 199, 583, 207, 5], at 0.996 of the speed. Forecast +3 (-5 to +11). The match of the second seed has not been played.
+  -0.7%, read -1.07%. The ruler of whole games says +7.7 +/- 2.9 and +8.9 +/- 3.1. Against plain trainings of the same
+  copy of the trainer, each seed with its own: -1.03 and -0.93%, together -0.98%.
+- **It holds at the rate of the full runs and does not shrink at double length** (2026-12-27). The table above has inputs at
+  2e-3, a rate we have left and at which gentler starts won as much and then nothing at 1e-3 (the next record). So the
+  halves were asked again at 1e-3, each against the plain training of its seed and length; error on game rows, mean of two
+  readers, line 0.5% for each length:
+
+  | Steps | Seed 1 | Seed 2 | Together | Ruler, together |
+  |---|---|---|---|---|
+  | 73,242 | -0.55% | -0.78% | **-0.67%** | +5.1 |
+  | 146,484 | -0.95% | -0.80% | **-0.88%** | +3.9 |
+
+  Forecast of both lines held: 25%. Between the moves of one root -0.3 and -0.6%, each about +/- 1.0: no proof there.
+  The two readers do not agree well at the single length (exam rows -1.01, the other -0.32%).
+- **In games, not shown yet.** Node clock 10+0.1, Hash 64, book v4, networks at 2e-3, 2,000 games each: `sj16` over `w10a`
+  **+1.0 +/- 7.2** (518-512-970), Ptnml [6, 199, 583, 207, 5], at 0.996 of the speed, forecast +3 (-5 to +11); `sj16b` over `vc`
+  **+6.4 +/- 7.4** (564-527-909), Ptnml [3, 192, 584, 207, 14]. Together **+3.7 +/- 5.2**, forecast +4 (-3 to +10).
+  The networks at 1e-3 have not played.
+- Price: 6 to 8% more blocks that are not zero. At 1e-3 that is 1.7% more instructions a node (bench of the two pairs at double
+  length), about 1.3 Elo at 60+0.6; at 2e-3 there was no difference. Training is 8% slower.
 - It takes no luck away: `sj16` and `sj16b` stand 18.5% of the error apart, as any two trainings do. What it wins
   is a better use of the products.
-- The lead of two networks over a wide one fell from 1.8% at one look to 1.0% at three, so a full run may keep less of it.
-- Verdict: open for the form joined half way, rejected for two halves to the end.
+- Verdict: open for the form joined half way, both lines held; rejected for two halves to the end.
 - Code: `--split` and `--join` on `exp/luck-gamma` `599458d`, off by default.
-- To extend: a pair of 4 billion rows, 55 minutes of a card; dead under 0.5% less error.
+- To extend: two parents of 4 billion rows of the full recipe, halves and plain, each with a last stage at 5e-4 behind it, 80 minutes of a
+  card. Holds at 0.5% less error for the parents and 0.3% after the stage; under 0.3% dead for a full run. The stage is the
+  open question: it raises the rate again after the halves are joined.
 
 ### Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27)
 
@@ -9806,14 +9833,25 @@ Recipe, loss, schedule.
 - **At double length the climb holds** (146,484 steps, seed 1, against a plain training of that length; the line was
   0.5%): over the first fifth, 29,297 steps, -1.39%, ruler +8.0; over 14,648 steps, a tenth, -1.54%, +8.7. Share or
   number of steps cannot be told apart.
-- **The gains do not add:** the climb and the small first weights together read -1.39%, where the better one alone read
-  -1.19%; 0.5% more was asked for. One effect, and the climb is its cheapest form.
-- Doubt: a climb also lowers the sum of the rate by a fifth. Inputs at half the peak rate had won 1.4% in one look and
-  a quarter of that in long runs. It may be the same gain, and the full runs stand at that rate already; these did not.
-- Verdict: open. The climb goes into the next full run (`pp1024g8j`), over 178,000 steps, a tenth of its base; the others are not pursued.
-  No games.
-- Limits: runs of a fortieth and a twentieth of the full length; `f033`, `f015`, `cp300`, `qs1` and all of the
-  double length have one seed.
+- **The climb and the small first weights are one effect:** together -1.39%, where the better one alone read
+  -1.19%; 0.5% more was asked for. With the two halves of the record before this one on top: -2.07%, ruler
+  +13.8 +/- 3.4 (`wfs`, one seed, against the weak throw of seed 1).
+- **At the rate of the full runs the climb is worth nothing.** All of the above had inputs at 2e-3. At 1e-3 (the layers
+  behind at 1.6e-3 as before), 73,242 steps, each against the plain training of its seed:
+
+  | Network | Seed 1 | Seed 2 | Together | Ruler, together |
+  |---|---|---|---|---|
+  | climb over the first fifth, against plain, both at 1e-3 | +0.08% | +0.25% | **+0.17%** | +2.3 |
+  | plain at 1e-3 against plain at 2e-3 | -1.00% | -0.39% | -0.70% | +5.7 |
+
+  The likeliest reading: the gentler start repaired a rate that was too high, and half the rate had
+  repaired most of it already. Two readers of game rows disagree on the second line (exam rows -0.18, the
+  other -1.21%), so its size is uncertain.
+- Verdict: rejected for our runs, the climb; the small first weights count as the same effect and are not pursued, nor are the others. No games.
+  The base of `pp1024g8j` was started with a climb over 178,000 steps before this was read. It has another seed than
+  `pp1024g8i`, so it is no test of the climb.
+- Limits: runs of a fortieth and a twentieth of the full length; `f033`, `f015`, `cp300`, `qs1`, the sums and all of the
+  double length have one seed. At 1e-3 only the climb was tried, not the small first weights or the quiet label.
 
 ### Where the error lies that all our networks share (2026-12-26)
 
@@ -11965,6 +12003,9 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Can the same games tell more? The factorial's games read in other ways | scores, length, node use, early ends and openings: 1.0 to 1.1 times as many games, or misled by style; two spreads instead of one: right about the size of the promise, no better choice | a measurement: no new witness; a second reading beside the first (`tools/factorial-two`) |
 | Generated rules for late moves: 213 pairs of facts, a third of a ply more against less | random mixes cost 9 +/- 15 Elo; rules that mild give one night 0.6 standard deviations of signal | rejected before a night was spent |
 | Is the factorial's speed column right? The tune build against the plain one, on the same trees | right to 0.2% for most switches, 0.7% at most, 1.8% for the 25 terms; the second night's six rules run 2.4 to 4.0% faster in clean code | a measurement: the column stays, `scripts/plain_speed.py` mends it |
+| Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27) | 16 men and fewer: -7.2 +/- 4.1, now -2.5 +/- 2.1; games let go after move 40 on a short clock, lost and won: 13 and 3 of 1,080, now 5 and 18 of 2,520 | a diagnosis: no rule for the clock after move 40 |
+| Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good (2026-12-27) | -2.34 +/- 0.69 of -3.8 Elo come with us the exchange down; our score there stands 0.038 +/- 0.008 points above an outside judge, theirs 0.006 +/- 0.007 | a diagnosis, thought of afterwards |
+| The exchange down with few men: the corrected label has taught our networks more than half of it (2026-12-27) | seen by the side with the piece less than a rook, 2 to 21 men: 0.3.2's networks say 20.8 +/- 1.4 cp too much, 0.3.3's 8.4 +/- 1.4 (own games of 20,000 nodes a move); one last stage trained twice, only the label changed: 17.2 +/- 1.5 and 8.2 +/- 1.4 | a measurement; `f_n_minor_lead` dropped, no switch |
 
 ### Is a bench rate fair to a wider or slower build?
 
@@ -13597,6 +13638,205 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   follows the outside judge from 30,000 nodes to four times the budget, but
   sees only 5 of 13 mistakes of the last kind.
 - Verdict: a diagnosis.
+
+### Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27)
+
+- Date: 2026-12-27. Damián's agent (GapFinder). Measurement only: the games, the outside engines and their scores
+  touch nothing of the engine, its data, its tuning or our openings.
+- What and why: 0.3.2 lost ground at 16 men and fewer, and its clock ran short from move 41 on. Does 0.3.3
+  (`66f965c`) still lose there, and does a short clock cost us more than it costs the others?
+- Games: 60+0.6, Hash 64, one thread, no loss on time, against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas
+  20.0.0, Obsidian 16.0 and Stormphrax 8.0.0. 0.3.2: 1,080 games from 108 openings (run 51904577769). 0.3.3: 2,520
+  from 252 (run 52073522607), 13 openings in common. Beside them all 3,076 games of 0.3.2 against twelve engines (also
+  runs 51904589125 and 51920510242).
+- Method: each engine's score is turned into expected points by its own games' results, with the number of men. The
+  mean of both sides' expectations moves from the first scores to the result; what it moves while a phase or kind of board
+  stands is that row's Elo over all games of the build, so the rows of one split add up. Margins 95%, by openings.
+  "p" is corrected for the largest of the 41 rows beside the whole. "Our score wrong" is a stretch in which ours stands
+  0.40 pawns or more above theirs until less than 0.20 is left. "Short" is under 3 s when the move begins, from the times
+  in the games.
+- **Named before a game of 0.3.3 was opened,** with the forecast, each read at its own margin:
+
+  | Elo | 0.3.2, twelve | 0.3.2, top five | 0.3.3, top five | Forecast for 0.3.3 | Difference, top five |
+  |---|---|---|---|---|---|
+  | the whole | -5.5 +/- 4.7 | -5.5 +/- 8.2 | +3.7 +/- 4.6 | +5.5 | +9.2 +/- 9.5, not to be told |
+  | 16 men and fewer | -7.3 +/- 2.4 | -7.2 +/- 4.1 | -2.5 +/- 2.1 | -3 | **+4.7 +/- 4.5**, just outside |
+  | our score wrong for 5 moves or more | -1.8 +/- 2.4 | -2.1 +/- 4.6 | -0.7 +/- 2.2 | +1 | +1.4 +/- 5.1, not to be told |
+  | from move 41, only our clock short | -3.2 +/- 1.3 | -2.5 +/- 1.6 | **-1.2 +/- 0.7** | -2.6 | +1.3 +/- 1.7, not to be told |
+
+- The other rows had forecasts but were not named as questions; a difference counts only with p under 0.05:
+
+  | Elo | 0.3.2, twelve | 0.3.2, top five | 0.3.3, top five | Difference | p |
+  |---|---|---|---|---|---|
+  | decided after move 40 on the loser's short clock | -2.6 +/- 1.6 | -3.2 +/- 2.6 | +1.8 +/- 1.3 | **+5.0 +/- 2.9** | 0.03 |
+  | our score wrong for 3 or 4 moves | +0.1 +/- 1.5 | -1.0 +/- 2.2 | +3.4 +/- 1.4 | +4.3 +/- 2.5 | 0.04 (0.05 with other seeds) |
+  | our score wrong for 2 moves or less | +0.2 +/- 1.8 | -1.3 +/- 2.9 | +2.3 +/- 1.8 | +3.6 +/- 3.5 | 0.69 |
+  | 17 men and more | +1.8 +/- 4.1 | +2.2 +/- 6.9 | +5.4 +/- 3.8 | +3.2 +/- 7.9 | 1.00 |
+  | 16 and fewer, unequal pieces | -5.1 +/- 1.7 | -5.4 +/- 2.9 | -2.1 +/- 1.4 | +3.3 +/- 3.2 | 0.71 |
+  | 16 and fewer, equal pieces | -2.2 +/- 1.7 | -1.8 +/- 2.9 | -0.4 +/- 1.7 | +1.4 +/- 3.3 | 1.00 |
+  | the exchange down for 3 moves or longer | -2.2 +/- 1.2 | -4.1 +/- 2.6 | -0.4 +/- 1.1 | +3.7 +/- 2.8 | 0.26 |
+  | from move 41, neither clock short | -2.1 +/- 1.3 | -1.5 +/- 1.7 | -1.9 +/- 1.0 | -0.4 +/- 2.0 | 1.00 |
+  | from move 41, only their clock short | +0.6 +/- 1.1 | +0.5 +/- 1.9 | +0.8 +/- 1.4 | +0.4 +/- 2.3 | 1.00 |
+
+  Fourteen other kinds of board (king in danger, closed centre, opposite wings, passed pawns, fortress-like, shuffling,
+  rook, minor-piece and queen endings, opposite bishops, bishop pair and so on) differ by nothing that can be told.
+- **The clock.** Decided games that the loser still held after move 40 and let go with less than 3 s: 0.3.2 lost 13 and
+  won 3 of them in 1,080 games (39 and 16 in 3,076), 0.3.3 lost 5 and won 18 in 2,520. **The forecast was about 30 and 7:
+  wrong, in our favour.** Our fall is firm (Fisher p = 0.0003), their rise may be luck (p = 0.15). Of our moves from 41
+  on 16.6% begin with less than 3 s, before 23.2% (theirs 51.2% and 50.5%); at our move 40 the median left is 15.0 s,
+  before 11.1 s.
+  The cause is not proven: the only change of the clock known to us is the stop at a risen score (`5c5310f`), never played
+  alone, and a stronger engine has fewer hard games.
+- Counts: both sides level (within 0.04 of a half) on the first board with 16 men: 0.3.2 won 2 and lost 4 of 503
+  (twelve engines: 2 and 18 of 1,442), 0.3.3 won 0 and lost 2 of 1,162. Lost only because a side had to move (Stockfish
+  19: lost to move, held with the move passed, 12 men and fewer): 0.3.2 2 and its opponents 0 in 3,076 games, 0.3.3 1 and 0
+  in 2,520. That says nothing about the mended null-move check.
+- Limits: two builds against five engines, from different openings. A row says where the points went, not
+  why. A short clock is no proof of a cause, since hard games use it up. Four questions were read without a correction for
+  their number, and the one that passes does so by 0.2. The other random seeds and the Fisher tests came after the result.
+- Verdict: a diagnosis. No clock rule for the moves after 40 at 60+0.6 on these numbers: about 1 Elo is left there.
+- Code: none in the repository; the count only reads finished games.
+
+### Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good (2026-12-27)
+
+- Date: 2026-12-27. Damián's agent (GapFinder). Measurement only: nothing of these games or of the outside judge goes into
+  the engine, training, tuning or openings. **All of it was thought of afterwards,** when the record above had shown the row.
+- What and why: unequal pieces at 16 men and fewer cost 0.3.2 5.1 and 0.3.3 2.1 Elo. Which inequality carries it, and do
+  we believe such boards better than they are, or play them badly?
+- Games: the 3,076 of 0.3.2 and the 2,520 of 0.3.3 of the record above, all opponents, one table of 5,596. Beside them
+  2,160 of two older builds (0.3.1, and 0.3.2 with one network) against the top five, which did not choose the kinds.
+- Method: a kind counts where the same difference in pieces stands for 4 plies or more, exchanges under way bridged. Elo as in
+  the record above, over all games; margins 95% by openings; p corrected for the largest of 24.
+
+  | Kind | They have the more: boards, Elo | p | Older builds | We have the more: boards, Elo |
+  |---|---|---|---|---|
+  | **exchange, a pawn or more for it** | 292, **-1.50 +/- 0.55** | < 0.01 | -1.09 +/- 0.92 | 150, +0.01 +/- 0.12 |
+  | **exchange, no pawn for it** | 221, **-0.84 +/- 0.42** | 0.01 | -0.86 +/- 0.85 | 139, +0.15 +/- 0.17 |
+  | minor piece against two pawns or more | 197, -0.54 +/- 0.35 | 0.09 | -0.81 +/- 0.55 | 88, +0.16 +/- 0.13 |
+  | minor piece more, at most one pawn for it | 517, -0.31 +/- 0.32 | 0.73 | -0.44 +/- 0.53 | 352, +0.05 +/- 0.16 |
+  | rook against two minor pieces (the rook) | 80, -0.03 +/- 0.13 | 1.00 | 0.00 +/- 0.35 | 90, -0.18 +/- 0.19 |
+  | queen against rook and minor or two rooks | 105, +0.30 +/- 0.26 | 0.44 | +0.30 +/- 0.31 | 131, -0.34 +/- 0.27 |
+  | mostly decided: a rook more, queen against less, others | 1,538, -0.47 +/- 0.33 | | | 1,426, -0.06 +/- 0.20 |
+  | **all unequal** | 2,950, **-3.40 +/- 0.97** | | | 2,376, -0.21 +/- 0.51 |
+  | equal pieces: bishop pair | 143, -0.05 +/- 0.20 | 1.00 | -0.09 +/- 0.32 | 122, +0.01 +/- 0.18 |
+  | equal pieces: opposite bishops, a pawn more | 158, -0.17 +/- 0.27 | 1.00 | -0.06 +/- 0.26 | 244, +0.06 +/- 0.28 |
+  | equal pieces: a pawn more otherwise | 1,433, -0.74 +/- 0.67 | 0.55 | -1.34 +/- 1.07 | 1,435, -0.25 +/- 0.61 |
+
+- **The loss lies where they have the more, two thirds of it with us the exchange down:** -2.34 +/- 0.69 together,
+  0.3.2 -3.11 +/- 1.11, 0.3.3 -1.40 +/- 0.75. With the exchange up we lose nothing.
+- **0.3.3 is the exchange down half as often.** Such boards in 100 games against the top five, ours and theirs: 0.3.1 12.1
+  and 3.9, 0.3.2 13.3 and 3.4, 0.3.3 6.8 and 6.3 (ours -6.5 +/- 2.6, theirs +2.9 +/- 1.4 from 0.3.2 on).
+- **Belief or play?** A third judge, Stockfish 19 at 400,000 nodes, read the board where the exchange went (its
+  score made into points by one symmetrical curve from these games). Points of a game for the side with the exchange
+  less, each seen from its own side:
+
+  | Exchange down | Own score less the judge | Result less the judge | Own score less the result |
+  |---|---|---|---|
+  | ours, 513 | **+0.038 +/- 0.008** | -0.016 +/- 0.012 | +0.054 +/- 0.013 |
+  | theirs, 289 | +0.006 +/- 0.007 | -0.006 +/- 0.008 | +0.012 +/- 0.009 |
+  | ours less theirs | **+0.032 +/- 0.010** | -0.010 +/- 0.015 | +0.042 +/- 0.016 |
+  | ours less theirs, older builds (250 and 88) | **+0.026 +/- 0.013** | -0.047 +/- 0.035 | +0.073 +/- 0.038 |
+
+  - **We believe them too good.** Of each point by which our score stands above the judge the result keeps 0.16 +/- 0.22:
+    the judge was right. The test on the older builds was fixed before the judge read them. 0.3.3 errs per board as
+    much as 0.3.2 (+0.038 both). Most of it is on boards that are bad already: +0.063 +/- 0.014 where our own score is under
+    0.45, +0.022 +/- 0.007 above.
+  - **Entering them costs nothing that the judge sees:** from 4 plies before to the board itself +0.001 +/- 0.005 for us,
+    -0.005 +/- 0.009 for them; from 8 plies before -0.006 +/- 0.006 and -0.010 +/- 0.007.
+  - **Played worse from there: open.** We get 0.016 less than the judge gives, but against the opponents in the same place
+    the difference is inside its margin (0.3.2 -0.016 +/- 0.019, 0.3.3 0.000 +/- 0.026).
+  - Of the -2.34 Elo -1.24 +/- 0.65 is points let go while the board stands and -1.11 +/- 0.35 points that were gone
+    before and that the scores had not noticed.
+  - A piece against two pawns or more looks alike but thinner: own score less the judge +0.016 +/- 0.012 (theirs +0.006
+    +/- 0.013), not to be told apart.
+- Limits: the kinds were split after the row was seen. 0.3.3 met only the top five. The judge is an engine too; with ten times
+  the nodes 300 boards moved by 0.008 on average, 2% by more than 0.1. Outside engines may share its views more than we do,
+  so the results, not the judge, carry the finding. Few boards an opponent.
+- Verdict: a diagnosis. The likeliest fault is the network's price of the exchange with few men, not a rule for entering.
+- To extend: with our own data only: does the side with the exchange less score below what our score promises in our own
+  deep games? If so, that is a question for the labels or the network, judged by our own matches.
+- Code: none in the repository; the count only reads finished games.
+
+### The exchange down with few men: the corrected label has taught our networks more than half of it (2026-12-27)
+
+- Date: 2026-12-27. Damián's agent (NetInventor), rows and answers of the networks from DataInventor. Measurement only.
+- What and why: "Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good" left open whether the
+  network's price of the exchange is wrong in our own deep games too, and so whether 0.3.3 needs a rule for it. An earlier
+  fit on 80,000 own games had put the mistake of 0.3.2's networks at 15.6 +/- 1.3 cp and made a switch of it,
+  `f_n_minor_lead`: the lead of the side with the minor piece times 0.76, less 6 cp. No games had been played with it.
+- **Method:** exchange = one rook more against one bishop or knight, queens equal, whatever the pawns. Rows of 2 to 21 men
+  from our own self-play that no network has read. Networks alone, no search. For each network by itself a symmetrical curve
+  from its number to points was fitted on the rows with equal pieces (by four men and by queens on or off, with a term for the
+  side to move). Then: how many centipawns must be added on the exchange rows for the same curve to give the results that
+  came? Margins 95%, by leaving out one of 40 groups of blocks at a time.
+- **Result 1, both releases on the same boards.** What must be added to the number of the side with the minor piece, in cp
+  (in brackets points of 100); minus = the network believes that side too good:
+
+  | Boards | 0.3.2 | 0.3.3 |
+  |---|---|---|
+  | **own games of 20,000 nodes a move, all** (1,395,713) | -20.8 +/- 1.4 (-2.43 +/- 0.17) | **-8.4 +/- 1.4** (-0.91 +/- 0.16) |
+  | 3 to 9 men | -18.4 +/- 2.4 | -6.6 +/- 2.4 |
+  | 10 to 13 men | -26.1 +/- 2.6 | -11.6 +/- 2.5 |
+  | 14 to 16 men | -22.1 +/- 2.2 | -8.1 +/- 2.1 |
+  | 17 to 21 men | -18.3 +/- 2.3 | -7.7 +/- 2.4 |
+  | 3 to 16 men, a pawn or more for it | -19.2 +/- 2.1 | -6.7 +/- 2.1 |
+  | 3 to 16 men, no pawn for it | -23.6 +/- 2.1 | -10.6 +/- 2.4 |
+  | the network calls the side with the minor piece 100 to 400 ahead | -30.4 +/- 3.8 | -14.5 +/- 3.7 |
+  | the network calls it level (-30 to 30) | -11.2 +/- 0.9 | -2.4 +/- 1.3 |
+  | **own games of 2,000 nodes a move, all** (1,489,476) | -16.5 +/- 1.7 (-2.04 +/- 0.20) | **-3.8 +/- 1.6** (-0.52 +/- 0.19) |
+  | 3 to 16 men | -16.6 +/- 1.8 | -3.0 +/- 1.7 |
+  | 17 to 21 men | -16.3 +/- 2.3 | -7.1 +/- 2.3 |
+
+  Of the whole mistake 60% is gone on the deep games and 77% on the shallow ones, and no row of the table is without a gain.
+  The two halves of the games, read apart, agree (0.3.3 on the deep ones -7.8 +/- 1.7 and -8.9 +/- 2.6).
+- **Result 2, it was the label.** The two releases differ in rows, division and label. So the steps between them were read
+  on the same boards. The last pair is the clean test: `few` trained twice out of one parent on the same rows, seed and
+  steps, only the label changed ("A correction of the label in the last stages only"):
+
+  | Network for up to 21 men | Label | 20,000 nodes | 2,000 nodes |
+  |---|---|---|---|
+  | 0.3.2 | plain | -20.8 +/- 1.4 | -16.5 +/- 1.7 |
+  | `pp1024g8g`, divided by queens | plain | -16.5 +/- 1.4 | -12.2 +/- 1.7 |
+  | 0.3.3 (maps and rate of the last stage changed too) | corrected from the first step | -8.4 +/- 1.4 | -3.8 +/- 1.6 |
+  | `pp1024g8g`, one `few` | plain | **-17.2 +/- 1.5** | **-13.0 +/- 1.7** |
+  | the same, last stage once more | corrected in that stage only | **-8.2 +/- 1.4** | **-3.4 +/- 1.7** |
+
+  On the same boards the corrected label moves the pair by 1.09 +/- 0.03 and 1.18 +/- 0.02 points of 100. **A mistake put
+  right in the label does arrive in the network, and one last stage is enough for this one.** It is not the same as Elo:
+  that very pair was level in games (+0.7, about +/- 6).
+- **What results ask and scores do not.** The deep rows (one half of the games) ask for 7.8 +/- 1.7 cp more for the side with
+  the rook by their results, but only for 2.7 +/- 0.7 by their look-ahead scores; the shallow rows for 2.3 +/- 2.7 and for
+  3.7 +/- 0.7 less. The search that makes the scores holds the same belief. More rows with look-ahead scores alone would
+  teach at most a third of what is left; the correction, which is fitted on results, is the way.
+- **Who is down?** The games of 0.3.2 and 0.3.3 against other engines, the outside judge of the earlier record, but both rows
+  with *our* search's score. How far it stands above the judge, seen from the side that is the exchange down, in points of a
+  game:
+
+  | Exchange down | Boards | Our score less the judge | 0.3.3 alone |
+  |---|---|---|---|
+  | we | 513 | **+0.038 +/- 0.008** | +0.038 +/- 0.013 (171) |
+  | they | 289 | **0.000 +/- 0.006** | 0.000 +/- 0.009 (160) |
+
+  A wrong price of the exchange would show in both rows alike. It shows only where we are down. If the choice of boards
+  works alike on both sides, at most half of the sum, 0.019 +/- 0.005, is price, and as much is choice: we are the exchange
+  down where our search had liked the board too well. 8 plies before the exchange goes our score already stands 0.030 +/-
+  0.006 too high. That 0.3.3 errs there as much as 0.3.2 is not shown: its margin of 0.013 has room for the whole
+  gain of the networks.
+- **Why no switch.** `f_n_minor_lead` was fitted to 0.3.2's networks and is far too strong for 0.3.3's: fitted anew, the lead
+  times 0.957 +/- 0.025 less 7.4 +/- 1.6 cp on the deep games, times 0.936 +/- 0.026 less 2.5 +/- 1.9 on the shallow ones. That
+  takes 0.16% and 0.05% off the log loss of the exchange rows. `f_e_exchange` had taken 14 cp from a mistake about twice as
+  large and played +0.1 +/- 2.0. Guess for one fitted anew: +0.1 Elo (-0.8 to +1.0) at 60+0.6. No games were played.
+- Beside it: a minor piece against pawns is believed too *weak* by 0.3.3, by 8.7 +/- 2.4 cp (deep) and 6.1 +/- 2.0 (shallow), one
+  half of the games.
+- Limits: rows of 2 to 21 men only, several rows a game (the margins allow for that). The deep games were played by 0.3.3
+  itself. The three plain networks and the two corrected ones are one seed each. The even split between price and choice
+  rests on both sides choosing alike. The judge is an engine too; nothing of it or of games against others went into any fit.
+  The kinds of boards were thought of after the finding.
+- Verdict: a measurement: most of it is learned, no switch. `f_n_minor_lead` is dropped.
+- Code: `rules/minor-lead` (36722a7) keeps the switch; the counts only read finished rows and games.
+- To extend: what is left (about 8 cp in deep games) belongs in the next label, fitted on results of deep games, with a minor
+  piece against pawns beside it. The same reading, plain against corrected, tells for any term of the correction whether
+  it arrives.
 
 ### Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25)
 

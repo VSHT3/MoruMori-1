@@ -60,7 +60,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Two whole networks, every answer the mean of both (`exp/second-opinion`) | +13.4 +/- 6.4 at 60+0.6 with equal nodes, at 0.687 of the speed, which costs 35 there and 10 to 11 at 180+1.8, where the gain has faded to about as much | Both together: a much cheaper form (the cut to the tree, tried since, is not enough) and a pair worth clearly more than +13 |
 | A network cut to the products its tree needs (`exp/cut-to-tree`) | -5.8 +/- 4.7 at 10+0.1 with equal nodes and 768 of 1,024 products, for +5% of speed on x86 and +9% on ARM; one cut for all trees -52.5 +/- 17.6 with its speed credited | A cut that loses under 2 at equal nodes, or a pair of networks worth clearly more than +13 |
 | A second network asked only where the first lies near the window (`exp/second-reader`) | -13.7 +/- 6.8 at 10+0.1 with its price, 0.872 of the speed; near the window alone it won nothing at equal nodes either (-12.5 +/- 12.1 at 20,000) | Nothing |
-| The luck of one training taken out of one network: copies averaged on the way, the best products of two, two halves to the end | -0.5% error where -1.8% was hoped for; choosing wins nothing of the stranger's; halves of 512 err 2.7 +/- 1.1% more between moves | Halves joined half way are open: 1.07% less error, level in the first games |
+| The luck of one training taken out of one network: copies averaged on the way, the best products of two, two halves to the end | -0.5% error where -1.8% was hoped for; choosing wins nothing of the stranger's; halves of 512 err 2.7 +/- 1.1% more between moves | Halves joined half way are open, though they take no luck away: 0.7 to 0.9% less error at the rate of the full runs, +3.7 +/- 5.2 in games |
 | A second, heavy network at a few deep nodes | -298 +/- 12 with its correction handed down, +0.7 +/- 7.1 without; a search of ours stood in for the network | A stand-in without the tactics of a search score |
 | A second opinion of other networks, asked rarely and kept by the keys of the correction tables | The keys foretell 0.02 to 0.09 of the difference at under 2% of the speed (0.14 late in long searches), and through them almost nothing of its value arrives (offline, 96 trees) | Something that tells positions of one pawn structure apart |
 | Tuning only the last layers of `rv768-q` | Five attempts: +0.6, -1.0, +4.6, +1.7 (each +/- 5.0 or 5.1) and, tuned by games, -4.2 +/- 4.9 | A network whose last layers nobody has tuned. `pp1024g8s` is one: one try (+1.5, -1 to +4, shrunken), then closed |
@@ -85,7 +85,8 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | A second result in the hash table, skipped evaluations, a small network beside the large one | `exp/long-think-beside` -4.3 +/- 7.2, though deeper; `exp/skip-eval` -8.2 +/- 7.5, with the price of speed on v4 -3.0 +/- 7.6; small network reckoned at -7 (-14 to -1) | For the small network the one gate named in its record |
 | `exp/square-holders`, additive tactical heads, threat rows 384 wide, `exp/correction-net` | What they gain at equal nodes is less than their speed costs | A much cheaper form |
 | 32-byte hash clusters (`tt/cluster`) | -2.7 +/- 5.5; even a crowded table loses at most 3.5% of the nodes to entries pushed out | A store of our own that costs no speed: the first form lost -6.7 +/- 5.7, the second reads -2.5 +/- 5.9 (Hash 8, 10+0.1) |
-| Warm-up over 2% of the steps, `--min-ply 16`, loss power, `explore 20` | Level, or no more than two seeds differ | Nothing. A climb of the rate over the first tenth or fifth is open: "Five gentler beginnings of a training" |
+| Warm-up over 2% of the steps, `--min-ply 16`, loss power, `explore 20` | Level, or no more than two seeds differ | Nothing |
+| A climb of the rate over the first fifth or tenth, as the runs are now | inputs at 1e-3: +0.17% error over two seeds. It had won 0.98% at 2e-3, a rate we have left ("Five gentler beginnings of a training") | A run whose inputs learn at 2e-3 or more |
 | Endgame tables of our own | Under +1 Elo, counted | Games won by endings, see the record |
 | `tune/v3-step`, `tune/v3-half`, `test/sing-first`, `test/sing-clean`, `test/sing-long`, `test/sib-gap`, `search/cuckoo`, `search/cuckoo-qs`, `f_capt_fut`, `f_rfp_ttpv`, `f_qs_exact`, `f_nmp_cut` | Their search or their constants are gone, and none was shown above zero on a clock | The same question to the new search |
 
@@ -517,7 +518,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Copies laid together on the way, and the best products of two networks (offline, 2026-12-26) |  | rejected |
 | Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) |  | rejected |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) |  | open |
-| Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27) |  | open |
+| Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27) |  | rejected |
 | Where the error lies that all our networks share (2026-12-26) |  | measured |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) |  | measured |
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
@@ -7690,7 +7691,7 @@ Recipe, loss, schedule.
 | How much of a network's error is luck, and what that luck costs in games (2026-12-26) | 5.5% of the error on quiet rows, 2.3 +/- 0.1% on the boards a search asks about; the whole of it 43 +/- 8 Elo at 20,000 nodes, less with every doubling | a measurement |
 | Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) | forked half way the mean of the weights keeps 70% of what the mean of the answers wins, at twice the length 28%; +1 to +3 on the ruler. Mean of the answers of two whole runs +10, with other starts +18.5, speed not charged | rejected for the weights |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) | twice the steps 2.6 to 3.8% less error, a wider first layer 0.6 to 1.5%, half the rows 0.2 to 1.5% more; rows beside the games weighed three times: leaves -3.5%, **-6.5 +/- 5.4** in 4,000 games at 10+0.1, Ptnml [19, 477, 1075, 418, 11] | a measurement |
-| The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way 1.07% less error over two seeds, +1.0 +/- 7.2 in games at 10+0.1 (2,000, one seed); never joined 2.7 +/- 1.1% more error between moves | open; never joined rejected |
+| The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way, at the rate of the full runs: 0.67% less error, at double length 0.88%, two seeds each; games at twice that rate, 10+0.1: **+3.7 +/- 5.2** (4,000, two seeds); never joined 2.7 +/- 1.1% more error between moves | open; never joined rejected |
 | Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, four seeds, +4.4 +/- 4.9 at 5+0.05 and +0.5 +/- 6.7 at 60+0.6 (2,000 games, Ptnml [2, 187, 618, 192, 1]) | rejected |
 | A last stage on results alone (`pp1024g8i`, 2026-12-27) | **-21.4 +/- 6.6**, node clock 10+0.1 (2,000 games, Ptnml [5, 240, 629, 125, 1]); results of unseen games read better, starts nobody chose -120 +/- 8 units | rejected |
 | Castling rights known from the first step: `pp1024g8i` (2026-12-27) | over 0.3.3's three networks +4.8 +/- 6.8, node clock 10+0.1 (2,192 games, Ptnml [4, 208, 640, 242, 2]); -2.90% error where the last stage alone gave -2.81% | open: 60+0.6 decides |
@@ -9762,20 +9763,38 @@ Recipe, loss, schedule.
   | plain | 0 | 0 | 22% |
   | `sp2a`: two halves to the end | +0.68 +/- 0.40% | **+2.7 +/- 1.1%** | 27% |
   | `sj16`: joined into one ordinary network half way, seed 1 | **-0.87 +/- 0.42%** | -0.5 +/- 1.2% | 23% |
-  | `sj16b`: the same, seed 2 | **-1.27 +/- 0.43%** | -1.4% | |
+  | `sj16b`: the same, seed 2 | **-1.27 +/- 0.43%** | -1.4 +/- 1.3% | 23% |
 
 - **Never joined: dead.** The halves do stand as far apart as strangers and their mean takes 4.2% off,
   but each half alone errs 7.2% more than the whole width. A quarter more blocks have to be multiplied.
 - **Joined half way it holds in the readings:** forecasts were -1.0% and -0.6%, the line for both seeds together
-  -0.7%, read -1.07%. The ruler of whole games says +7.7 +/- 2.9 and +8.9 +/- 3.1.
-- **In games, so far, nothing:** `sj16` over `w10a`, node clock 10+0.1, Hash 64, book v4: **+1.0 +/- 7.2**, 2,000 games
-  (518-512-970), Ptnml [6, 199, 583, 207, 5], at 0.996 of the speed. Forecast +3 (-5 to +11). The match of the second seed has not been played.
+  -0.7%, read -1.07%. The ruler of whole games says +7.7 +/- 2.9 and +8.9 +/- 3.1. Against plain trainings of the same
+  copy of the trainer, each seed with its own: -1.03 and -0.93%, together -0.98%.
+- **It holds at the rate of the full runs and does not shrink at double length** (2026-12-27). The table above has inputs at
+  2e-3, a rate we have left and at which gentler starts won as much and then nothing at 1e-3 (the next record). So the
+  halves were asked again at 1e-3, each against the plain training of its seed and length; error on game rows, mean of two
+  readers, line 0.5% for each length:
+
+  | Steps | Seed 1 | Seed 2 | Together | Ruler, together |
+  |---|---|---|---|---|
+  | 73,242 | -0.55% | -0.78% | **-0.67%** | +5.1 |
+  | 146,484 | -0.95% | -0.80% | **-0.88%** | +3.9 |
+
+  Forecast of both lines held: 25%. Between the moves of one root -0.3 and -0.6%, each about +/- 1.0: no proof there.
+  The two readers do not agree well at the single length (exam rows -1.01, the other -0.32%).
+- **In games, not shown yet.** Node clock 10+0.1, Hash 64, book v4, networks at 2e-3, 2,000 games each: `sj16` over `w10a`
+  **+1.0 +/- 7.2** (518-512-970), Ptnml [6, 199, 583, 207, 5], at 0.996 of the speed, forecast +3 (-5 to +11); `sj16b` over `vc`
+  **+6.4 +/- 7.4** (564-527-909), Ptnml [3, 192, 584, 207, 14]. Together **+3.7 +/- 5.2**, forecast +4 (-3 to +10).
+  The networks at 1e-3 have not played.
+- Price: 6 to 8% more blocks that are not zero. At 1e-3 that is 1.7% more instructions a node (bench of the two pairs at double
+  length), about 1.3 Elo at 60+0.6; at 2e-3 there was no difference. Training is 8% slower.
 - It takes no luck away: `sj16` and `sj16b` stand 18.5% of the error apart, as any two trainings do. What it wins
   is a better use of the products.
-- The lead of two networks over a wide one fell from 1.8% at one look to 1.0% at three, so a full run may keep less of it.
-- Verdict: open for the form joined half way, rejected for two halves to the end.
+- Verdict: open for the form joined half way, both lines held; rejected for two halves to the end.
 - Code: `--split` and `--join` on `exp/luck-gamma` `599458d`, off by default.
-- To extend: a pair of 4 billion rows, 55 minutes of a card; dead under 0.5% less error.
+- To extend: two parents of 4 billion rows of the full recipe, halves and plain, each with a last stage at 5e-4 behind it, 80 minutes of a
+  card. Holds at 0.5% less error for the parents and 0.3% after the stage; under 0.3% dead for a full run. The stage is the
+  open question: it raises the rate again after the halves are joined.
 
 ### Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27)
 
@@ -9806,14 +9825,25 @@ Recipe, loss, schedule.
 - **At double length the climb holds** (146,484 steps, seed 1, against a plain training of that length; the line was
   0.5%): over the first fifth, 29,297 steps, -1.39%, ruler +8.0; over 14,648 steps, a tenth, -1.54%, +8.7. Share or
   number of steps cannot be told apart.
-- **The gains do not add:** the climb and the small first weights together read -1.39%, where the better one alone read
-  -1.19%; 0.5% more was asked for. One effect, and the climb is its cheapest form.
-- Doubt: a climb also lowers the sum of the rate by a fifth. Inputs at half the peak rate had won 1.4% in one look and
-  a quarter of that in long runs. It may be the same gain, and the full runs stand at that rate already; these did not.
-- Verdict: open. The climb goes into the next full run (`pp1024g8j`), over 178,000 steps, a tenth of its base; the others are not pursued.
-  No games.
-- Limits: runs of a fortieth and a twentieth of the full length; `f033`, `f015`, `cp300`, `qs1` and all of the
-  double length have one seed.
+- **The climb and the small first weights are one effect:** together -1.39%, where the better one alone read
+  -1.19%; 0.5% more was asked for. With the two halves of the record before this one on top: -2.07%, ruler
+  +13.8 +/- 3.4 (`wfs`, one seed, against the weak throw of seed 1).
+- **At the rate of the full runs the climb is worth nothing.** All of the above had inputs at 2e-3. At 1e-3 (the layers
+  behind at 1.6e-3 as before), 73,242 steps, each against the plain training of its seed:
+
+  | Network | Seed 1 | Seed 2 | Together | Ruler, together |
+  |---|---|---|---|---|
+  | climb over the first fifth, against plain, both at 1e-3 | +0.08% | +0.25% | **+0.17%** | +2.3 |
+  | plain at 1e-3 against plain at 2e-3 | -1.00% | -0.39% | -0.70% | +5.7 |
+
+  The likeliest reading: the gentler start repaired a rate that was too high, and half the rate had
+  repaired most of it already. Two readers of game rows disagree on the second line (exam rows -0.18, the
+  other -1.21%), so its size is uncertain.
+- Verdict: rejected for our runs, the climb; the small first weights count as the same effect and are not pursued, nor are the others. No games.
+  The base of `pp1024g8j` was started with a climb over 178,000 steps before this was read. It has another seed than
+  `pp1024g8i`, so it is no test of the climb.
+- Limits: runs of a fortieth and a twentieth of the full length; `f033`, `f015`, `cp300`, `qs1`, the sums and all of the
+  double length have one seed. At 1e-3 only the climb was tried, not the small first weights or the quiet label.
 
 ### Where the error lies that all our networks share (2026-12-26)
 

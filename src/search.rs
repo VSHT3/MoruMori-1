@@ -1998,6 +1998,50 @@ impl Worker {
         if self.id != 0 || self.borrowed != owed { honest | LENT } else { honest }
     }
 
+    /// What the table says of `mv`, played at `pos` at `ply`: at least which score, and from which
+    /// depth, if it says so of anything deeper than quiescence.
+    #[inline(always)]
+    fn said(&self, pos: &Position, mv: Move, ply: usize) -> Option<(i32, i32)> {
+        let e = self.sh.tt.probe(pos.table_key_after(mv), ply + 1)?;
+        (e.bound & BOUND_UPPER != 0 && e.depth > 0 && e.score.abs() < MATE_IN_MAX).then_some((-e.score, e.depth))
+    }
+
+    /// `mv` can be played, and what the table says of it (`score`) holds on this road too: the
+    /// position after it is no draw here, has none at hand, and is not close to the fifty moves.
+    fn holds_here(&mut self, pos: &Position, mv: Move, score: i32, ply: usize) -> bool {
+        if !pos.is_pseudo_legal(mv) || !pos.is_legal(mv) {
+            return false;
+        }
+        let mut next = *pos;
+        next.make(mv);
+        self.keys.push(pos.hash);
+        let drawn = self.is_draw(&next, ply + 1) || score > self.drawn(ply) && self.can_repeat(&next, ply + 1);
+        self.keys.pop();
+        !drawn && next.halfmove < 90
+    }
+
+    /// The best that the table says of any move but `hash_move` for a look to `want` plies, if it
+    /// reaches `beta`: move, score and depth. Up to `others_lack` plies may be missing, for
+    /// `others_price` each.
+    fn another(&mut self, pos: &Position, hash_move: Move, beta: i32, want: i32, ply: usize) -> Option<(Move, i32, i32)> {
+        let mut moves = MoveList::new();
+        pos.gen_moves(&mut moves, true, true);
+        for &mv in moves.as_slice() {
+            self.sh.tt.prefetch(pos.table_key_after(mv));
+        }
+        let mut best: Option<(Move, i32, i32)> = None;
+        for &mv in moves.as_slice() {
+            if mv != hash_move && let Some((score, depth)) = self.said(pos, mv, ply) {
+                let lack = (want - depth).max(0);
+                let score = score - lack * others_price();
+                if lack <= others_lack() && score >= beta.max(best.map_or(-INF, |b| b.1 + 1)) && self.holds_here(pos, mv, score, ply) {
+                    best = Some((mv, score, depth));
+                }
+            }
+        }
+        best
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
@@ -2217,6 +2261,44 @@ impl Worker {
                 {
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
+            }
+        }
+        // A cut is expected and the table says "at least" of this node: enough, though from too few
+        // plies? The evaluation has to bear it out: it is seen anew on every road and does not repeat
+        // what an entry got wrong. (In check there is none; there the entries were never wrong.)
+        if f_t_lead() | f_t_others() != 0
+            && cut_node
+            && !testing
+            && !must_move
+            && depth > lead_from().min(others_depth() - 1)
+            && pos.halfmove < 90
+            && beta.abs() < MATE_IN_MAX
+            && (in_check || static_eval >= beta)
+            && !tt_move.is_none()
+            && let Some(e) = entry
+            && e.bound & BOUND_LOWER != 0
+            && e.score.abs() < MATE_IN_MAX
+        {
+            // (Nothing is stored: the entries keep the depth that they were searched to.)
+            let left = |score: i32, lack: i32| if lack >= lead_from() { score - lack * lead_price() - lead_more() } else { -INF };
+            if f_t_lead() != 0 {
+                let own = left(e.score, depth - e.depth);
+                if e.depth > 0 && own >= beta {
+                    return own;
+                }
+                if let Some((score, known)) = self.said(pos, tt_move, ply) {
+                    let after = left(score, depth - 1 - known);
+                    if after >= beta && self.holds_here(pos, tt_move, score, ply) {
+                        return after;
+                    }
+                }
+            }
+            if f_t_others() != 0
+                && depth >= others_depth()
+                && let Some((mv, score, known)) = self.another(pos, tt_move, beta, depth - 1, ply)
+            {
+                self.sh.tt.store(pos.table_key(), mv, score, raw_eval, (known + 1).min(depth), BOUND_LOWER, former_pv, ply);
+                return score;
             }
         }
         // What the opponent would do if we passed.

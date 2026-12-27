@@ -472,6 +472,24 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // An expected cut that the table holds from `lead_from` plies less or fewer still: the node's own
+    // entry or the hash move's child says "at least" with `lead_price` centipawns to spare for each
+    // missing ply and `lead_more` besides, and the evaluation stands at beta. Below such nodes lie 3%
+    // of all nodes at 400,000 a move and 3.5% at 1,000,000, beside `f_v_known_near`, which ends at
+    // four plies; a search three plies deeper from an empty table found 3 of 2,518 wrong.
+    f_t_lead = 0, 0, 1;
+    lead_from = 5, 1, 64;
+    lead_price = 20, 0, 1000;
+    lead_more = 20, 0, 2000;
+    // The same node ten plies and more from the leaves asks the table where its other moves lead: one
+    // to a position that is known, up to `others_lack` plies too shallow for `others_price` each, to
+    // give beta ends it. 0.8% of all nodes at 400,000 a move, 1.7% at 1,000,000, for 1.0% more
+    // instructions; never wrong where a search was right (2,061 cases). (Like idea: enhanced
+    // transposition cutoffs, common knowledge since the 1990s.)
+    f_t_others = 0, 0, 1;
+    others_depth = 10, 3, 64;
+    others_lack = 4, 0, 64;
+    others_price = 20, 0, 1000;
 }
 
 #[cfg(feature = "tune")]

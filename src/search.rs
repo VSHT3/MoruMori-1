@@ -2419,18 +2419,32 @@ impl Worker {
                 let hung = (PAWN..KING).filter(|&pt| danger & pos.pieces[pt] != 0).map(|pt| crate::position::SEE_VALUE[pt]).max().unwrap_or(0);
                 let mut row = [
                     depth, left, static_eval - beta, eval - beta, raw_eval, swing, trend, doubt, men(pos), hung, danger.count_ones() as i32,
-                    (tt_move.is_none()) as i32, previous.mv.is_noisy() as i32, previous.number, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    (tt_move.is_none()) as i32, previous.mv.is_noisy() as i32, previous.number, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 ];
                 t().heats(ply, pos.pawn_hash, pos.stm, &mut row);
                 t().raw[ply + 1] = NO_SCORE;
                 t().pat[ply + 1] = false;
-                let nodes_before = self.nodes;
+                let (nodes_before, asked_before) = (self.nodes, t().total);
                 let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
                 t().ctx = ctx;
                 row[19] = t().raw[ply + 1];
                 row[20] = t().pat[ply + 1] as i32;
                 row[21] = (score >= beta) as i32;
                 row[22] = (self.nodes - nodes_before) as i32;
+                row[23] = (t().total - asked_before) as i32;
+                row[24] = -1;
+                if !self.stopped && score >= beta && left <= 0 && t().due() {
+                    // What the node costs if nobody passes, and whether a move cuts it.
+                    let (nodes_before, asked_before) = (self.nodes, t().total);
+                    self.keys.pop();
+                    let kept = self.stack[s];
+                    let other = self.by_a_move(pos, beta, depth, ply);
+                    self.stack[s] = kept;
+                    self.keys.push(pos.hash);
+                    row[24] = (self.nodes - nodes_before) as i32;
+                    row[25] = (t().total - asked_before) as i32;
+                    row[26] = (other >= beta) as i32;
+                }
                 if !self.stopped {
                     t().passed_with(ply, pos.pawn_hash, pos.stm, &row);
                 }

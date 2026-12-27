@@ -233,7 +233,7 @@ impl Tally {
 
     /// What earlier passes have said of being on move: at this ply, two above, by
     /// the other side one above, by pawns and side, and on the whole.
-    pub fn heats(&mut self, ply: usize, pawns: u64, stm: usize, row: &mut [i32; 23]) {
+    pub fn heats(&mut self, ply: usize, pawns: u64, stm: usize, row: &mut [i32; 27]) {
         const NONE: i32 = 9999;
         row[14] = self.heat[ply];
         row[15] = if ply >= 2 { self.heat[ply - 2] } else { NONE };
@@ -245,7 +245,12 @@ impl Tally {
         row[18] = self.mean / 64;
     }
 
-    pub fn passed_with(&mut self, ply: usize, pawns: u64, stm: usize, row: &[i32; 23]) {
+    /// The pass that ends now is one of those written down, and of every fifth of them more is asked.
+    pub fn due(&self) -> bool {
+        (self.rows + 1) % 35 == 0
+    }
+
+    pub fn passed_with(&mut self, ply: usize, pawns: u64, stm: usize, row: &[i32; 27]) {
         use std::io::Write;
         if row[19] != crate::types::NO_SCORE {
             let heat = row[4] + row[19];

@@ -47,7 +47,7 @@ What is read, set on 27 December 2026 before the first game:
   A product decides nothing by itself.
 - Second, the slope of c over the doublings, with a Holm of its own.
 - Riders: rules f_* that ride along are read at the same sizes, with a Holm (5%) over the riders alone. One that
-  passes earns a match of its own; none goes into the set of the groups. Two are read beside a group too
+  passes earns a match of its own; none goes into the set of the groups. Two are read beside groups too
   (RULE_AND_GROUP), from the pairs of costs, coarsely. A rider must not move the mean depth of the late looks: every
   group is read with each rider on for half of the sides, and that would look like a wrong place of the group.
 
@@ -93,11 +93,12 @@ PRODUCTS = {("count", "history"): (-1.8, 1), ("null", "test"): (1.2, 1), ("count
 
 
 # A rule that rides and the group it should be read with: its worth where the group leans to either side.
-RULE_AND_GROUP = [("f_s7_loud_out", "history"), ("f_v_known_near", "test")]
+RULE_AND_GROUP = [("f_s7_loud_out", "history"), ("f_v_known_near", "test"), ("f_v_known_near", "plies")]
 
 # How far a rider moves what a group moves, in steps of the group (4 quarters), above zero as less effort does: mean of
 # 400,000 and 1,600,000 nodes, counted before the games, by looks. Every group is read with each rider on for half of the
-# sides, so a sum far from zero means that its best value is read from a wrong place. At most a fifth each was allowed.
+# sides, so a sum far from zero means that its best value is read from a wrong place. At most a fifth each was allowed,
+# but for f_v_known_near: the table answers in place of part of the hash move's tests, and an answer gives no plies.
 # f_far_raise acts on few looks with a fifth of the nodes below them: by nodes it does 0.18 (400,000) and 0.28 (1,600,000)
 # of what a step of late_quiet does.
 LEANS_ON = {
@@ -107,7 +108,13 @@ LEANS_ON = {
     "history": {"f_s7_loud_out": 0.06},
     # Asked of the searches with all rules on: every amount was balanced on late quiets.
     "late_capture": {"f_p4_after": -0.1, "f_dr_lost": -0.1, "f_same_reply": -0.1},
+    # At 400,000 nodes: by nodes inside the tests, by plies given to hash moves, by the depth of the null move's tests (by
+    # the nodes inside those f_y6_known_pass does 0.46 of a step).
+    "test": {"f_v_known_near": 0.38},
+    "plies": {"f_v_known_near": 0.83},
+    "null": {"f_y6_known_pass": 0.06},
 }
+BESIDE = {"margin": ("f_v_known_near", "f_v_known_near answers some tests itself; of the others 37 in 100 give the hash move a ply, not 40")}
 
 # What a rider costs in time, in Elo at 60+0.6: games at fixed nodes do not charge it, so it is taken off before the line.
 # In percent of the speed, on an idle machine, times what a percent is worth (SPEED_ELO, measured on book v4; nobody has
@@ -187,11 +194,11 @@ def leaned_on(group, names, width):
     """Who leans on a group, and the sum, as text. A step twice as wide is moved half as far."""
     some = {f: v * 4 / width for f, v in LEANS_ON.get(group, {}).items() if f in names}
     if not some:
-        return ""
+        return "  " + BESIDE[group][1] if group in BESIDE and BESIDE[group][0] in names else ""
     total = sum(some.values())
-    # On for half of the sides, at a step that costs 4 Elo: c moves by 2 x 4 for a whole step.
+    # On for half of the sides: c moves by twice the cost of the step for a whole step.
     return "  riders lean on it: " + ", ".join(f"{f} {v:+.2f}" for f, v in sorted(some.items(), key=lambda x: -abs(x[1]))) \
-        + f"; all {total:+.2f} of a step, which alone gives a c of about {-8 * total:+.1f}"
+        + f"; all {total:+.2f} of a step, which alone gives a c of about {-2 * total:+.1f} times the step's cost"
 
 
 def is_effort(name):
@@ -327,7 +334,7 @@ def run(a):
 
 def read(sources, bench):
     """Pairs by nodes. Runs of other commits, groups, widths, books or benches are refused."""
-    first, sizes, chains = None, {}, 0
+    first, sizes, chains, seeds = None, {}, 0, {}
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
             where = source
@@ -345,6 +352,9 @@ def read(sources, bench):
                 same = {k: head.get(k, []) for k in ("commit", "names", "widths", "rivals", "book")}
                 if (first := first or same) != same:
                     sys.exit(f"{path}: another commit, other groups, widths or book than the files before (or other rivals)")
+                if head["seed"] in seeds:
+                    sys.exit(f"{path}: the pairs of seed {head['seed']} are already read from {seeds[head['seed']]}")
+                seeds[head["seed"]] = path
                 chains += bool(rows)
                 for row in rows:
                     sizes.setdefault(row[2], []).append(row)

@@ -476,10 +476,10 @@ params! {
     f_blind_ply = 1, 0, 1;
 
     // ----- Where the nodes of the main line go (AlphaMind) -----
-    // More effort spared, in 1/1024 ply, on the first look at later moves of a main-line node
-    // (not the root) with sixteen plies and more, while no move has raised alpha there.
+    // The first look at later moves of a main-line node (not the root) with sixteen plies and
+    // more is a ply shallower while no move has raised alpha there.
     // What passes that look gets its full one as before.
-    f_l_unraised = 0, 0, 3072;
+    f_l_unraised = 0, 0, 1;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

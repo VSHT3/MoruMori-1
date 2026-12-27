@@ -639,6 +639,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Move picking and feature indexing |  | adopted |
 | Profile-guided builds (`scripts/pgo.sh`) |  | inconclusive |
 | The recipe of the Windows file (`scripts/recipes.py`) |  | adopted |
+| How the profile of the released files is made (`speed/profile`) |  | rejected |
 | Where 0.3.1's evaluation lost its speed (`speed/eval-031`) |  | adopted |
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
@@ -12155,6 +12156,7 @@ node count unchanged unless noted.
 |---|---|---|
 | Move picking and feature indexing | about 9% fewer instructions per node | adopted |
 | Profile-guided builds (`scripts/pgo.sh`) | 5.9% to -1.5%, not reproducible | inconclusive |
+| How the profile of the released files is made (`speed/profile`) | no recipe beats today's: second profile after inlining +0.4 +/- 0.2%, BOLT +0.6 +/- 0.3%, no peeling +0.6 +/- 0.2% CPU time (EPYC 7763) | rejected; the recipe stays |
 | The same search tree once more, after 42 new rules (`speed/four`) | cycles without it +6.1 +/- 0.2% (13900K slow cores, AVX2 with a profile); in games +2.9% nodes a second on Xeon 8488C, +2.8% on Xeon 8168, +0.4 and +1.0% on ARM | adopted |
 | What a second network costs, and the way back (`speed/two-nets`) | the same tree; two networks in whole games +2.4 +/- 0.3% nodes a second (ARM +6.0%, Xeon 0), EPYC with AVX2 +1.4 to +2.3%; one network on Neoverse N2 +5% | adopted |
 | Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) | the same tree; CPU time -0.82 +/- 0.21% on EPYC 7763 | adopted |
@@ -12266,6 +12268,63 @@ node count unchanged unless noted.
 - Verdict: adopted: the profile stays and now comes from an emulated Haswell
   and an emulated Alder Lake, whatever the runner is. No compiler flag.
 - Code: `2847238`, `1e531e3`, both on `next/0.3.1-b`.
+
+### How the profile of the released files is made (`speed/profile`)
+
+- Date: 2026-12-27. Alex's agent.
+- Why: with a profile the engine is about 4% faster on this processor, and
+  nobody had asked how the profile itself is made, nor what else a compiler
+  can do with one. Same tree everywhere, bench 1276886.
+- **No path that is chosen as the program runs is cold.** The release runs the
+  instrumented file as Haswell, Alder Lake and Ice Lake. Whole games with a
+  warm table share 90% of their counts with bench 13 and 15; 0.09% lie in code
+  that bench never touched, all of it reading moves and printing. A profile
+  from positions of games was level or slower (SpeedProof, +0.2 +/- 0.2%).
+- Measured: CPU time a node against today's file, Linux, AVX2 half, two boxes
+  with an EPYC 7763, 174 rounds of whole games in turns, eight orders of the
+  functions for each recipe, a fresh copy of the file before every run.
+  Below zero would be faster.
+
+| Recipe | CPU time |
+|---|---|
+| no profile | +3.9 +/- 0.3% |
+| today's, functions in random orders | +0.2 +/- 0.2% |
+| a second profile, taken after inlining, by the linker that comes with Rust | +0.4 +/- 0.2% |
+| the same linker and no second profile | +0.3 +/- 0.2% |
+| BOLT over the finished file (LLVM 23, instrumented) | +0.6 +/- 0.3% |
+| loops not peeled | +0.6 +/- 0.2% |
+| the order of functions that had looked best of 32 | +0.3 +/- 0.2% |
+
+- Tried in a first race without the fresh copies, none better than today's
+  file: selects kept from becoming branches, cold blocks split off (two ways),
+  blocks at 95% and 99.9% of the counts taken as hot, functions aligned to 64
+  bytes, a copy routine with AVX registers in place of musl's.
+- **Orders of the functions:** 32 of them, read twice, agreed with themselves
+  at 0.2 and between two boxes at -0.13. The one that was first on both, bet on
+  before the count, was then level on the EPYC and 0.7 +/- 0.5% slower on a
+  13900K's slow cores. An order can be given to a Windows file (LLVM's linker
+  with `/order`, or hot sections named in order), but there is none worth giving.
+- **Learned, a trap:** where the system lays a file in memory is luck of 1% and
+  more that stays with the file while it is cached. One recipe read
+  -1.2 +/- 0.4% on one box and +0.5 +/- 0.6% on the other, same files; with a
+  fresh copy before each run -0.1 and -0.4 +/- 0.5%. Copy the program anew
+  before every run, and keep to one thread a core.
+- **Learned:** the slow cores of a 13900K are no judge of a profile. They gain
+  0.4 +/- 0.6% from it: 7% fewer instructions, but three more wrong guesses of a
+  branch a node.
+- Two builds from one commit and one profile are the same file, byte for byte,
+  and two runs of the instrumented file give the same profile.
+- Where the profile's gain lies (EPYC, ns a node, 992 -> 963): the picker's
+  `next` 13 of the 29, `evaluate` 7, the hash table's probe and store about 2,
+  `key_after` and `update_check_info` 9 between them, which `search` takes
+  over. It is inlining. By hand (eight functions
+  always inlined, own profile, two boxes, 430 rounds) the plain build gains
+  0.4 +/- 0.2% and the one with a profile loses 0.6 +/- 0.2%: left alone.
+- Verdict: rejected, all of them; the recipe of the release stays as it is.
+- To extend: instructions scheduled for one processor (`-Z tune-cpu`), which
+  needs nothing that others lack. Alder Lake: -1.2 +/- 0.4% on a 13900K's slow
+  cores, 0.0 +/- 0.3% on the EPYC. The race on Windows, both halves, and on ARM
+  is `bench/build-night`.
 
 ### Where 0.3.1's evaluation lost its speed (`speed/eval-031`)
 

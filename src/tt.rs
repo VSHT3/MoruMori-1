@@ -19,6 +19,10 @@ const AGE_MASK: u8 = 31;
 /// Added to the depth of a result that the first thread may count a ply deeper
 /// than it is (`Worker::signed`). No search is this deep, so the bit is free.
 pub const LENT: i32 = 128;
+/// Counts only: `LENT` while the second network has its turn (`f_turns`). One
+/// thread lends nothing, so the mark is free to say whose evaluation it is.
+#[cfg(feature = "tune")]
+pub static TURN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
@@ -430,6 +434,8 @@ impl TT {
     ) {
         // The mark does not count when results are compared.
         let (depth, lent) = (depth & (LENT - 1), depth & LENT);
+        #[cfg(feature = "tune")]
+        let lent = lent | TURN.load(Relaxed);
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
         let mut slot = &bucket.0[0];

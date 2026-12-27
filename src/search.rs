@@ -500,7 +500,9 @@ struct Histories {
 }
 
 #[cfg(not(feature = "console"))]
-type Corrections = [i16; CORR_TABLES * 2 * CORR_SIZE];
+type Corrections = [i16; CORR_SETS * CORR_TABLES * 2 * CORR_SIZE];
+/// Counts only: one for each network (`f_turn_own`).
+const CORR_SETS: usize = if cfg!(feature = "tune") { 2 } else { 1 };
 /// Apart from the rest: the first PSP has the room, but not in one piece.
 #[cfg(feature = "console")]
 type Corrections = Box<[i16]>;
@@ -531,6 +533,11 @@ pub struct Worker {
     pub sh: Arc<Shared>,
     /// The network to ask, chosen when a search begins.
     net: Option<&'static Network>,
+    /// `f_turns`: 1 while the second network has its turn; by how much its scores
+    /// lie above our own's; and the depth of the last search in this game.
+    turn: usize,
+    apart: i32,
+    last_depth: i32,
     hist: Box<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
@@ -1301,6 +1308,9 @@ impl Worker {
         Worker {
             id,
             net: sh.network(id),
+            turn: 0,
+            apart: 0,
+            last_depth: 0,
             sh,
             hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
@@ -1339,6 +1349,7 @@ impl Worker {
 
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
+        (self.apart, self.last_depth) = (0, 0);
         self.hist.main.fill(0);
         self.hist.pawn.fill(0);
         self.hist.capt.fill(0);
@@ -1426,6 +1437,35 @@ impl Worker {
         self.learn_cont(pt, &at.rows, bonus);
     }
 
+    /// Whether the evaluation in this entry is one this network may use.
+    #[inline(always)]
+    fn serves(&self, e: &TTEntry) -> bool {
+        e.eval != NO_SCORE && (f_turns() == 0 || f_turn_own() < 2 || e.lent == (self.turn == 1))
+    }
+
+    /// `f_turns`: which network asks in the iteration to come. Returns the score to
+    /// expect there: the last one, shifted by how far the two lie apart.
+    #[cold]
+    fn take_turn(&mut self, pos: &Position, depth: i32, score: i32) -> i32 {
+        let asks = depth >= 6
+            && match f_turns() {
+                1 => depth % 2 == 0,
+                2 => depth <= self.last_depth - 4,
+                _ => self.settled >= 3 && self.turn == 0,
+            };
+        let (Some(second), Some(own)) = (nnue::second(), self.sh.network(self.id)) else { return score };
+        if asks as usize == self.turn {
+            return score;
+        }
+        self.turn = asks as usize;
+        #[cfg(feature = "tune")]
+        crate::tt::TURN.store(if asks { crate::tt::LENT } else { 0 }, Relaxed);
+        let net = if asks { second } else { own };
+        self.net = Some(net);
+        self.nnue.reset(net, pos);
+        if score.abs() >= MATE_IN_MAX { score } else { score + if asks { self.apart } else { -self.apart } }
+    }
+
     /// Slots of the correction tables for `pos`, the position at `ply`.
     #[inline(always)]
     fn corr_slots(&self, pos: &Position, ply: usize) -> [usize; CORR_TABLES] {
@@ -1434,7 +1474,8 @@ impl Worker {
             let moves = (last + self.stack[ply + SS - n].cont) as u64;
             (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - corr_bits())) as usize
         };
-        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + (key & ((1 << corr_bits()) - 1));
+        let set = if f_turn_own() != 0 { self.turn * CORR_TABLES * 2 * CORR_SIZE } else { 0 };
+        let slot = |table: usize, key: usize| set + (table * 2 + pos.stm) * CORR_SIZE + (key & ((1 << corr_bits()) - 1));
         [
             slot(0, pos.pawn_hash as usize),
             slot(1, pos.nonpawn_hash[WHITE] as usize),
@@ -1641,7 +1682,7 @@ impl Worker {
     fn evaluate_after(&mut self, next: &Position, ply: usize) -> (i32, Option<TTEntry>) {
         let entry = self.probe(next, ply + 1);
         let raw = match entry {
-            Some(e) if e.eval != NO_SCORE => e.eval,
+            Some(e) if self.serves(&e) => e.eval,
             _ => {
                 let raw = self.evaluate(next, ply + 1);
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
@@ -1771,7 +1812,7 @@ impl Worker {
             best = -INF;
         } else {
             raw_eval = match entry {
-                Some(e) if e.eval != NO_SCORE => e.eval,
+                Some(e) if self.serves(&e) => e.eval,
                 _ => self.evaluate(pos, ply),
             };
             let correction = self.correction(pos, ply);
@@ -2070,7 +2111,7 @@ impl Worker {
             // whatever it finds with it is told to the table a ply less deep: so
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
-            let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move;
+            let borrows = self.id == 0 && e.lent && f_turns() == 0 && depth >= BORROWS && e.depth == depth - 1 && !must_move;
             if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if borrows {
                     self.borrowed += 1;
@@ -2120,7 +2161,7 @@ impl Worker {
             self.stack[s].static_eval
         } else {
             raw_eval = match entry {
-                Some(e) if e.eval != NO_SCORE => e.eval,
+                Some(e) if self.serves(&e) => e.eval,
                 _ => {
                     let raw = self.evaluate(pos, ply);
                     // Keep it at once: a node cut before its end and visited
@@ -3037,6 +3078,9 @@ impl Worker {
             }
         }
         self.net = self.sh.network(self.id);
+        self.turn = 0;
+        #[cfg(feature = "tune")]
+        crate::tt::TURN.store(0, Relaxed);
         if let Some(net) = self.net {
             self.nnue.reset(net, pos);
         }
@@ -3101,7 +3145,9 @@ impl Worker {
         for depth in 1..=max_depth {
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
-            let score = self.aspire(pos, depth, result.score, result.best);
+            let (turn, before) = (self.turn, result.score);
+            let guess = if main && f_turns() != 0 { self.take_turn(pos, depth, before) } else { before };
+            let score = self.aspire(pos, depth, guess, result.best);
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
             result.best = self.root_best;
@@ -3123,6 +3169,10 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            if turn != self.turn && score.abs().max(before.abs()) < MATE_IN_MAX {
+                let apart = if self.turn == 1 { score - before } else { before - score };
+                self.apart = (self.apart + apart.clamp(-200, 200)) / 2;
+            }
             // The first iterations know less than the search before did.
             if depth >= plan_from() {
                 self.plan = [[0; 64]; 2];
@@ -3143,6 +3193,9 @@ impl Worker {
             }
 
             if main {
+                if f_turns() != 0 && !limits.silent {
+                    println!("info string turn {} apart {}", self.turn, self.apart);
+                }
                 if !limits.silent {
                     if wanted > 1 {
                         self.print_lines(&lines);
@@ -3168,7 +3221,9 @@ impl Worker {
                     // (Both facts are in common use, the second as a count of
                     // calm iterations or the size of the last change; the
                     // range, its root and the numbers are from our own games.)
-                    let now = 1000.0 / (1.0 + (-score as f64 / 85.0).exp());
+                    // Scores of two networks are compared on the scale of our own.
+                    let own = if self.turn == 1 { score - self.apart } else { score };
+                    let now = 1000.0 / (1.0 + (-own as f64 / 85.0).exp());
                     if depth == 1 {
                         expected.fill(now);
                     }
@@ -3201,6 +3256,7 @@ impl Worker {
             }
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
+        self.last_depth = result.depth;
         result.nodes = self.nodes;
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));

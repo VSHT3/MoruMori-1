@@ -470,6 +470,14 @@ params! {
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
+    // Counts only (exp/two-by-turns): the first thread asks the network of
+    // `HelperFile` instead of its own 1: in every second iteration; 2: up to four
+    // iterations below the last search's depth; 3: where the best move has held
+    // for three iterations, one iteration of doubt between two of its own.
+    f_turns = 0, 0, 3;
+    // 0: the table's evaluations and one set of corrections serve both; 1: each
+    // network has corrections of its own; 2: and takes no evaluation of the other.
+    f_turn_own = 0, 0, 2;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
 }

@@ -156,7 +156,7 @@ impl Engine {
         // would leave the engine with the small table of `TT::new`.
         workers.clear();
         self.shared = Shared::new(1, 1);
-        let helper = self.helper.as_deref().filter(|_| threads > 1);
+        let helper = self.helper.as_deref().filter(|_| threads > 1 || crate::params::f_turns() != 0);
         if self.helper_new || helper.is_some() != self.helper_loaded {
             // SAFETY: those that held the one before, the workers and the copies
             // of `Shared`, are gone.
@@ -700,6 +700,10 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 #[cfg(feature = "tune")]
                 if let Ok(v) = value.parse::<i32>() {
                     if crate::params::set(&name, v) {
+                        if name == "f_turns" {
+                            engine.ask(engine.hash_mb, engine.threads);
+                            engine.helper_new = true;
+                        }
                         search::init_tables();
                         continue;
                     }

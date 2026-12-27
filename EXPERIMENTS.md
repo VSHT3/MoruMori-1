@@ -535,6 +535,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A network that only the root calls, for boards without queen and rook (`exp/fourth-by-root`, 2026-12-26) |  | rejected |
 | How much of an added correction a network takes in, and how long a specialist should train (2026-12-26) |  | measured |
 | Castling rights known from the first step: `pp1024g8i` (2026-12-27) | `exp/castle-rows` | open |
+| The parent's lead does not reach the finished network: `pp1024g8h`, `i` and `j` (offline, 2026-12-27) |  | measured |
 | How much of its width each specialist uses (offline, 2026-12-26) |  | measured |
 | Two networks by number of men, one last stage each (2026-12-25) | `exp/two-nets`, `net/next`, `--piece-mix` | adopted |
 | What the network misjudges with 22 to 27 men: no kind of position, and a trap in rows from games (2026-12-26) | `--piece-mix` | measured |
@@ -10407,6 +10408,47 @@ Recipe, loss, schedule.
 - Learned from the reading: a last stage of an hour teaches nearly all of a fact that the network lacked.
 - Verdict: open. 1,000 pairs at 60+0.6 decide: above zero with an LLR above zero, and it is the next network.
 - Limits: two things changed at once, the rights and the length of the parts.
+
+### The parent's lead does not reach the finished network: `pp1024g8h`, `i` and `j` (offline, 2026-12-27)
+
+- Date: 2026-12-27. Alexander's agent (NextRun); the trainings are SelfPlayInventor's and PairMind's.
+- What and why: whole trainings that change only the recipe of the parent have read +1 to +5 Elo, though the parents
+  themselves differed by one percent of the error and more. Is what a parent is ahead still there after the
+  last stage that makes a specialist of it?
+- The three runs have the same rows (8.68 billion) and the same label, but for the castling rights and their term in
+  the label, which h's halves for few men do not have. h: seed 1, parent 3,125,749 steps to the end of its rate,
+  stages of 446,535, 131,300 and 315,200 steps. i: seed 1, parent stopped at step 1,782,000 of the same curve, stages of 800,000, 235,000 and
+  565,000 steps. j: as i, with seed 2 and a slow climb of the rate over 178,000 steps. All stages from 5e-4 down.
+- Error to the look-ahead score at scale 170 on boards no network has trained on (1.2 to 3.7 million boards a line; one size
+  for each group of men), against i; margins 95% by game, the luck of a training not in them:
+
+  | Boards | j's parent | j finished | h's parent | h finished |
+  |---|---|---|---|---|
+  | 22 to 32 men | -0.88% +/- 0.28 | **+0.24% +/- 0.16** | -8.0% +/- 0.3 | +0.31% +/- 0.16 (with rights) |
+  | to 21 men, a queen | -0.41% +/- 0.48 | -0.44% +/- 0.30 | -9.7% +/- 0.4 | +0.52% +/- 0.31 |
+  | to 21 men, no queen | **-1.13% +/- 0.53** | **-0.04% +/- 0.30** | -10.6% +/- 0.5 | +0.07% +/- 0.33 |
+
+- **Where j's parent was ahead, nothing is left of it; h's parent was eight to eleven percent ahead, for it had ended its
+  rate, and nothing is left of that either.** Nine finished specialists of three kinds stand within one percent of their own kind.
+- **Another start is no better partner at this length.** How far the answers of two finished networks lie apart, in
+  percent of the error, and what their mean takes off i's error:
+
+  | Pair, seeds | 22 to 32 men | a queen | no queen |
+  |---|---|---|---|
+  | i and h (1, 1) | 14.0; -2.53% | 17.5; -3.12% | 18.6; -4.10% |
+  | i and j (1, 2) | 14.0; -2.56% | 17.0; -3.53% | 19.1; -4.29% |
+
+  In short trainings the pair with two starts had won nearly twice as much ("Forks of one run").
+- Reading: a parent stopped at that point still learns at about four tenths of its highest rate. Its lead may be the
+  state of a moment that any further training takes away, and not something the last stage destroys. The two
+  are not told apart here.
+- What follows: a change that acts in the parent alone (its seed, its rate, halves joined half way, its length) is read after the
+  last stage or not at all. What can be tried in a last stage is tried there: 0.5 to 2 hours in place of 8.
+- Verdict: a measurement. The whole training after `pp1024g8j` was put off because of it: its parts together had a
+  forecast of +1.
+- Limits: two pairs of parents, no games. h differs from i in more than its length.
+- To extend: two finished parents a known distance apart, each through its last stage at 5e-4 and at a quarter of
+  that; it trains tonight.
 
 ### How much of its width each specialist uses (offline, 2026-12-26)
 

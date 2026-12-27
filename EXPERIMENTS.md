@@ -5368,14 +5368,16 @@ in 0.3.3 are rejected.
 - The first, matched for depth and for the distance from alpha, both sizes together (62,986 cases): right less wrong turns for
   1,000 cases +2.0 +/- 0.7 more than where the bound came from a search, +1.5 +/- 0.9 more than where there was none.
   The margins treat every case as drawn by itself, so they are somewhat narrow.
-- Price of the first: instructions a node -0.41% at 100,000 nodes and +0.11% at 400,000 (32 boards). Bench 1085648 with it on.
+- Price of the first: instructions a node -0.41% at 100,000 nodes and +0.11% at 400,000 (32 boards). Bench 1085648 with it on. All these
+  counts are of this form. On `bench/tilts` it has since been given a counterweight (`f44f592`): what it adds to the late looks on average is taken back at
+  every number of plies left (bench 1096344 with it on).
 - Learned: the history of a capture is right at the second gate too, in both directions. The early lesson is confirmed by 85 and 84% of
   the second looks, and waiting for them turns next to nothing. After 78 of the 300 smaller searches the first was not
   clear of its comparisons; whole, it is.
 - What it does not say: strength. Six cases in 1,000 nodes are few. Forecast, a guess written before any game: +0.4 (-1.5 to +2.5)
   Elo at 100,000 nodes, +0.6 (-1.5 to +3) at 1,600,000.
-- `f_v_graded` weighs the same bound by distance and depth. As both stand today, `f_pat_no_vote` does nothing with it on (the same
-  tree), so in one draw the two are rivals.
+- `f_v_graded` weighs the same bound by distance and depth. As first written, `f_pat_no_vote` did nothing with it on (the same
+  tree); since `7dbb17b` it has its say there too, and both can be in one draw.
 - Verdict: open for the first, which is to ride behind its switch in the long match on `bench/tilts`. The second and
   the third are rejected before games; they were played by the counting build only and never became switches.
 - Code: `f_pat_no_vote` (off) on `riders/packages` and `bench/tilts`, with the test `standing_pat_is_told_from_a_search`.
@@ -5446,7 +5448,8 @@ in 0.3.3 are rejected.
   | fourteen `f_h_*` for helper threads | **not to be used before it is settled where they come from** |
 
 - Learned: no forgotten treasure. `f_d3_hard_won` and `f_d3_late_guest` deserve a look, `f_u4_corr_even` is a distant third. A guess for
-  each: +0.5 Elo (-2 to +3), for the 39 rules of their kind in the first night scattered no more than chance.
+  each: +0.5 Elo (-2 to +3), for the 39 rules of their kind in the first night scattered no more than chance. `f_d3_hard_won` was written anew for
+  today's search the same evening (`9ef6ab8` on `bench/tilts`, off) and is to ride in the long match.
 - Before one of the `f_d3_*` is taken up: `src/params.rs` notes a like idea beside five of the seven, all but `f_d3_hard_won` and
   `f_d3_after_late`. Look at that first.
 - The rules of the rounds were read in long searches already (20+0.2 is some 400,000 to 500,000 nodes a move). A rule worth +5 there is hardly

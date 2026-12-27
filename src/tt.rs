@@ -64,6 +64,8 @@ pub unsafe fn mark_huge(p: *mut u8, bytes: usize) {
         madvise(p.cast(), bytes, HUGEPAGE);
     }
 }
+#[cfg(not(target_os = "linux"))]
+unsafe fn mark_huge(_: *mut u8, _: usize) {}
 
 /// Memory full of zeros, or null if the system has no room for it. On Linux
 /// what is aligned to a huge page is marked for them before its first touch,
@@ -111,29 +113,46 @@ fn pages(memory: *mut u8, bytes: usize, part: usize, parts: usize) -> impl Itera
     (part * HUGE..bytes).step_by(parts * HUGE).map(move |at| (memory.wrapping_add(at), HUGE.min(bytes - at)))
 }
 
+/// So much of a table each hand makes at a time.
+const MOUTHFUL: usize = 16 << 20;
+/// How many milliseconds a table waits for huge pages, beside 250 for every
+/// gigabyte of a hand: where they are at hand, it takes about as long.
+const PATIENCE: usize = 2000;
+
 /// `zeroed` for a large table: one thread would take long over hundreds of
 /// gigabytes. The crew's threads touch its pages first, each the
 /// next in turn, so that the table lies spread over all their places.
+///
+/// Where the free memory lies in small pieces, as after days of work or beside
+/// a large file cache, Linux clears the room for every huge page that it is
+/// asked for: 4 GB took 30 seconds, and an app may give up on us. So after a
+/// while the rest is taken as it comes. (Set to `always`, the system still gives
+/// the huge pages it has: as many of those 4 GB, in 2 seconds.)
 ///
 /// # Safety
 /// As for `std::alloc::alloc`: `layout` must not be empty.
 unsafe fn zeroed_by(crew: &Crew, layout: std::alloc::Layout) -> *mut u8 {
     let (bytes, parts) = (layout.size(), hands(crew, layout.size()));
+    let huge = cfg!(target_os = "linux") && layout.align() >= HUGE;
     // Windows hands out zeros, page by page when they are first asked for.
     // Elsewhere the standard library writes them, for memory aligned like ours.
     let lazy = cfg!(windows);
-    if parts == 1 || lazy && crew.places() == 0 {
+    if parts == 1 && !huge || lazy && crew.places() == 0 {
         return unsafe { zeroed(layout) };
     }
     unsafe {
         let p = if lazy { std::alloc::alloc_zeroed(layout) } else { std::alloc::alloc(layout) };
-        if !p.is_null() {
-            #[cfg(target_os = "linux")]
-            if layout.align() >= HUGE {
-                mark_huge(p, bytes);
+        if p.is_null() {
+            return p;
+        }
+        crew.interleave(p, bytes);
+        let start = crate::search::Instant::now();
+        for from in (0..bytes).step_by(parts * MOUTHFUL) {
+            let (memory, bytes) = (p.add(from), (bytes - from).min(parts * MOUTHFUL));
+            if huge && start.elapsed().as_millis() as usize <= PATIENCE + (from / parts >> 22) {
+                mark_huge(memory, bytes);
             }
-            crew.interleave(p, bytes);
-            let memory = std::sync::atomic::AtomicPtr::new(p);
+            let memory = std::sync::atomic::AtomicPtr::new(memory);
             crew.share(parts, |part| {
                 for (page, len) in pages(memory.load(Relaxed), bytes, part, parts) {
                     std::ptr::write_bytes(page, 0, len);

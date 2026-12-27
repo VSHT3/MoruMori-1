@@ -12,7 +12,8 @@ random.Random(27).shuffle(seats)
 
 def play(seat):
     fen, moves, side = seat
-    p = subprocess.Popen(["nice", "-n", "10", engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    p = subprocess.Popen(["nice", "-n", "10", engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
+                         env=dict(os.environ, PASSES=f"{out}.p{seats.index(seat)}"))
     say = lambda l: (p.stdin.write(l + "\n"), p.stdin.flush())
     say(f"setoption name Hash value {hash_mb}")
     say("ucinewgame")

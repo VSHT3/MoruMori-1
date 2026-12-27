@@ -487,7 +487,8 @@ params! {
     // With ten plies left and more the evaluation after a late move counts three times as much
     // for its depth, by at most a ply. Counted in searches of 6 million nodes, such a look was
     // wrong in 4 of 2036 cases where that evaluation lay 150 and more below alpha, in 307 of
-    // 5344 where it lay at most 60 below. (Like idea: Coda, Incipit.)
+    // 5344 where it lay at most 60 below. The turning point, 200 below alpha, leaves the depth of late
+    // looks as it was on average. (Like idea: Coda, Incipit.)
     f_p4_after = 0, 0, 1;
     // Half a ply that rounding takes from a look, or gives to it, goes on to the position after the
     // move and counts for the looks below it: a line of ten looks is then as deep as their sum

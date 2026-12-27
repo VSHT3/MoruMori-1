@@ -2060,12 +2060,9 @@ impl Worker {
             // whatever it finds with it is told to the table a ply less deep: so
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
-            // A steady answer, given three times and each time from deeper, lacks one ply: it is
-            // asked again when it lacks two.
-            let steady = f_k6_steady() != 0 && depth >= 6 && e.depth == depth - 1 && e.times >= 2 && !must_move;
             let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move;
-            if !pv_node && (e.depth >= depth || borrows || steady) && pos.halfmove < 90 && e.settles(alpha, beta) {
-                if borrows && !steady {
+            if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
+                if borrows {
                     self.borrowed += 1;
                 }
                 // The opponent's quiet move that allowed the cut was a poor

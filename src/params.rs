@@ -475,11 +475,6 @@ params! {
     // the judge. "Harm": answers spoiled less answers mended for a million nodes saved; at
     // other nodes with six plies left and more a ply less costs 223 and 160, by size.
     //
-    // The table remembers how often in a row deeper searches of a node gave the same answer.
-    // From six plies on an answer given three times that lacks one ply is taken, and asked
-    // again when it lacks two. Harm 58 [22, 129] and 22 [3, 56]; a tenth of the nodes.
-    // (Like idea: Coda, Cinder, Ethereal, PlentyChess.)
-    f_k6_steady = 0, 0, 1;
     // Of two results of one position the one two plies deeper and more stays in the table,
     // whatever each of them says, but at most fifteen times running: what cannot answer
     // must not keep the answers out for ever. The newer best move goes to it all the same.
@@ -497,6 +492,7 @@ params! {
     // 8 and 16% of all nodes ask what the last search knew and the first, shallow iterations
     // of this one have written over.
     f_k6_last_search = 0, 0, 1;
+    // The table remembers how often in a row deeper searches of a node gave the same answer.
     // From twelve plies on late moves of a node that has failed low four times running lose
     // half a ply. A ply less changes 46 and 28 answers for a million nodes there, 344 and
     // 183 where it has failed low once or twice.

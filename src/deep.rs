@@ -46,6 +46,11 @@ struct NodeRec {
 #[derive(Clone, Copy)]
 struct P {
     pv: bool,
+    /// The depth and the bound the parent asked with, whether a cut was expected, and whether this is the test of the hash move.
+    asked: i32,
+    beta: i32,
+    cut_node: bool,
+    inner: bool,
     /// What shortened the node: 1 a calm lead, 2 no hash move, 4 the hash move's test.
     short: u8,
     start: u64,
@@ -62,6 +67,10 @@ struct P {
 }
 const NO_P: P = P {
     pv: false,
+    asked: 0,
+    beta: 0,
+    cut_node: false,
+    inner: false,
     short: 0,
     start: 0,
     first: 0,
@@ -109,6 +118,18 @@ pub struct Lab {
     /// Shortened nodes: one in so many at 4-5, 6-7, 8-9, 10-12, 13+ plies asked.
     srate: [u64; 5],
     pend: Vec<Pend>,
+    /// The way up: one in so many shortened nodes followed to the nearest ancestor of ten plies and more.
+    reach: u64,
+    roads: Vec<Road>,
+}
+/// What the ancestor at `ply` said in a copy, until it has answered here.
+struct Road {
+    ply: usize,
+    id: u64,
+    from: u64,
+    copy: Vec<i64>,
+    turned: i32,
+    text: String,
 }
 /// A shortened node on the way, drawn by lot.
 struct Pend {
@@ -121,6 +142,7 @@ struct Pend {
     text: String,
     turned: bool,
     cutoffs: i32,
+    road: u64,
 }
 /// The ply whose return ends this copy, and its pipe and first node.
 static mut ENDS: (i32, i32, u64) = (-1, -1, 0);
@@ -255,6 +277,12 @@ pub struct Case<'a> {
     pub below: i32,
 }
 
+/// The nearest ancestor of ten plies and more, if it is off the main line.
+fn far_up(l: &Lab, ply: usize) -> Option<usize> {
+    let q = (1..ply).rev().find(|&k| !l.p[k].inner && l.p[k].asked >= 10)?;
+    (!l.p[q].pv).then_some(q)
+}
+
 impl Worker {
     pub(super) fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
         if !on() || depth <= 0 {
@@ -271,7 +299,7 @@ impl Worker {
         let key = pos.hash;
         let deep = depth >= 4 && !inner;
         let rec = if deep { lab().nodes.get(&key).copied().unwrap_or_default() } else { NodeRec::default() };
-        lab().p[ply] = P { pv: beta - alpha > 1, start: self.nodes, rec, ..NO_P };
+        lab().p[ply] = P { pv: beta - alpha > 1, asked: depth, beta, cut_node, inner, start: self.nodes, rec, ..NO_P };
         let below = self.stack[s + 1].cutoffs;
         let score = self.search_in(pos, alpha, beta, depth, ply, cut_node);
         // A copy made below this node comes back here too: it counts nothing.
@@ -302,6 +330,9 @@ impl Worker {
             if !self.stopped {
                 let high = score >= beta;
                 let nodes = self.nodes - x.from;
+                if x.road != 0 && let Some(r) = l.roads.iter_mut().find(|r| r.id == x.road) {
+                    r.turned = if x.whole[2] != 0 { -1 } else { ((x.whole[0] >= 0) as i32 - high as i32).rem_euclid(3) };
+                }
                 // The judge, four plies deeper and not shortened, where two of the answers differ.
                 let mut judge = Vec::new();
                 if x.turned || (x.whole[0] >= 0) != high && x.whole[2] == 0 {
@@ -326,6 +357,36 @@ impl Worker {
                 }
                 x.text.push('\n');
                 l.text += &x.text;
+            }
+        }
+        // The ancestors that copies have asked about.
+        if l.roads.iter().any(|r| r.ply >= ply) {
+            let all = std::mem::take(&mut l.roads);
+            let mut judge: Option<Vec<i64>> = None;
+            for r in all {
+                if r.ply < ply {
+                    l.roads.push(r);
+                } else if r.ply == ply && !self.stopped {
+                    let _ = write!(l.text, "{} {} | {} {} {} | {} {} |", r.text, r.turned, r.copy[0], r.copy[1], r.copy[2], far(score - beta), self.nodes - r.from);
+                    if (r.copy[0] >= 0) != (score >= beta) && r.copy[2] == 0 {
+                        if judge.is_none() {
+                            judge = Some(match split() {
+                                Err(fd) => {
+                                    let from = self.nodes;
+                                    self.node_limit = from + 10 * l.cap;
+                                    self.stack[s + 1].cutoffs = below;
+                                    let v = self.search_in(pos, beta - 1, beta, depth + 4, ply, cut_node);
+                                    tell(fd, &[far(v - beta) as i64, (self.nodes - from) as i64, self.stopped as i64]);
+                                }
+                                Ok(x) => x,
+                            });
+                        }
+                        for v in judge.as_ref().unwrap() {
+                            let _ = write!(l.text, " {v}");
+                        }
+                    }
+                    l.text.push('\n');
+                }
             }
         }
         // A node that was shortened and then failed low, by lot searched again whole; and four plies deeper.
@@ -436,7 +497,23 @@ impl Worker {
             }
             Ok(x) => x,
         };
-        l.pend.push(Pend { ply, from: self.nodes, beta, asked, cut_node, whole, text, turned: false, cutoffs: self.stack[ply + SS + 1].cutoffs });
+        let mut road = 0;
+        if asked < 10 && draw(l.reach) && let Some(q) = far_up(l, ply) {
+            match split() {
+                Err(fd) => {
+                    self.node_limit = self.nodes + 2 * l.cap;
+                    unsafe { ENDS = (q as i32, fd, self.nodes) };
+                    return true;
+                }
+                Ok(copy) => {
+                    l.id += 1;
+                    road = l.id;
+                    let text = format!("Q {} {asked} {} {} {} {}", l.srate[band] * l.reach, l.p[q].asked, ply - q, whole[1], cut_node as i32);
+                    l.roads.push(Road { ply: q, id: road, from: self.nodes, copy, turned: -2, text });
+                }
+            }
+        }
+        l.pend.push(Pend { ply, from: self.nodes, beta, asked, cut_node, whole, text, turned: false, cutoffs: self.stack[ply + SS + 1].cutoffs, road });
         false
     }
 
@@ -478,6 +555,21 @@ impl Worker {
                     if !l.root_moves.contains(&mv) {
                         l.root_moves.push(mv);
                     }
+                }
+            }
+        }
+        if asked < 10 && l.reach > 0 && said[2] == 0 && (turned || draw(l.reach)) && let Some(q) = far_up(l, ply) {
+            match split() {
+                Err(fd) => {
+                    self.node_limit = self.nodes + 2 * cap;
+                    unsafe { ENDS = (q as i32, fd, self.nodes) };
+                    return Some(again(self));
+                }
+                Ok(copy) => {
+                    l.id += 1;
+                    let band = match asked { ..=5 => 0, 6..=7 => 1, _ => 2 };
+                    let text = format!("R {} {asked} {} {} {} {}", l.srate[band] * if turned { 1 } else { l.reach }, l.p[q].asked, ply - q, said[1], cut_node as i32);
+                    l.roads.push(Road { ply: q, id: l.id, from: self.nodes, copy, turned: turned as i32, text });
                 }
             }
         }
@@ -770,7 +862,7 @@ impl Worker {
     }
 }
 
-/// deep FILE FROM TO STEP NODES HASH WARM RATES CONTROL OTHERS JUDGE KEEP PUT BROKEN SHORTENED
+/// deep FILE FROM TO STEP NODES HASH WARM RATES CONTROL OTHERS JUDGE KEEP PUT BROKEN SHORTENED REACH
 /// FILE: a name and the boards of one side in a row, tab apart. RATES: one case in so many at 8-9, 10-12, 13+ plies.
 /// CONTROL: one empty look in so many goes on to the root (0: none). OTHERS: one empty look in so many gets the other looks.
 /// JUDGE: 0 none, else the board's judge has so many times the nodes.
@@ -809,6 +901,8 @@ pub fn run(a: &[String]) {
                 [v[0], v[1], v[2], v[3], v[4]]
             }),
             pend: Vec::new(),
+            reach: a.get(15).map_or(0, |x| x.parse().unwrap()),
+            roads: Vec::new(),
         }));
     }
     let _ = lab().on;
@@ -827,18 +921,20 @@ pub fn run(a: &[String]) {
             l.events = [0; 3];
             l.root_moves.clear();
             // The tables of the counter are carried through the warm searches too.
-            let (rate, srate) = (l.rate, l.srate);
+            let (rate, srate, reach) = (l.rate, l.srate, l.reach);
             if k < warm {
                 l.rate = [0; 3];
                 l.srate = [0; 5];
+                l.reach = 0;
             }
             l.guess = 0;
             unsafe { ON = true };
             let r = engine.go_sync(Limits { nodes: Some(nodes), silent: true, ..Limits::default() });
             unsafe { ON = false };
-            (l.rate, l.srate) = (rate, srate);
+            (l.rate, l.srate, l.reach) = (rate, srate, reach);
             l.open.clear();
             l.pend.clear();
+            l.roads.clear();
             if k < warm {
                 l.text.clear();
                 l.head = false;

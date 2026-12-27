@@ -3173,17 +3173,22 @@ none is left there under its old name.
   little would take about 20,000 pairs.
 - **The second network, against the doubts:** ahead in 19 of 20 chains, in both halves of the chains and of the run. As the
   better network it explains at most about 1 Elo: `mm-h-queens` over `mm-g-queens` was +1.7 +/- 4.9 in 4,000 games,
-  and half of the threads ask it. Not measured: a long clock, the network of 0.3.3, two or eight threads.
+  and half of the threads ask it. Not measured: two or eight threads.
+- **The same at 60+0.6 over 0.3.3** (`ff5e497` on both sides with the network of 0.3.3, `mm-i-rights` for the helpers of one;
+  run 52059775164 in the fork, four threads, real clock, Hash 256, book v5): **+4.3 +/- 6.1**, 2,000 games, 414 wins, 389
+  losses, 1,197 draws, Ptnml [0, 149, 677, 174, 0], LLR 0.96 of [0, 10], no time losses, at 0.980 +/- 0.002 of the speed, which is
+  in the result. By the lines set before the first game: only the mean is above 0. It fits the +9.4 of the short clock,
+  which had other networks, and also nothing at all.
 - Learned:
   - **Fewer nodes to a depth is no Elo.** Counted before the games, `bar` saved four threads 16% of the nodes to the same
     depth, more than any other rule, and is the worst of them. `dive` saved 6%, `draw` 5%, `wish` 5%: none gains.
   - The forecasts for the ten rules `f_t6_*` and `f_t7_*`, +0.5 to +3 each, add up to +12.5. In the games, with the speed
     charged, the ten add up to -20 +/- 10. We cannot tell such rules apart by thinking or by counting nodes.
   - What helped was threads that differ, not threads that agree more. One finding, not yet a rule.
-- Verdict: the second network open: **+9.4 +/- 3.1** with four threads at 10+0.1. **It is not in 0.3.3.** It is being tested at
-  60+0.6 over 0.3.3, with the network of 0.3.3 on both sides and `mm-i-rights` for the helpers of one (`exp/helper-net`, 2,000
-  games on the real clock). Lines, set before the first game: lower end above 0, it goes into 0.3.4; only the mean above
-  0, more games; below 0, closed for the long clock. Of the rules `bar` is rejected and deleted; `voices` open, not worth five
+- Verdict: the second network open: **+9.4 +/- 3.1** with four threads at 10+0.1. **It is not in 0.3.3.** At 60+0.6
+  +4.3 +/- 6.1, which decides nothing. One more match does: 2,000 pairs at 60+0.6 on the network of 0.3.4, with a
+  network of another training run and another seed (run j) for the helpers, whose errors should differ more. It is read alone:
+  lower end above 0, it goes in; otherwise closed. There is no third. Of the rules `bar` is rejected and deleted; `voices` open, not worth five
   nights; `told` and `vouch` stay in 0.3.3, with the smaller estimate of the record above; the others rejected.
 - Like ideas elsewhere: Triumviratus has helper threads that evaluate differently over one table. Those of the rules stand
   beside their switches.

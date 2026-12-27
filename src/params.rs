@@ -474,6 +474,12 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // The opponent's first eight replies on the main line get their ply back at plies 3, 5
+    // and 7 too, not only at ply 1. Where the root chose wrongly, the move played had been
+    // scored too high by 6.4, 3.5 and 2.6 points of winning chance at 20,000, 100,000 and
+    // 1 million nodes, the better one too low by 0.8, 1.7 and 1.7 (240 positions). 654
+    // positions at 1 million nodes show no gain beyond a harmless change (+0.03 +/- 0.13).
+    f_d7_doubt = 0, 0, 1;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

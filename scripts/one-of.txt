@@ -1,0 +1,3 @@
+# Questions with more than two answers for scripts/factorial.py: at most one switch of a line is on.
+f_w6_half f_w6_deep
+f_k6_deeper f_k6_last_search

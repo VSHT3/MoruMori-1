@@ -54,6 +54,12 @@ switches play costs next to nothing (400 in 11,600 pairs: 1.8% wider errors), so
 dropping some during a run gains the others nothing. But the more play, the more
 are on in every build: the worths are then those in a larger company.
 
+A question with more than two answers (one constant with a new number and half the
+way there) is a line of names in scripts/one-of.txt: at most one of them is on,
+and the two sides get two different answers, each pair of answers as often as the
+others. Each answer against none of them is then known 0.71 times as exactly as a
+switch.
+
 A switch may leave others without effect where it is on (--silences): there
 those count as off, and a set takes either it or them, whichever is worth more.
 Where that has been mended since, a third part names a switch that only the
@@ -142,8 +148,12 @@ class Pairs(spsa.Tuner):
         rng = random.Random(f"{self.args.seed}:{k}")
         plus, minus = zip(*((0, 0) if n in self.args.out else rng.choice(((1, 0), (0, 1))) if rng.random() < self.args.flip
                             else (int(n in self.args.on),) * 2 for n in self.names))
-        return {"k": k, "opening": rng.randrange(self.book_lines) + 1,
-                "plus": dict(zip(self.names, plus)), "minus": dict(zip(self.names, minus))}
+        plus, minus = dict(zip(self.names, plus)), dict(zip(self.names, minus))
+        for group in self.args.one_of:
+            two = rng.sample([None, *group], 2) if rng.random() < self.args.flip else [next((n for n in group if n in self.args.on), None)] * 2
+            for side, answer in zip((plus, minus), two):
+                side.update((n, int(n == answer)) for n in group)
+        return {"k": k, "opening": rng.randrange(self.book_lines) + 1, "plus": plus, "minus": minus}
 
     def apply(self, point, wins, losses, draws, odd):
         # Nodes and seconds of both sides, over both games.
@@ -161,6 +171,13 @@ class Pairs(spsa.Tuner):
                 print("warning: " + line, file=sys.stderr, flush=True)
             if self.done % 50 == 0:
                 print(f"{self.done} pairs", flush=True)
+
+
+def questions(names, out):
+    """The questions with more than two answers among the switches in play (scripts/one-of.txt, a line of names for each)."""
+    file = Path(__file__).resolve().parent / "one-of.txt"
+    groups = [[n for n in line.split("#")[0].replace(",", " ").split() if n in names and n not in out] for line in open(file)] if file.exists() else []
+    return [group for group in groups if len(group) > 1]
 
 
 def one_cpu_a_core(cpus):
@@ -192,8 +209,9 @@ def run(a):
     cpus = spsa.parse_cpus(a.cpus)
     cpus = one_cpu_a_core(cpus) if a.real_clock else cpus or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
+    args.one_of = questions(names, out_of_play)
     out = open(a.out, "x")
-    out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, hash=a.hash,
+    out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, one_of=args.one_of, tc=a.tc, node_time=a.node_time, hash=a.hash,
                               book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
     out.flush()
     print(f"{len(names) - len(out_of_play)} switches around {len(on)} that are on, {a.tc} "
@@ -499,7 +517,8 @@ def read(sources, fixed=(), two_books=False):
         q = head["flip"]
         # What is no switch there.
         there = {n: int(any(n in group and since in place for group, since in fixed)) for n in names if n not in place}
-        company = tuple(there[n] if n in there else 0 if n in head["out_of_play"] else q / 2 + (1 - q) * (n in head["on"]) for n in names)
+        answers = {n: len(group) + 1 for group in head.get("one_of", []) for n in group}
+        company = tuple(there[n] if n in there else 0 if n in head["out_of_play"] else q / answers.get(n, 2) + (1 - q) * (n in head["on"]) for n in names)
         for line in text[1:]:
             k, opening, plus, minus, *rest = json.loads(line)
             plus, minus = ("".join(bits[place[n]] if n in place else str(there[n]) for n in names) for bits in (plus, minus))

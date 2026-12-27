@@ -1937,6 +1937,14 @@ impl Worker {
         println!("J {name} {depth} {beta} {} {} {} {} {}", a[0], a[1], b[0], b[1], j[0]);
     }
 
+    /// `judge` from inside the loop over the moves, after the move `next` was made.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn judge_late(&mut self, pos: &Position, _next: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) {
+        self.judge("f_s7_late_back", 0, pos, alpha, beta, depth, ply, cut_node, true);
+    }
+
     /// Whether the side to move may be in a squeeze, where every move spoils
     /// the position and only passing would hold it. It then has one piece
     /// beside its pawns, no pawn that could mark time, and few moves in all;
@@ -2265,10 +2273,10 @@ impl Worker {
                 && beta > -MATE_IN_MAX
             {
                 let borrowed_lead = depth >= 9 && raw_eval < beta && !self.judging;
-                if borrowed_lead {
+                if borrowed_lead && false {
                     let n = crate::tally::add(0, 1);
                     let every = crate::tally::EVERY[0];
-                    if every != 0 && n % every == every / 2 {
+                    if every == u64::MAX && n % every == every / 2 {
                         self.judge("f_t3_null_raw", 1, pos, alpha, beta, depth, ply, cut_node, false);
                     }
                 }
@@ -2291,7 +2299,6 @@ impl Worker {
                 let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
                 if outer {
                     self.within = false;
-                    crate::tally::add(1, self.nodes - nodes_then);
                 }
                 self.null_floor = floor;
                 self.keys.pop();
@@ -2529,6 +2536,7 @@ impl Worker {
 
         self.keys.push(pos.hash);
         let mut differs = false;
+        let mut given = false;
         while let Some(mv) = picker.next(pos, self, Some(at)) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
@@ -2774,13 +2782,22 @@ impl Worker {
                 if quiet && !threat.is_none() && !next.in_check() && !meets(pos, mv, threat) {
                     spared += eff_threat();
                 }
-                if f_s7_late_back() != 0 && quiet && !in_check && !next.in_check() {
+                if (f_s7_late_back() != 0 || !self.judging && !pv_node && !testing) && quiet && !in_check && !next.in_check() {
                     let safe = at.danger.threatened == 0 || at.danger.stake(pt, mv.from(), mv.to()) > 0;
-                    if safe && stands != -INF && stands >= alpha - 40 && pos.see_ge(mv, 0) {
-                        spared -= PLY / 2;
-                    }
-                    if depth <= 8 && !refuter.is_none() && hist > -4000 && meets(pos, mv, refuter) {
-                        spared -= PLY / 2;
+                    let near = safe && stands != -INF && stands >= alpha - 40 && pos.see_ge(mv, 0);
+                    let meets = depth <= 8 && !refuter.is_none() && hist > -4000 && meets(pos, mv, refuter);
+                    if f_s7_late_back() != 0 {
+                        spared -= PLY / 2 * (near as i32 + meets as i32);
+                    } else {
+                        crate::tally::add(0, near as u64);
+                        crate::tally::add(7, meets as u64);
+                        if (near || meets) && !std::mem::replace(&mut given, true) {
+                            let n = crate::tally::add(1, 1);
+                            let every = crate::tally::EVERY[0];
+                            if every != 0 && n % every == every / 2 {
+                                self.judge_late(pos, &next, alpha, beta, depth, ply, cut_node);
+                            }
+                        }
                     }
                 }
                 // No cutoff ever touched it after these last two moves: a zero
@@ -2895,8 +2912,7 @@ impl Worker {
                 }
             }
             if mv != best_move {
-                if f_s7_late_back() != 0
-                    && tried == 1
+                if tried == 1
                     && let Some(e) = self.probe(&next, ply + 1)
                     && e.bound & BOUND_LOWER != 0
                     && next.is_pseudo_legal(e.mv)

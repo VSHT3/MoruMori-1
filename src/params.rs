@@ -1149,6 +1149,11 @@ params! {
     // time, and three times the nodes changed the move in 2 of 134.
     // (Like idea: Alexandria, Reckless, Quanticade, Hobbes, Pawnocchio, Starzix.)
     f_r3_still = 0, 0, 1;
+    // Clock: with an increment a move's target stays below a third of its hard stop.
+    // Late in a game the two lie closer in a third of the searches at 60+0.6, and a
+    // hard move may take no longer than an easy one; so the clock then settles at some
+    // five increments, not at two and a half. (RandomMind)
+    f_r3_purse = 0, 0, 1;
     // ----- A search that adjusts itself (night four, `tide.rs`) -----
     // Counted in 48 games of our own (200,000 nodes a move, root score below 150;
     // some 310,000 decisions), each judged by a search of 2,000 nodes or more with a hash

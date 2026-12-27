@@ -6,7 +6,7 @@
 # `scripts/gha_match.py combine RUN_ID` adds the shards up. Start it with
 # `scripts/gha_match.py dispatch` (docs/testing.md).
 name: Match
-run-name: "match ${{ inputs.name }}: ${{ inputs.new_ref }} vs ${{ inputs.base_ref }}${{ inputs.book != 'MoruMori-v4' && format(' book {0}', inputs.book) || '' }} ${{ inputs.tc }}${{ inputs.variant != 'standard' && format(' {0}', inputs.variant) || '' }}${{ inputs.threads != '1' && format(' {0}T', inputs.threads) || '' }}${{ inputs.clock == 'real' && ' real' || '' }} ${{ inputs.shards }}x${{ inputs.pairs }}"
+run-name: "match ${{ inputs.name }}: ${{ inputs.new_ref }} vs ${{ inputs.base_ref }}${{ inputs.book != 'MoruMori-v4' && format(' book {0}', inputs.book) || '' }} ${{ inputs.tc }}${{ inputs.variant != 'standard' && format(' {0}', inputs.variant) || '' }}${{ inputs.base_threads != '' && inputs.base_threads != inputs.threads && format(' {0}v{1}T', inputs.threads, inputs.base_threads) || inputs.threads != '1' && format(' {0}T', inputs.threads) || '' }}${{ inputs.clock == 'real' && ' real' || '' }} ${{ inputs.shards }}x${{ inputs.pairs }}"
 on:
   workflow_dispatch:
     inputs:
@@ -62,6 +62,10 @@ on:
         description: Search threads of each side; games at a time = CPUs / threads, under the real clock cores / threads
         required: false
         default: "1"
+      base_threads:
+        description: Search threads of the baseline, if other than the candidate's (what do more cores give?)
+        required: false
+        default: ""
       clock:
         description: "node, or real: the wall clock, no NodeTime, nothing else running beside the games"
         type: choice
@@ -115,6 +119,7 @@ jobs:
           NEW_BENCH: ${{ inputs.new_bench }}
           BASE_BENCH: ${{ inputs.base_bench }}
           THREADS: ${{ inputs.threads }}
+          BASE_THREADS: ${{ inputs.base_threads || inputs.threads }}
           CLOCK: ${{ inputs.clock }}
           EQUAL_NODES: ${{ inputs.equal_nodes }}
           VARIANT: ${{ inputs.variant }}
@@ -126,7 +131,9 @@ jobs:
           [[ $PAIRS =~ ^[1-9][0-9]*$ ]] || { echo "pairs must be a positive integer"; exit 1; }
           [[ $HASH_MB =~ ^[1-9][0-9]*$ ]] || { echo "hash must be a positive integer"; exit 1; }
           [[ $NEW_BENCH =~ ^[0-9]+$ && $BASE_BENCH =~ ^[0-9]+$ ]] || { echo "benches must be node counts"; exit 1; }
-          [[ $THREADS =~ ^[1-9][0-9]*$ && $THREADS -le 512 ]] || { echo "threads must be 1..512"; exit 1; }
+          for n in "$THREADS" "$BASE_THREADS"; do
+            [[ $n =~ ^[1-9][0-9]*$ && $n -le 512 ]] || { echo "threads must be 1..512: $n"; exit 1; }
+          done
           [[ $CLOCK == node || $CLOCK == real ]] || { echo "clock must be node or real"; exit 1; }
           [[ $CLOCK == node || $EQUAL_NODES != true ]] || { echo "equal_nodes needs the node clock"; exit 1; }
           [[ $VARIANT == standard || $VARIANT == fischerandom ]] || { echo "variant must be standard or fischerandom"; exit 1; }
@@ -168,6 +175,7 @@ jobs:
       NEW_BENCH: ${{ inputs.new_bench }}
       BASE_BENCH: ${{ inputs.base_bench }}
       THREADS: ${{ inputs.threads }}
+      BASE_THREADS: ${{ inputs.base_threads || inputs.threads }}
       CLOCK: ${{ inputs.clock }}
       VARIANT: ${{ inputs.variant }}
       BOOK: ${{ inputs.variant == 'fischerandom' && inputs.book == 'MoruMori-v4' && 'MoruMori-frc-v1' || inputs.book }}
@@ -204,7 +212,7 @@ jobs:
           # threads of one core would take time from each other.
           CPUS=$(nproc)
           [[ $CLOCK == node ]] || CPUS=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l)
-          GAMES_AT_ONCE=$(( CPUS / THREADS ))
+          GAMES_AT_ONCE=$(( CPUS / (THREADS > BASE_THREADS ? THREADS : BASE_THREADS) ))
           echo "GAMES_AT_ONCE=$(( GAMES_AT_ONCE > 0 ? GAMES_AT_ONCE : 1 ))" >> "$GITHUB_ENV"
           echo "$CPU, $(nproc) CPUs"; free -m; rustc -V; cargo -V
           mkdir -p "$OUT"
@@ -272,11 +280,13 @@ jobs:
         # gets that times how fast it is beside the baseline in whole games,
         # with this match's load and hash: a minute and a half.
         run: |
+          # The rate is that of one thread; two thread counts are no two speeds.
+          SAME=$(( THREADS == BASE_THREADS ? THREADS : 1 ))
           case $RATE in
             equal) echo "NEW_RATE=$BASE_RATE" >> "$GITHUB_ENV" ;;
             games)
               nps=$(python3 lane/scripts/gha_match.py speed-ratio new/target/release/MoruMori-1 base/target/release/MoruMori-1 \
-                --new-nps "$NEW_NPS" --base-nps "$BASE_NPS" --tc "$TC" --hash "$HASH_MB" --threads "$THREADS" --boards "$GAMES_AT_ONCE" --shard "$SHARD")
+                --new-nps "$NEW_NPS" --base-nps "$BASE_NPS" --tc "$TC" --hash "$HASH_MB" --threads "$SAME" --boards "$GAMES_AT_ONCE" --shard "$SHARD")
               echo "new: bench $NEW_NPS, in games $nps; base: $BASE_NPS"
               echo "NEW_RATE=$(( (nps + 500) / 1000 ))" >> "$GITHUB_ENV" ;;
           esac
@@ -295,7 +305,7 @@ jobs:
           else
             # The node clock adds up the nodes of all threads. Bench measures
             # one, so the clock runs as if every thread had a core to itself.
-            NEW_RATE=$(( NEW_RATE * THREADS )) BASE_RATE=$(( BASE_RATE * THREADS ))
+            NEW_RATE=$(( NEW_RATE * THREADS )) BASE_RATE=$(( BASE_RATE * BASE_THREADS ))
             NEW_CLOCK=(option.NodeTime=$NEW_RATE) BASE_CLOCK=(option.NodeTime=$BASE_RATE) MARGIN=60000 WORDS="node clock"
             if [[ $TC == */* ]]; then
               # Without an increment fastchess ends a game when its own clock
@@ -308,7 +318,8 @@ jobs:
           fi
           echo "NEW_RATE=$NEW_RATE" >> "$GITHUB_ENV"
           echo "BASE_RATE=$BASE_RATE" >> "$GITHUB_ENV"
-          [[ $THREADS == 1 ]] || WORDS="$THREADS threads $WORDS"
+          if (( THREADS != BASE_THREADS )); then WORDS="$THREADS against $BASE_THREADS threads $WORDS"
+          elif (( THREADS > 1 )); then WORDS="$THREADS threads $WORDS"; fi
           # The book is the lane's: a candidate's branch may be older.
           [[ $VARIANT == standard ]] || WORDS="$VARIANT $WORDS"
           echo "NodeTime new $NEW_RATE base $BASE_RATE; openings $START..$(( START + PAIRS - 1 )) of $BOOK, seed $SEED"
@@ -316,7 +327,7 @@ jobs:
           # still says what played in it.
           python3 lane/scripts/gha_match.py setup \
             --out "$OUT/setup.json" --name "$NAME" --run-id "$GITHUB_RUN_ID" --tc "$TC" --seed "$SEED" \
-            --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --clock "$CLOCK" --rate "$RATE" --variant "$VARIANT" \
+            --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --base-threads "$BASE_THREADS" --clock "$CLOCK" --rate "$RATE" --variant "$VARIANT" \
             --book "$BOOK" --book-sha256 "$BOOK_SHA256" \
             --shard "$SHARD" --shards "$SHARDS" --pairs "$PAIRS" --start "$START" --hash "$HASH_MB" \
             --new-ref "$NEW_REF" --new-sha "$(git -C new rev-parse HEAD)" --new-net "$NEW_NET" \
@@ -352,9 +363,9 @@ jobs:
           # the steps below can publish the log while the games go on.
           setsid nohup bash -c 'bash "$@"; echo $? > "$RUNNER_TEMP/exit"' games \
           "${PLAY[@]}" ~/fastchess/fastchess \
-            -engine cmd=new/target/release/MoruMori-1 name=new "${NEW_CLOCK[@]}" \
-            -engine cmd=base/target/release/MoruMori-1 name=base "${BASE_CLOCK[@]}" \
-            -each tc=${GUI_TC:-$TC} timemargin=$MARGIN option.Hash=$HASH_MB option.Threads=$THREADS \
+            -engine cmd=new/target/release/MoruMori-1 name=new option.Threads=$THREADS "${NEW_CLOCK[@]}" \
+            -engine cmd=base/target/release/MoruMori-1 name=base option.Threads=$BASE_THREADS "${BASE_CLOCK[@]}" \
+            -each tc=${GUI_TC:-$TC} timemargin=$MARGIN option.Hash=$HASH_MB \
             -resign movecount=3 score=600 -draw movenumber=34 movecount=8 score=20 \
             -event "MoruMori-1 $NAME $WORDS $TC shard $SHARD/$SHARDS new=$NEW_REF@$NEW_RATE base=$BASE_REF@$BASE_RATE" \
             -pgnout file=$OUT/games.pgn append=true nodes=true nps=true \

@@ -4,7 +4,7 @@
   scripts/gha_match.py dispatch --name NAME --new REF --base REF \
       --new-bench N --base-bench N [--new-net URL|FILE|-] [--base-net ...] \
       [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S] [--equal-nodes] \
-      [--threads 1] [--real-clock] [--rate games|bench] [--variant fischerandom] [--book MoruMori-v5]
+      [--threads 1 [--base-threads 1]] [--real-clock] [--rate games|bench] [--variant fischerandom] [--book MoruMori-v5]
   scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
   scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10 [--dry-run]
   scripts/gha_match.py stats LL LD DD+WL WD WW [--elo0 0 --elo1 20]
@@ -22,7 +22,9 @@ plays the net bundled at that ref. --equal-nodes gives both sides the
 baseline's node rate, so that a slower candidate is not charged for its
 speed: for experiments, never to accept a change. --threads gives each side
 that many search threads (games at a time = CPUs / threads, under the real
-clock physical cores / threads). --real-clock
+clock physical cores / threads), --base-threads the baseline another number:
+with one build on both sides, what more cores give. The node clock then plays
+as if every thread had a core of its own. --real-clock
 plays on the wall clock, without NodeTime and with nothing else running
 beside the games: for changes of the time management, and for several threads, because the node clock adds up the
 nodes of all threads and cannot see how they shared the processor. --rate
@@ -269,7 +271,7 @@ def setup(a):
     out = {
         "name": a.name, "run_id": a.run_id, "shard": a.shard, "shards": a.shards,
         "pairs_requested": a.pairs, "opening_start": a.start, "seed": a.seed, "tc": a.tc, "hash": a.hash,
-        "threads": a.threads, "clock": a.clock, "rate": a.rate, "variant": a.variant,
+        "threads": a.threads, "base_threads": a.base_threads or a.threads, "clock": a.clock, "rate": a.rate, "variant": a.variant,
         "book": a.book, "book_sha256": a.book_sha256,
         "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "bench": a.new_bench,
                 "nps": a.new_nps, "node_time": a.new_rate},
@@ -546,11 +548,18 @@ def publish_net(path):
 
 def plan_of(title):
     """Shards, pairs per shard, threads and clock of a run, from the end of
-    its title: `10+0.1 4T real 20x100`. One thread and the node clock, the
-    defaults, are not named, nor is standard chess: another variant stands
+    its title: `10+0.1 4T real 20x100`, `4v1T` with four against one. One
+    thread and the node clock, the defaults, are not named, nor is standard chess: another variant stands
     before the threads."""
-    m = re.search(r"(?: (\d+)T)?( real)? (\d+)x(\d+)$", title)
-    return int(m[3]), int(m[4]), int(m[1] or 1), "real" if m[2] else "node"
+    m = re.search(r"(?: (\d+(?:v\d+)?)T)?( real)? (\d+)x(\d+)$", title)
+    return int(m[3]), int(m[4]), m[1] or "1", "real" if m[2] else "node"
+
+
+def threads_of(s):
+    """The threads of a shard, as the title says them: `4`, or `4v1`."""
+    new = s.get("threads", 1)
+    base = s.get("base_threads", new)
+    return str(new) if new == base else f"{new}v{base}"
 
 
 def book_of(title):
@@ -565,7 +574,7 @@ def book_played(s):
 
 
 def kind(threads, clock, book):
-    return f"{threads} thread{'s' if threads > 1 else ''}, {clock} clock, book {book}"
+    return f"{threads} thread{'s' if threads != '1' else ''}, {clock} clock, book {book}"
 
 
 def dispatch(a):
@@ -596,6 +605,8 @@ def dispatch(a):
     # Named only when asked for, so that --ref may point at an older workflow.
     if a.threads != 1:
         fields["threads"] = a.threads
+    if a.base_threads and a.base_threads != a.threads:
+        fields["base_threads"] = a.base_threads
     if a.real_clock:
         fields["clock"] = "real"
     if a.rate != "games":
@@ -687,7 +698,7 @@ def combine(a):
         planned, pairs, threads, clock = plan_of(info["displayTitle"])
         # The refs, the clock and the variant stand in the title too: a shard cut
         # off before there was a setup.json says nothing else.
-        what = re.sub(r"^match [^:]*: | book \S+(?= )|( \d+T)?( real)? \d+x\d+$", "", info["displayTitle"])
+        what = re.sub(r"^match [^:]*: | book \S+(?= )|( \d+(v\d+)?T)?( real)? \d+x\d+$", "", info["displayTitle"])
         kinds.setdefault(f"{what}, {kind(threads, clock, book_of(info['displayTitle']))}", f"run {run}")
         cap += planned * pairs
         cancelled |= info["conclusion"] == "cancelled"
@@ -701,7 +712,7 @@ def combine(a):
                 if os.path.exists(summary):
                     shards.append(json.load(open(summary)))
                     # Shards from before there was a choice do not say.
-                    how = kind(shards[-1].get("threads", 1), shards[-1].get("clock", "node"), book_played(shards[-1]))
+                    how = kind(threads_of(shards[-1]), shards[-1].get("clock", "node"), book_played(shards[-1]))
                     kinds.setdefault(f"{what}, {how}", f"run {run} {os.path.basename(here)}")
                     continue
                 ptnml, w, l, d, forfeits = tally([log])  # cancelled while it played
@@ -729,7 +740,7 @@ def combine(a):
         first = known[0]
         print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "
               f"base {first['base']['ref']} ({first['base']['sha'][:10]}, net {first['base']['net']}), "
-              f"{clock} clock {first['tc']}, Hash {first['hash']}" + (f", {threads} threads" if threads > 1 else "")
+              f"{clock} clock {first['tc']}, Hash {first['hash']}" + (f", {threads} threads" if threads != "1" else "")
               + (f", {first['variant']}" if first.get("variant", "standard") != "standard" else "")
               + (f", book {book_played(first)}" if book_played(first) not in BOOKS.values() else ""))
     else:
@@ -776,6 +787,7 @@ def main():
     d.add_argument("--ref", default="", help="branch holding the workflow to run (default: the default branch)")
     d.add_argument("--equal-nodes", action="store_true", help="both sides at the baseline's node rate")
     d.add_argument("--threads", default=1, type=int, help="search threads of each side")
+    d.add_argument("--base-threads", type=int, help="search threads of the baseline, if other than --threads")
     d.add_argument("--real-clock", action="store_true", help="the wall clock instead of the node clock")
     d.add_argument("--rate", choices=("games", "bench"), default="games",
                    help="how the new side's NodeTime is measured: speed-ratio on positions from games, or its bench")
@@ -838,6 +850,7 @@ def main():
               "new-bench", "new-nps", "new-rate", "base-bench", "base-nps", "base-rate"):
         b.add_argument(f"--{k}", required=True, type=int)
     b.add_argument("--threads", type=int, default=1)
+    b.add_argument("--base-threads", type=int)
     b.add_argument("--clock", choices=("node", "real"), default="node")
     b.add_argument("--rate", choices=("games", "bench", "equal", "none"), default="bench")
     b.add_argument("--variant", choices=BOOKS, default="standard")

@@ -534,6 +534,9 @@ pub struct Worker {
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
     root_nodes: Vec<u64>,
+    /// Counting: per root move its place, the depth of its last look below the whole one, looks that beat alpha.
+    pub root_look: Vec<[i32; 3]>,
+    pub root_log: Vec<String>,
     pub nodes: u64,
     seldepth: usize,
     root_depth: i32,
@@ -1307,6 +1310,8 @@ impl Worker {
             plan: [[0; 64]; 2],
             null_floor: 0,
             root_nodes: vec![0; 4096],
+            root_look: vec![[0; 3]; 4096],
+            root_log: Vec::new(),
             nodes: 0,
             seldepth: 0,
             root_depth: 0,
@@ -2736,6 +2741,10 @@ impl Worker {
                 let d = plies(look).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+                if root {
+                    let l = &mut self.root_look[mv.from_to()];
+                    *l = [seen as i32, new_depth - d, l[2] + (score > alpha) as i32];
+                }
                 self.stack[s].spared = 0;
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
@@ -3051,6 +3060,7 @@ impl Worker {
         // Only the root moves' entries are ever written or read.
         for &mv in legal.as_slice() {
             self.root_nodes[mv.from_to()] = 0;
+            self.root_look[mv.from_to()] = [0; 3];
         }
         self.root_pv.clear();
         self.held = None;
@@ -3128,6 +3138,12 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            if limits.silent && crate::looks_counted() {
+                let mut l: Vec<_> = legal.as_slice().iter().map(|m| (self.root_nodes[m.from_to()], m.to_uci(), self.root_look[m.from_to()])).collect();
+                l.sort_by_key(|x| std::cmp::Reverse(x.0));
+                self.root_log.push(format!("D {depth} {} {} {} | {}", self.nodes, result.best.to_uci(), score,
+                    l.iter().map(|(n, m, k)| format!("{m}:{n}:{}:{}:{}", k[0], k[1], k[2])).collect::<Vec<_>>().join(" ")));
+            }
             // The first iterations know less than the search before did.
             if depth >= plan_from() {
                 self.plan = [[0; 64]; 2];

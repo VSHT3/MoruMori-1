@@ -50,6 +50,55 @@ mod web;
 
 use position::Position;
 
+static LOOKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn looks_counted() -> bool {
+    LOOKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// roots FILE FIRST COUNT NODES WARM: the root of a search, move by move. "FEN|moves" a line.
+/// worth FILE NODES: "FEN|moves|a b ..": the score of each move searched alone.
+fn roots(a: &[String]) {
+    use search::Limits;
+    let n = |i: usize| a[i].parse::<u64>().unwrap();
+    let text = std::fs::read_to_string(&a[1]).unwrap();
+    let mut e = uci::Engine::new(256, 1);
+    if a[0] == "worth" {
+        for l in text.lines() {
+            let p: Vec<&str> = l.split('|').collect();
+            let moves: Vec<&str> = p[1].split_whitespace().collect();
+            print!("W {}", p[3]);
+            for m in p[2].split_whitespace() {
+                e.new_game();
+                e.set_position(p[0], &moves).unwrap();
+                let mut pos = Position::from_fen(p[0]).unwrap();
+                for x in &moves {
+                    pos.make(pos.parse_move(x).unwrap());
+                }
+                let r = e.go_sync(Limits { nodes: Some(n(2)), silent: true, searchmoves: vec![pos.parse_move(m).unwrap()], ..Limits::default() });
+                print!(" {m} {}", r.score);
+            }
+            println!();
+        }
+        return;
+    }
+    for (i, l) in text.lines().enumerate().skip(n(2) as usize).take(n(3) as usize) {
+        let (fen, moves) = l.split_once('|').unwrap();
+        let moves: Vec<&str> = moves.split_whitespace().collect();
+        e.new_game();
+        LOOKS.store(false, std::sync::atomic::Ordering::Relaxed);
+        for k in (0..moves.len()).step_by(2) {
+            e.set_position(fen, &moves[..k]).unwrap();
+            e.go_sync(Limits { nodes: Some(n(5)), silent: true, ..Limits::default() });
+        }
+        LOOKS.store(true, std::sync::atomic::Ordering::Relaxed);
+        e.set_position(fen, &moves).unwrap();
+        let r = e.go_sync(Limits { nodes: Some(n(4)), silent: true, ..Limits::default() });
+        println!("P {i} {} {} {}", r.depth, r.best.to_uci(), r.score);
+        for l in e.log() {
+            println!("{l}");
+        }
+    }
+}
+
 /// Positions with known node counts, exercising castling, en passant,
 /// promotions, pins and checks: (FEN, depth, expected nodes).
 pub const PERFT_SUITE: &[(&str, u32, u64)] = &[
@@ -101,6 +150,7 @@ fn run_command() {
                 std::process::exit(1);
             }
         }
+        Some("roots") | Some("worth") => roots(&args),
         Some("play") => play::run(&args[1..]),
         #[cfg(not(single))]
         Some("datagen") => datagen::run(&args[1..]),

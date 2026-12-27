@@ -318,6 +318,10 @@ impl Engine {
         search::go(&mut workers, &self.pos, &limits, |_| ())
     }
 
+    pub fn log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.workers.lock().unwrap()[0].root_log)
+    }
+
     /// Search and return the result.
     #[cfg(not(single))]
     pub fn go_sync(&mut self, limits: Limits) -> SearchResult {

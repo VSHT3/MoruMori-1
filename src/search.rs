@@ -1050,31 +1050,37 @@ impl Picker {
         let four = four.as_mut_ptr().cast::<[i16; 4]>();
         let last = last.as_mut_ptr().cast::<[i16; 2]>();
         unsafe {
-            let entry = |table: &[i16], i: usize| {
-                debug_assert!(i < table.len());
-                *table.get_unchecked(i)
+            // What is the same for every move is taken out of the tables and the
+            // maps here: the compiler cannot know that the entries written below
+            // change none of it, and read all of it again for each move.
+            let part = |table: &[i16], from: usize, len: usize| {
+                debug_assert!(from + len <= table.len());
+                table.as_ptr().add(from)
             };
+            let main = part(&w.hist.main, main_index(pos.stm, 0, Move::NONE), 4 * 4096);
+            let pawn = part(&w.hist.pawn, at.pawns, 12 * 64);
+            let [one, two, three] = at.rows.map(|row| part(&w.hist.cont, row, 12 * 64));
+            let (board, moves, by_any) = (pos.board.as_ptr(), self.list.padded(), at.danger.by_any);
             for i in start..len {
                 // Says nothing and does nothing, but keeps the compiler from
                 // making eight steps of this loop into one, with the numbers
                 // taken out of a register and the entries put into one by one.
                 std::arch::asm!("", options(nomem, nostack, preserves_flags));
-                let m = self.list.get(i);
-                let piece = pos.piece_on(m.from());
+                let m = moves.add(i).read();
+                let piece = board.add(m.from()).read() as usize;
                 let pt = piece * 64 + m.to();
                 let h = four.add(i).cast::<i16>();
-                h.write(entry(&w.hist.main, main_index(pos.stm, at.danger.by_any, m)));
-                h.add(1).write(entry(&w.hist.pawn, at.pawns + pt));
-                h.add(2).write(entry(&w.hist.cont, at.rows[0] + pt));
-                h.add(3).write(entry(&w.hist.cont, at.rows[1] + pt));
+                h.write(main.add(main_index(0, by_any, m)).read());
+                h.add(1).write(pawn.add(pt).read());
+                h.add(2).write(one.add(pt).read());
+                h.add(3).write(two.add(pt).read());
                 let h = last.add(i).cast::<i16>();
-                h.write(entry(&w.hist.cont, at.rows[2] + pt));
+                h.write(three.add(pt).read());
                 h.add(1).write(piece as i16);
             }
             // What the last group reads past the last move.
             four.add(len).cast::<[[i16; 4]; GROUP]>().write([[0; 4]; GROUP]);
             last.add(len).cast::<[[i16; 2]; GROUP]>().write([[0; 2]; GROUP]);
-            let moves = self.list.padded();
 
             let set = |x: i32| _mm256_set1_epi32(x);
             let (one, zero) = (set(1), _mm256_setzero_si256());

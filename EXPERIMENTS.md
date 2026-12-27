@@ -255,7 +255,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What several threads cost in nodes a second |  | measured |
 | All threads on one search at the root (`exp/team`) | `exp/threads` | rejected |
 | Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
-| Threads that tell each other more: four rules (`rules/threads-n`, `rules/threads-two`, 2026-12-26) | `rules/threads-sum`, `f_t4_told`, `f_t4_vouch`, `f_t4_voices`, `f_t4_common` | adopted |
+| Threads that tell each other more: four rules (`rules/threads-n`, `rules/threads-two`, 2026-12-26) | `rules/threads-sum`, `rules/threads-night`, `f_t4_told`, `f_t4_vouch`, `f_t4_voices` | adopted |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
 | `lmr_quiet_div` 270 (0.1.0 network) |  | inconclusive |
 | Static evaluation into the hash table at once (audit G2) | `search/tt-eval` | adopted |
@@ -2994,10 +2994,26 @@ none is left there under its old name.
   games, 796 wins, 724 losses, 2,080 draws, Ptnml [1, 285, 1159, 351, 4], LLR 3.37 of [0, 10], accepted. No time losses.
   At 0.9605 +/- 0.0012 of the speed, which is in the result. An earlier part of 745 pairs (run 51994666225) was cut off
   because its machines were needed, not for its score; with it +7.7 +/- 4.1 over 5,090 games.
+- **A second test read less** (`rules/threads-night` `8bff3f1`, run 52012639933 in the fork, the night to 2026-12-27): 15 rules and a
+  second network for the helper threads dealt out at once, four threads, 10+0.1 on the node clock, Hash 256, 4,413 pairs,
+  `mm-g-queens` on both sides:
+
+  | Switch | Elo in the games | With the speed charged |
+  |---|---|---|
+  | `f_t4_told` | +4.2 +/- 3.1 | +1.5 |
+  | `f_t4_vouch` | -0.6 +/- 3.1 | -0.8 |
+  | `f_t4_voices` | +2.7 +/- 3.1 | +2.7 |
+  | `f_t4_common` | -1.5 +/- 3.1 | -2.1 |
+
+  `told` and `vouch` together come to **+0.8 +/- 4.3** there, against +7.7 +/- 4.1 in their match. The two differ by 6.9 +/- 5.9,
+  which chance alone gives about one time in 40. What was not the same: the clock (nodes, not seconds), the network, and the
+  other rules in play.
+- **Best estimate, both weighted by their margins: about +4 +/- 3** (+4.4 +/- 3.0) with four threads at a short clock.
 - Doubts: a short clock and four threads only. Two or eight threads and a long clock are not measured.
 - With one thread the search is the same: the bench and 941 searches equal `4298f28`.
 - Older versions of Stockfish share a like test between threads; Coda, Cinder and Ethereal have like ideas to the second rule.
-- Verdict: `told` and `vouch` adopted for 0.3.3; `voices` and `common` left out, neither shows a gain of its own.
+- Verdict: `told` and `vouch` adopted for 0.3.3, and they stay after the second test, with the smaller estimate; `voices` and
+  `common` left out, neither shows a gain of its own.
 - Code: the switches on `rules/threads-n` (`43bdfae`, `46d3cc2`) and `rules/threads-sum`; plain on `rules/threads-two` (`0774a32`), in
   0.3.3 as `7bc3156`.
 

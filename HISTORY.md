@@ -146,12 +146,17 @@ the tables under 0.3.2 are still the newest of that kind.
   - The first thread may take over a result from another one that is one ply less deep than it
     wants. What rests on it is noted as one ply less deep, so that the threads cannot talk each
     other into a depth that none has searched. Coda, Cinder and Ethereal have like ideas.
-  - Four threads, real clock 10+0.1, Hash 256, book v5, three networks on both sides:
-    **+7.0 +/- 4.8** (3,600 games, 796 wins, 724 losses, 2,080 draws, Ptnml
-    [1, 285, 1159, 351, 4], run 51997504441, fork), no time losses. The test was passed
-    (LLR 3.37, asked 2.94). They cost 4% of the speed, which is in the result. An earlier part
-    of 1,490 games was cut off because its machines were needed; with it +7.7 +/- 4.1. Other
-    numbers of threads and longer clocks are not measured.
+  - **Our best estimate is about +4 +/- 3 Elo** with four threads at a short clock, from two
+    tests that do not say the same. Other numbers of threads and longer clocks are not measured.
+  - Their match read **+7.7 +/- 4.1** (5,090 games with four threads, real clock 10+0.1,
+    Hash 256, book v5, three networks on both sides), no time losses. They cost 4% of the
+    speed, which is in the result. An earlier part of 1,490 games had been cut off because its
+    machines were needed. The other 3,600 alone read +7.0 +/- 4.8 (796 wins, 724 losses, 2,080
+    draws, Ptnml [1, 285, 1159, 351, 4], run 51997504441, fork) and passed the test (LLR 3.37,
+    asked 2.94).
+  - A second test read less: **+0.8 +/- 4.3** for the two together (8,826 games with four
+    threads at 10+0.1, run 52012639933, fork). There 15 rules were dealt out at once, these two
+    among them, time was counted in nodes, and what they cost in speed is taken off.
 - **Zugzwang: a check of our own.** Under 0.3.2 we wrote that the check of the pass is not
   perfect yet. (The engine lets a side pass; if it stands well even then, the position is
   left. In zugzwang that is wrong, because there every move makes things worse.) The old

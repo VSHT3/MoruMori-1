@@ -5,6 +5,8 @@ import math, os, random, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 nodes, hash_mb, games, jobs = map(int, sys.argv[1:5])
 sides = [a.split("=", 1) for a in sys.argv[5:]]
+# Of a processor with two kinds of cores only one may be used, or perf stretches the counts.
+PMU = os.environ.get("PMU", "cpu_atom")
 here = os.path.dirname(os.path.abspath(__file__))
 rows = [l.rstrip("\n").split(" moves ") for l in open(os.path.join(here, "speed_games.txt")) if not l.startswith("#")]
 seats = [(f, m.split(), side) for side in (0, 1) for f, m in rows]
@@ -15,7 +17,7 @@ def play(job):
     (fen, moves, side), (_, spec) = job
     engine, *options = spec.split(",")
     with tempfile.NamedTemporaryFile("r") as stat:
-        p = subprocess.Popen(["perf", "stat", "-x,", "-e", "instructions:u,cycles:u", "-o", stat.name, engine],
+        p = subprocess.Popen(["perf", "stat", "-x,", "-e", PMU + "/instructions/u," + PMU + "/cycles/u", "-o", stat.name, engine],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         say = lambda l: (p.stdin.write(l + "\n"), p.stdin.flush())
         say(f"setoption name Hash value {hash_mb}")

@@ -468,6 +468,12 @@ params! {
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
 
+    // The hash move's child in the table answers for a node where a cut is expected, from this
+    // depth on: up to so many plies shallower than a full look, for so many centipawns a ply.
+    known_depth = 3, 2, 64, 1.0;
+    known_lack = 4, 0, 20, 1.0;
+    known_price = 20, 0, 400, 4.0;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.

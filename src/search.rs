@@ -2091,6 +2091,40 @@ impl Worker {
         if self.id != 0 || self.borrowed != owed { honest | LENT } else { honest }
     }
 
+    /// What the table says of `mv`, played at `pos` at `ply`: at least which score, and the
+    /// depth that stands behind it. The child may be up to `known_lack` plies shallower than
+    /// a node of `depth` would search it; each missing ply costs `known_price`.
+    fn known(&mut self, pos: &Position, mv: Move, depth: i32, ply: usize) -> Option<(i32, i32)> {
+        // (First of all: by a false match of the key the table can name a move of a piece that
+        // is not there, and then no key comes after it.)
+        if !pos.is_pseudo_legal(mv) {
+            return None;
+        }
+        let e = self.sh.tt.probe(pos.table_key_after(mv), ply + 1)?;
+        let lack = (depth - 1 - e.depth).max(0);
+        // (Depth 0 is quiescence, which has seen captures alone.)
+        if e.bound & BOUND_UPPER == 0
+            || e.depth == 0
+            || lack > known_lack()
+            || e.score.abs() >= MATE_IN_MAX
+            || !pos.is_legal(mv)
+        {
+            return None;
+        }
+        let score = -e.score - lack * known_price();
+        let mut next = *pos;
+        next.make(mv);
+        // Near the fifty-move draw no answer of the table is taken, the child's own neither.
+        if next.halfmove >= 90 {
+            return None;
+        }
+        // The entry holds on any road. On this one the child may be a draw, or have one at hand.
+        self.keys.push(pos.hash);
+        let drawn = self.is_draw(&next, ply + 1) || score > self.drawn(ply) && self.can_repeat(&next, ply + 1);
+        self.keys.pop();
+        (!drawn).then_some((score, e.depth + 1))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
@@ -2311,6 +2345,22 @@ impl Worker {
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
             }
+        }
+        // The hash move's child may hold the answer already: then the test against the others and
+        // the longer look are not made again as long as the last ones hold. (Like idea, for all
+        // moves of a node: enhanced transposition cutoffs, common knowledge. The histories learn
+        // nothing here, as at any answer of the table.)
+        if cut_node
+            && !testing
+            && !must_move
+            && !tt_move.is_none()
+            && depth >= known_depth()
+            && beta.abs() < MATE_IN_MAX
+            && let Some((score, known)) = self.known(pos, tt_move, depth, ply)
+            && score >= beta
+        {
+            self.sh.tt.store(pos.table_key(), tt_move, score, raw_eval, known.min(depth), BOUND_LOWER, former_pv, ply);
+            return score;
         }
         // What the opponent would do if we passed.
         let mut threat = Move::NONE;
@@ -4283,6 +4333,34 @@ mod slow_tests {
             assert_eq!((left.cutoffs, left.static_eval), (70 + n as i32, 20));
         }
         assert!(w.keys.is_empty());
+    }
+
+    /// A false match of the key can name any move, also one from an empty square or for a
+    /// piece that is not there. The search has to see that before it asks what comes after it.
+    #[test]
+    fn a_hash_move_that_does_not_fit_harms_nothing() {
+        deep(|| {
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            for fen in [
+                "r1bqkb1r/pp3ppp/2n1pn2/2pp4/3P4/2N1PN2/PPP1BPPP/R1BQ1RK1 b kq - 1 6",
+                "rnbqkbnr/pp1p1ppp/8/2pPp3/8/8/PPP1PPPP/RNBQKBNR w KQkq c6 0 3",
+                "8/2p3k1/1p4p1/p2R3p/P6P/1P4P1/2r2PK1/8 w - - 4 40",
+            ] {
+                let pos = Position::from_fen(fen).unwrap();
+                // An expected cut that the entry's few plies only come near to.
+                let eval = w.evaluate(&pos, 2);
+                let beta = eval - 20;
+                let mut asked = 0;
+                for mv in (1..=u16::MAX).step_by(13).map(Move).filter(|&mv| !pos.is_pseudo_legal(mv)) {
+                    w.sh.tt.clear();
+                    w.sh.tt.store(pos.table_key(), mv, beta + 10, eval, 1, BOUND_LOWER, false, 2);
+                    let score = w.search(&pos, beta - 1, beta, 6, 2, true);
+                    assert!(score.abs() < MATE_IN_MAX, "{fen}: {:#06x}", mv.0);
+                    asked += 1;
+                }
+                assert!(asked > 5000, "{fen}: {asked}");
+            }
+        });
     }
 
     /// However a search ends, it leaves the line before the root as it was:

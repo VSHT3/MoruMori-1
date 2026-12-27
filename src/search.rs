@@ -2741,7 +2741,22 @@ impl Worker {
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32
                     + 2 * PLY * rivals.contains(&mv) as i32;
-                let d = plies(look).max(1);
+                let mut d = plies(look).max(1);
+                // From ten plies on a late move that is spared three plies and more is looked at
+                // a ply deeper every second iteration, half of the moves in turn with the
+                // other half; in between the table answers with that deeper look.
+                if f_d7_turns() != 0 && depth >= 10 && !root && !pv_node && !testing && new_depth - d >= 3 {
+                    if (mv.from() + mv.to() + self.root_depth as usize) & 1 == 0 {
+                        d += 1;
+                    } else if d > 1
+                        && let Some(e) = self.probe(&next, ply + 1)
+                        && e.depth >= d - 1
+                        && e.bound & BOUND_LOWER != 0
+                        && -e.score <= alpha
+                    {
+                        d -= 1;
+                    }
+                }
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 if root {

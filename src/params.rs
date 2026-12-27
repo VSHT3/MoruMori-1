@@ -474,6 +474,7 @@ params! {
     f_blind_ply = 1, 0, 1;
     f_d7_rivals = 0, 0, 1;
     f_d7_doubt = 0, 0, 1;
+    f_d7_turns = 0, 0, 1;
     d_own = 0, 0, 1;
 }
 

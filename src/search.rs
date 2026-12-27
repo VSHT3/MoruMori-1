@@ -113,6 +113,9 @@ fn spare(quiet: bool, depth: i32, number: usize) -> i32 {
     SPARE[quiet as usize][depth.min(63) as usize][number.min(63)].load(Relaxed) as i32
 }
 
+/// What a late look is spared while one reply goes on refuting every move, in 1/1024 ply.
+const SAME_REPLY: i32 = 1024;
+
 /// Whole plies of an effort, to the nearest.
 #[inline(always)]
 fn plies(effort: i32) -> i32 {
@@ -427,6 +430,9 @@ struct Stack {
     former_pv: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,
+    /// The move that gave the last search of this node its beta cutoff, if a move did
+    /// (kept for `f_same_reply` only).
+    reply: Move,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -443,6 +449,7 @@ const EMPTY_STACK: Stack = Stack {
     number: 0,
     former_pv: false,
     pawns: 0,
+    reply: Move::NONE,
 };
 
 pub struct SearchResult {
@@ -2021,6 +2028,9 @@ impl Worker {
         cut_node: bool,
     ) -> i32 {
         let carried = if f_v_carry() != 0 { std::mem::take(&mut self.stack[ply + SS].carried) } else { 0 };
+        if f_same_reply() != 0 {
+            self.stack[ply + SS].reply = Move::NONE;
+        }
         if depth <= 0 {
             return self.qsearch(pos, alpha, beta, ply);
         }
@@ -2083,6 +2093,9 @@ impl Worker {
             if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if borrows {
                     self.borrowed += 1;
+                }
+                if f_same_reply() != 0 && e.score >= beta {
+                    self.stack[s].reply = e.mv;
                 }
                 // The opponent's quiet move that allowed the cut was a poor
                 // one, if it was among the first it tried.
@@ -2496,6 +2509,11 @@ impl Worker {
         // What was borrowed before the moves, and before the last of them.
         let owed_before = self.borrowed;
         let mut owed_last = owed_before;
+        // The replies that refuted moves here since alpha last rose, and the last of them
+        // that did so twice.
+        let mut replies = [Move::NONE; 8];
+        let mut n_replies = 0;
+        let mut same = Move::NONE;
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(at)) {
@@ -2754,6 +2772,12 @@ impl Worker {
                 {
                     spared += eff_back();
                 }
+                // One reply has refuted two moves already, and this one does not make it
+                // impossible. By our counts such a look finds half as many good moves for
+                // its nodes as other late looks of its depth.
+                if f_same_reply() != 0 && !same.is_none() && next.is_pseudo_legal(same) && next.is_legal(same) {
+                    spared += SAME_REPLY;
+                }
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {
@@ -2849,6 +2873,19 @@ impl Worker {
                     }
                 }
             }
+            if f_same_reply() != 0 {
+                let reply = self.stack[s + 1].reply;
+                if mv == best_move {
+                    (n_replies, same) = (0, Move::NONE);
+                } else if !reply.is_none() {
+                    if replies[..n_replies].contains(&reply) {
+                        same = reply;
+                    } else if n_replies < replies.len() {
+                        replies[n_replies] = reply;
+                        n_replies += 1;
+                    }
+                }
+            }
             if mv != best_move {
                 // The reply that refuted it took a piece that had stood there
                 // before.
@@ -2920,6 +2957,9 @@ impl Worker {
         }
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
+            if f_same_reply() != 0 {
+                self.stack[s].reply = best_move;
+            }
             // Reward the move that refuted this node; penalise those tried
             // before it. A cutoff the evaluation did not foresee says more.
             let unforeseen = !in_check && static_eval <= alpha_before;

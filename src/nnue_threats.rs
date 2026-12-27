@@ -496,10 +496,21 @@ fn pair_row(net: &Part, f: usize) -> *const i8 {
     unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
 }
 
+/// The ply whose views are also those of `ply`: a pass changes nothing, so
+/// none are ever computed for it.
+#[inline(always)]
+fn last_move(stack: &[Entry], mut ply: usize) -> usize {
+    while stack[ply].passed {
+        ply -= 1;
+    }
+    ply
+}
+
 impl Accumulators {
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
         let e = &mut self.memory.stack[ply];
+        e.passed = false;
         e.th.waiting = true;
         e.th.mv = mv;
         e.th.prev.write(*prev);
@@ -527,20 +538,7 @@ impl Accumulators {
         }
     }
 
-    #[inline(always)]
-    pub(super) fn push_null_threats(&mut self, ply: usize) {
-        let ksq = self.memory.stack[ply - 1].th.ksq;
-        let e = &mut self.memory.stack[ply];
-        e.th.waiting = false;
-        e.th.deltas.n = 0;
-        #[cfg(pawn_pairs)]
-        {
-            e.th.pawns = Skeletons::new();
-        }
-        e.th.ksq = ksq;
-    }
-
-    /// Compute ply `ply` of the views `persps` from ply `ply - 1`; with
+    /// Compute ply `ply`, no pass, of the views `persps` from the move before; with
     /// `fuse` (the products and the side to move), also the pairwise products
     /// of the result. Both views together turn the move's changes into rows
     /// in one pass.
@@ -550,7 +548,7 @@ impl Accumulators {
         let Memory { stack, cache } = &mut **memory;
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
-        let (before, e) = (&before[ply - 1], &mut after[0]);
+        let (before, e) = (&before[last_move(before, ply - 1)], &mut after[0]);
         let views = persps.map(|p| view(&net.maps, p, e.th.ksq[p] as usize));
         if sparse::AHEAD > 0 {
             for k in 0..N {
@@ -558,7 +556,7 @@ impl Accumulators {
                     let r = row(net, feature(persps[k], views[k], piece as usize, sq as usize));
                     sparse::prefetch_lines::<{ sparse::AHEAD }>(r.as_ptr());
                 };
-                // (Not a castling rook's, and in vain after a null move.)
+                // (Not a castling rook's.)
                 ask(e.add[0]);
                 ask(e.sub[0]);
                 if e.n_sub == 2 {
@@ -706,7 +704,7 @@ impl Accumulators {
                 (least, build) = (j.saturating_sub(SEEK), j.saturating_sub(BUILD));
             }
             if e.refresh[persp] || (PARTS > 1 && j == least) {
-                let at = j.max(build);
+                let at = last_move(&self.memory.stack, j.max(build));
                 self.rebuild(net, pos, ply, at, persp);
                 return at;
             }
@@ -750,6 +748,7 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let ply = last_move(&self.memory.stack, ply);
         self.part = Network::part_of(pos);
         let net = &net.parts[self.part];
         let bucket = net.maps.head(pos);
@@ -764,7 +763,9 @@ impl Accumulators {
         if from[0] == from[1] && from[0] < ply {
             count!(VIEWS, 2);
             for i in from[0] + 1..ply {
-                self.step(net, i, [WHITE, BLACK], None);
+                if !self.memory.stack[i].passed {
+                    self.step(net, i, [WHITE, BLACK], None);
+                }
             }
             self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
         } else {
@@ -788,7 +789,9 @@ impl Accumulators {
         }
         count!(VIEWS, 1);
         for i in from + 1..ply {
-            self.step(net, i, [persp], None);
+            if !self.memory.stack[i].passed {
+                self.step(net, i, [persp], None);
+            }
         }
         self.step(net, ply, [persp], Some((l1, pos.stm)));
     }
@@ -796,7 +799,7 @@ impl Accumulators {
     /// The accumulator of one view at `ply`, for tests.
     #[cfg(test)]
     pub(super) fn vals(&self, ply: usize, persp: usize) -> Option<&[i16; HIDDEN]> {
-        let own = 2 * self.part + persp;
+        let (own, ply) = (2 * self.part + persp, last_move(&self.memory.stack, ply));
         self.memory.stack[ply].computed[own].then_some(&self.memory.stack[ply].vals[own])
     }
 }

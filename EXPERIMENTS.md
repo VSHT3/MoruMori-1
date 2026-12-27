@@ -674,6 +674,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27) |  | measured |
 | Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good (2026-12-27) |  | measured |
 | The exchange down with few men: the corrected label has taught our networks more than half of it (2026-12-27) | `rules/minor-lead`, `f_n_minor_lead`, `f_e_exchange` | measured |
+| The lost games of 0.3.3 against the five strongest: search or network? (2026-12-27) | `f_e_exchange` | measured |
 | Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25) |  | measured |
 | The game ruler on 36 matches it had not seen (2026-12-26) |  | measured |
 | The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25) |  | measured |
@@ -14437,6 +14438,119 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - To extend: what is left (about 8 cp in deep games) belongs in the next label, fitted on results of deep games, with a minor
   piece against pawns beside it. The same reading, plain against corrected, tells for any term of the correction whether
   it arrives.
+
+### The lost games of 0.3.3 against the five strongest: search or network? (2026-12-27)
+
+- Date: 2026-12-27. Damián's agent (LossReader). Measurement only: no board, score or move of these games, of the
+  opponents or of the outside judge goes into the engine, training, tuning or our openings. Only names of kinds and
+  counts leave the reading.
+- What and why: 0.3.3 (`66f965c`) lost 378 of 2,520 games against the five strongest engines (run 52073522607, 60+0.6,
+  Hash 64, one thread; won 405, drew 1,737). Where did they turn, and would more nodes of our own search have found the
+  better move (search), or does it stay with the losing move (network)? That decides where work goes.
+- Method: an outside engine is the judge; its score and ours are made into points of a game with the curves of the two
+  records of the same day. The turn is the largest fall of one move of ours that costs 0.05 points or more by the judge
+  with 1,200,000 nodes on each of the two boards **and again with 5,000,000**. On that board 0.3.3 searched with 1, 4 and
+  16 times its nodes in the game, table warmed by the moves before. "Better" gives at least half of the fall back.
+  "Costing" games are those where the same opening with the other colour was not won. The controls are the opponents' own
+  lost games, and both engines on the same boards. Margins 95% by openings. Forecasts and rules were written down before
+  each count; what was added later is marked.
+- **First the openings.** 260 of the 378 stand beside our win of the same opening with the other colour, and 235 were
+  under 0.20 points on the first board and have no turn. Only 118 cost us ground (145 of the opponents' 405).
+- **The turns (second look at 5,000,000 nodes):**
+
+  | Costing losses | Ours, 118 | Theirs, 145, our search on their board |
+  |---|---|---|
+  | better move already at the game's nodes | 17 (14 +/- 7%) | 35 (24 +/- 7%) |
+  | better with 4 times | 4 (3 +/- 3%) | 5 (3 +/- 3%) |
+  | better with 16 times | 4 (3 +/- 3%) | not asked |
+  | still the losing move, still believed | 9 (8 +/- 5%) | not better at 4 times: 10 (7 +/- 4%) |
+  | still the losing move, no longer believed | 2 (2 +/- 2%) | |
+  | **slow: no single move costs 0.05** | **82 (69 +/- 9%)** | **95 (66 +/- 7%)** |
+
+  All 378: 24, 7, 7, 16, 3 and 321 slow (85 +/- 4%). The forecast was 28, 16, 14, 22, 5 and 15% slow: far off, for most
+  of these games have no turn at all.
+- **More nodes help little at the turns.** On our 57 confirmed turns the better move comes with 1, 4 and 16 times the
+  nodes in 42 +/- 13, 40 +/- 13 and 51 +/- 14%: +9 +/- 17 points from the first to the last. With the board alone 38, 55
+  and 55%. 39 of them were stopped at 24 million nodes, short of a full 16 times. On the opponents' 52 our search has the
+  better move in 69 +/- 13%; part of that lead is built in, since ours were picked where our own search went wrong.
+- **Slow losses: the same for them as for us.** Boards from the middle and both quarters of the slow slides that began at
+  0.20 or more (32 of our games, 37 of theirs), an empty table, judge at 4,000,000 nodes. 1M nodes is about what the game gave.
+
+  | Own score less the judge | 1M | 4M | 16M |
+  |---|---|---|---|
+  | we on our slides | +0.183 +/- 0.045 | +0.157 +/- 0.044 | +0.088 +/- 0.029 |
+  | they on theirs | +0.211 +/- 0.034 | +0.157 +/- 0.032 | +0.107 +/- 0.026 |
+  | both on the same boards, us less them, our slides and theirs at equal weight | -0.014 +/- 0.029 | -0.006 +/- 0.025 | **-0.009 +/- 0.022** |
+
+  Half of the error is gone at 16M and half stays, on both sides. Where our score stood 0.05 or more too high at 1M, half
+  of that or more was left at 16M on 49 +/- 14% of the boards (theirs 53 +/- 12%). Equal and unequal pieces do not differ.
+  Each side is blind on its own losses and sees the other's: a loser always looks too hopeful on boards picked because it lost.
+- **Hope at the confirmed turns:** our score of the losing move stood +0.231 +/- 0.031 above the judge in the game, theirs
+  +0.310 +/- 0.043. Searched afresh with the game's nodes: +0.210 +/- 0.031 and +0.222 +/- 0.042; with 4 times +0.167 +/- 0.030
+  and +0.138 +/- 0.035. With 16 times (106 of the 109 turns, at most 40 million nodes, the opponents at equal time):
+  +0.129 +/- 0.029 and +0.062 +/- 0.031. Ours goes away more slowly, and by the rule fixed beforehand what stays above
+  theirs would be the network. So both engines were set before the same turns:
+
+  | Own score of the losing move less the judge | 1 time | 4 times | 16 times |
+  |---|---|---|---|
+  | our 57 turns: we / they | +0.210 / +0.119 | +0.166 / +0.073 | +0.129 / +0.041 |
+  | their 52 turns: we / they | +0.066 / +0.222 | +0.042 / +0.138 | +0.009 / +0.062 |
+  | us less them, both kinds of turns at equal weight | -0.032 +/- 0.027 | -0.002 +/- 0.024 | **+0.018 +/- 0.023** |
+
+  Inside its margin, so a hole of our network is not shown here either. A hint, thought of afterwards: from 1 to 16 times
+  they come nearer to the judge by 0.052 +/- 0.032 more than we do. The slides at fixed nodes show nothing of the kind, and
+  their mistakes were believed more strongly in the game, which alone makes them fall further.
+- **The turns we still get wrong at 16 times (lost and drawn games, 41 boards):** on 16 the second look no longer finds
+  0.05 between the moves. Of the other 25: a reset table finds the move 6, a reply missed on the way 5, the better move
+  ahead when both are searched alone 3, evaluation suspect 4, unresolved 7. Fewer than 30, so counts only: 14
+  point to the search, 4 to the network.
+- **How the better move was held back** (34 turns found only with more nodes, 19 of them confirmed; our own trace of the
+  search): never cut at the root, and in the last iteration no move of its line was cut in the first five plies. Its first
+  look at the root was shortened on 21 +/- 13%. It lost by a score that was believed: another reply, a table entry, a null move or a multi-cut.
+- **Kinds of board, from the scores in the log alone,** 7,756 games of four builds against twelve engines. "Beyond
+  the usual" is against all boards at the same height of the scores:
+
+  | Kind | Our score less theirs, same boards, beyond the usual | Both scores less our result, beyond the usual |
+  |---|---|---|
+  | **we are the exchange down** | **+0.0185 +/- 0.0035** | +0.0206 +/- 0.0084 |
+  | we are the exchange up | -0.0011 +/- 0.0044 | -0.0054 +/- 0.0098 |
+  | pieces unequal | +0.0013 +/- 0.0008 | +0.0043 +/- 0.0018 |
+  | opposite bishops, other pieces on | +0.0047 +/- 0.0025 | +0.0067 +/- 0.0057 |
+
+  The side that is the exchange down gets +0.0098 +/- 0.0027 more from us than from them when we down and we up count
+  alike (0.3.3 alone +0.0083 +/- 0.0046), the side that is only pawns down -0.0013 +/- 0.0008. So the exchange is a kind
+  of its own and not a matter of a flatter curve. This agrees with the record on unequal pieces, partly on the same games.
+- **Three kinds the network inventor named from other boards:** our losses do not heap up on any of them (opposite
+  bishops with other pieces on, two or more open files with heavy pieces at 22 to 26 men, 19 to 24 men). Share at our 57
+  turns less the usual share in the same games: 0 +/- 3, -2 +/- 2 and -4 +/- 8 points; share of the points gone in the slow
+  losses less the share of the boards: 0 +/- 7, +1 +/- 6 and -4 +/- 9. The second kind is rare here (5% of the boards).
+- **Withdrawn on the same day, and why:**
+  - *"Pieces unequal" as an error of our score (+0.009 +/- 0.004).* The sum was each engine's score for its own side less
+    its own result, ours less theirs. That is twice (the mean of both scores less our result) and says that we collect less
+    than both promise, not that our score is worse than theirs. Found while the lines of the next test were being written.
+  - *The first shares of the classes (24, 7, 6, 13, 3 and 47% slow).* They rested on one look of the judge. The second look
+    kept 58 +/- 13% of our costing turns and 75 +/- 10% of theirs; the rest count as slow.
+  - *"We do not know it" in 62 +/- 16% of the slow losses, theirs 35 +/- 15%.* The count stands, the reading does not: with
+    other thresholds the difference is mostly inside its margin, and on the same boards there is none.
+  - *Opposite bishops as a weak kind (+0.129 +/- 0.076, 17 and 16 lost games).* Named beforehand and tested on games that had
+    not chosen it: +0.013 +/- 0.017, by the measure withdrawn above.
+  - *The exchange at +0.0132 and "both ways round".* At the same height of the scores it is +0.0098, and it shows only when
+    we are the side that is down.
+- A yardstick without games (pilot, 200 boards at random from 100 ordinary games): about 760 boards find a difference of
+  0.005 points in the size of the score's error between two engines four times out of five; plan 1,000 to 1,500, for five
+  boards carried 74% of the spread. It costs about 9 core-hours per 1,000 boards on our loaded machine. It says whose score
+  lies nearer to the judge's, not who plays better, so games stay the tool.
+- Limits: one judge, and an engine too. Slow means "no single move of 0.05", not "no mistakes". The slides are those of the
+  56 games that were slow at the first look, not of the 26 that joined them after the second. Both engines on the same
+  slides, both on the same turns, and the second look for all turns were thought of after part of the numbers had been
+  seen. A quarter of our printed scores in
+  games are bounds and stand slightly too low. No comparison of 57 against 52 turns can show a difference under about 15 points.
+- Verdict: measured, a diagnosis. Against these five neither the search nor the network has a hole of its own that the lost games
+  show, none at least above about 0.03 to 0.04 points a board; what we lose, we lose as they do, slowly and out of the
+  opening. Read soberly: general strength pays, a rule for the
+  turning moves would not. The one kind that stands is the exchange, and a term that set it right (`f_e_exchange`) has already been played at +0.1 +/- 2.0.
+- Code: none in the repository; the scripts only read finished games. The plan for a test of the exchange (300 boards down,
+  300 up, 600 with equal pieces, our static score beside the search) is kept for whoever trains a network for it.
 
 ### Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25)
 

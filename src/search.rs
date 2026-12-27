@@ -1919,7 +1919,7 @@ impl Worker {
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn judge(&mut self, name: &str, judge_with: i32, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool, pushed: bool) {
-        let mut run = |on: i32, d: i32| {
+        let mut run = |on: i32, d: i32, empty: bool| {
             crate::tally::apart(|| {
                 self.judging = true;
                 let before = self.nodes;
@@ -1929,12 +1929,19 @@ impl Worker {
                 }
                 self.stack[ply + SS].spared = 0;
                 crate::params::set(name, on);
+                if empty {
+                    self.sh.tt.clear();
+                    self.clear();
+                }
                 let score = self.search(pos, alpha, beta, d, ply, cut_node);
                 [if self.stopped { i64::MIN } else { score as i64 }, (self.nodes - before) as i64]
             })
         };
-        let (a, b, j) = (run(0, depth), run(1, depth), run(judge_with, depth + 4));
-        println!("J {name} {depth} {beta} {} {} {} {} {}", a[0], a[1], b[0], b[1], j[0]);
+        let (a, b) = (run(0, depth, false), run(1, depth, false));
+        // The dear judges only where the answer turns.
+        let turns = (a[0] >= beta as i64) != (b[0] >= beta as i64);
+        let (j, e) = if turns { (run(judge_with, depth + 4, false), run(judge_with, depth + 4, true)) } else { ([i64::MIN; 2], [i64::MIN; 2]) };
+        println!("J {name} {depth} {beta} {} {} {} {} {} {}", a[0], a[1], b[0], b[1], j[0], e[0]);
     }
 
     /// Whether the side to move may be in a squeeze, where every move spoils

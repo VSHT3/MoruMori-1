@@ -480,6 +480,9 @@ params! {
     // A late quiet left out by its number ends the quiets only if its history
     // put it where it stood.
     f_y6_count_lifted = 0, 0, 1;
+    // Deep expected cut nodes: the first move loses depth faster with the evaluation's
+    // lead over beta.
+    f_y6_lead_bold = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -298,7 +298,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What castling rights are worth beside the network (`f_t5_rights`, 2026-12-26) | `rules/night-five`, `exp/castle-rows`, `rules/t5-rights` | inconclusive |
 | A lead fades faster where nothing happens (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26) |  | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
-| The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted` | open |
+| The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 
 **Time management**
 
@@ -4695,8 +4695,18 @@ none is left there under its old name.
   `lmp_mark`, `eff_alone`.
 - Verdict: open. The two switches go into a round of the factorial; no match of their own.
 - Code: `rules/six-faults`. Test: `a_draw_at_hand_is_the_least` asks above the draw too.
-- To extend: the null move with half a pawn to spare and the first move at a high evaluation
-  changed no answer in 1,078 cases, so both could take more.
+- **The null move with half a pawn to spare and the first move at a high evaluation** had
+  changed no answer in 1,078 cases. Both were made bolder in steps, against a judge four plies
+  deeper that may not pass at the node:
+  - Null move, two plies less: 3 answers worse, none better, of 22,453 (1,000,000 nodes a move),
+    but nodes to depth 17 and 18 only -0.7 +/- 2.1% and +0.1 +/- 3.2%. Nothing to save: dead.
+  - First move, the weight of the lead over beta times five: below ten plies 23 worse, 16 better
+    of 9,015, from ten plies on 17 and 23 of 5,412. So `f_y6_lead_bold` acts from ten plies on:
+    nodes to depth 17 -4.0 +/- 3.0%, cycles -3.6 +/- 2.2% (depth 18: -5.6 +/- 4.0%, -4.8 +/- 3.0%).
+    Level endings worst x2.0; the lost zugzwang board 24 of 24 under the tuned constants and
+    twelve other sets; 57 puzzles and 84 boards before a squeeze level with 0.3.2 and 0.3.3 at
+    three sizes. LEADGAMES
+    Forecast 0 (-5 to +3): `f_w4_cut_again` looked as good in the same kind of count and lost 8.9.
 
 ## Time management
 

@@ -393,9 +393,10 @@ fn hash_table_keeps_what_matters() {
     }
     let tt = TT::new(1);
     let mv = Move::new(12, 28, DOUBLE_PUSH);
-    // Small keys all fall into the first bucket.
-    let put = |key: u64, depth: i32| tt.store(key, mv, 10, 20, depth, BOUND_LOWER, false, 0);
-    let there = || (1..=6).filter(|&key| tt.probe(key, 0).is_some()).collect::<Vec<u64>>();
+    // Small keys all fall into the first bucket; their four lowest bits are not the position's.
+    let at = |key: u64| key << 4;
+    let put = |key: u64, depth: i32| tt.store(at(key), mv, 10, 20, depth, BOUND_LOWER, false, 0);
+    let there = || (1..=6).filter(|&key| tt.probe(at(key), 0).is_some()).collect::<Vec<u64>>();
     put(1, 11);
     for _ in 0..2 {
         tt.new_search();
@@ -408,19 +409,19 @@ fn hash_table_keeps_what_matters() {
     assert_eq!(there(), [2, 3, 4, 6]);
     // A bare evaluation changes nothing, a result without a move keeps the move.
     for (key, depth) in [(2, 5), (3, 3), (4, 4), (6, 2)] {
-        tt.store(key, Move::NONE, NO_SCORE, 99, 0, BOUND_NONE, false, 0);
-        let e = tt.probe(key, 0).unwrap();
+        tt.store(at(key), Move::NONE, NO_SCORE, 99, 0, BOUND_NONE, false, 0);
+        let e = tt.probe(at(key), 0).unwrap();
         assert_eq!((e.score, e.eval, e.depth, e.bound), (10, 20, depth, BOUND_LOWER));
     }
-    tt.store(2, Move::NONE, 7, 20, 6, BOUND_UPPER, false, 0);
-    let e = tt.probe(2, 0).unwrap();
+    tt.store(at(2), Move::NONE, 7, 20, 6, BOUND_UPPER, false, 0);
+    let e = tt.probe(at(2), 0).unwrap();
     assert!((e.score, e.depth, e.bound) == (7, 6, BOUND_UPPER) && e.mv == mv);
     tt.clear();
     assert!(there().is_empty());
 }
 
-/// A deeper result of this search or the two before is not written over by a shallower
-/// one, an older one is.
+/// A result two plies deeper, of this search or the two before, is not written over fifteen
+/// times running; then it is, and so is an older one at once.
 #[test]
 fn hash_table_keeps_what_the_last_search_knew() {
     let tt = TT::new(1);
@@ -428,15 +429,21 @@ fn hash_table_keeps_what_the_last_search_knew() {
     let put = |depth: i32| tt.store(hash, Move::NONE, depth, 20, depth, BOUND_LOWER, false, 0);
     let depth = || tt.probe(hash, 0).unwrap().depth;
     put(12);
-    put(11);
+    put(10);
     assert_eq!(depth(), 12);
     // Kept, it belongs to the search that kept it, so two more keep it too.
     for _ in 0..2 {
         tt.new_search();
         tt.new_search();
-        put(11);
+        put(10);
         assert_eq!(depth(), 12);
     }
+    for _ in 0..12 {
+        put(9);
+        assert_eq!(depth(), 12);
+    }
+    put(9);
+    assert_eq!(depth(), 9);
     put(12);
     for _ in 0..3 {
         tt.new_search();

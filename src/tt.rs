@@ -15,6 +15,9 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
+/// The four lowest bits of the key count how often an entry has stayed instead of a newer
+/// result; 60 tell positions apart.
+const STAYS: u64 = 15;
 
 /// Added to the depth of a result that the first thread may count a ply deeper
 /// than it is (`Worker::signed`). No search is this deep, so the bit is free.
@@ -407,7 +410,7 @@ impl TT {
             if data == 0 {
                 break;
             }
-            if e[0].load(Relaxed) ^ data == hash {
+            if (e[0].load(Relaxed) ^ data ^ hash) <= STAYS {
                 let mut entry = unpack(data);
                 entry.score = score_from_tt(entry.score, ply);
                 return Some(entry);
@@ -440,7 +443,8 @@ impl TT {
                 slot = e;
                 break;
             }
-            if e[0].load(Relaxed) ^ data == hash {
+            let stayed = e[0].load(Relaxed) ^ data ^ hash;
+            if stayed <= STAYS {
                 // An evaluation is never worth more than what is already known.
                 if bound == BOUND_NONE {
                     return;
@@ -450,19 +454,19 @@ impl TT {
                 if mv.is_none() {
                     mv = old.mv;
                 }
-                // Of two results the deeper stays, by however little, if it is from this search
-                // or the two before; the newer best move goes to it all the same. Held
-                // against the next ten who asked for the position, the old result spared more
-                // nodes than the new one from the first ply on, at 100,000 and 1,000,000 nodes a
-                // move; from three searches ago no more. (In a game a sixth of all nodes of a
-                // long search asks what the last one knew and the first, shallow iterations of
-                // this one would have written over.)
-                if age.wrapping_sub(old_age) & AGE_MASK <= 2 && depth < old.depth {
-                    if mv != old.mv || old_age != age {
-                        let patched = (data & !0xFFFF & !((AGE_MASK as u64) << 59)) | mv.0 as u64 | (age as u64) << 59;
-                        e[0].store(hash ^ patched, Relaxed);
-                        e[1].store(patched, Relaxed);
-                    }
+                // A result two plies deeper and more stays, if it is from this search or the
+                // two before, but at most fifteen times running: what cannot answer must not
+                // keep the answers out for ever (locked endings exploded). The newer best move
+                // goes to it all the same. Rules played side by side on what our own searches
+                // asked and found: at 1,000,000 nodes a move this one spares 16.7% of the
+                // askers' nodes, the newest result alone 12.6; one ply would do as well as two,
+                // three and more do worse, results from three searches ago are worth nothing.
+                // (A sixth of all nodes there ask what the last search knew and the first,
+                // shallow iterations of this one would have written over.)
+                if age.wrapping_sub(old_age) & AGE_MASK <= 2 && depth + 2 <= old.depth && stayed < STAYS {
+                    let kept = (data & !0xFFFF & !((AGE_MASK as u64) << 59)) | mv.0 as u64 | (age as u64) << 59;
+                    e[0].store(hash ^ (stayed + 1) ^ kept, Relaxed);
+                    e[1].store(kept, Relaxed);
                     return;
                 }
                 slot = e;

@@ -44,7 +44,8 @@ there. If the bounds are never reached the match plays to its end, which is
 the cap. watch and combine have no default bounds: 0 10 for a search change,
 0 20 for a network, -10 0 for a simplification. combine never adds up runs
 whose variant, book, builds, networks, clock, threads, hash or way of measuring
-the rate differ, nor one run twice. tally does the sums for any set of fastchess logs,
+the rate differ, nor one run twice, nor runs that played the same openings (one
+--seed). tally does the sums for any set of fastchess logs,
 finished or not (the second lane stops itself with it). The Elo of a match
 that stopped early leans towards the verdict: use it for the decision, never
 publish it.
@@ -59,6 +60,7 @@ import argparse
 import datetime
 import glob
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -678,6 +680,19 @@ def match_of(s):
             "variant": s.get("variant", "standard")}
 
 
+def same_openings(shards):
+    """Two shards that were dealt the same openings, or None. A seed shuffles a book the same way in every run,
+    and on the node clock the same opening at the same rates is the same pair of games: counted twice it is no new
+    evidence, but the margin shrinks and the LLR grows as if it were. (Matches of n and m pairs with
+    two seeds also meet on some openings, n * m / lines of the book by chance. That does no harm: in four such
+    matches of ours, 609 openings, the two pairs of an opening were no more alike than any others.)"""
+    for s, t in itertools.combinations(shards, 2):
+        apart = t["opening_start"] - s["opening_start"]
+        if (str(s["seed"]), book_played(s)) == (str(t["seed"]), book_played(t)) \
+                and -t["pairs_requested"] < apart < s["pairs_requested"]:
+            return s, t
+
+
 def combine(a):
     if len(set(map(str, a.run_ids))) < len(a.run_ids):
         sys.exit("a run is named twice")
@@ -725,6 +740,11 @@ def combine(a):
         if differ:
             sys.exit(f"not added up, these are different matches: {', '.join(differ)} of run {s['run_id']} shard {s['shard']} "
                      f"and run {known[0]['run_id']} shard {known[0]['shard']}")
+    twice = same_openings(known)
+    if twice:
+        sys.exit(f"not added up, the same openings of {book_played(twice[0])} in the order of seed {twice[0]['seed']}: " + " and ".join(
+            f"{s['opening_start']} to {s['opening_start'] + s['pairs_requested'] - 1} in run {s['run_id']} shard {s['shard']}" for s in twice)
+            + ". Take one of the runs; a match that is to be added to another needs a seed of its own")
     if known:
         first = known[0]
         print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "

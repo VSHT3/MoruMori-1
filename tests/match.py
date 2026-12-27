@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""scripts/gha_match.py on made-up matches: what it adds up, and what it says about the sum.
+
+  python3 tests/match.py
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import tempfile
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("gha_match", ROOT / "scripts" / "gha_match.py")
+match = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(match)
+scratch = tempfile.TemporaryDirectory()
+EVEN = [5, 65, 260, 116, 5]  # LLR 2.55 of [0, 10]: not decided, but twice the same would be
+
+
+def log(ptnml, end="normal", lone=0):
+    """What fastchess writes for these pairs, new with White in the first game of each, and for `lone` first
+    games without a second. The last pair's second game ends as `end` says."""
+    pairs = [points for points, n in enumerate(ptnml) for _ in range(n)]
+    lines = []
+    for k, points in enumerate(pairs):
+        first = min(points, 2)
+        for no, white, won in ((2 * k + 1, "new", first), (2 * k + 2, "base", 2 - (points - first))):
+            why = end if k == len(pairs) - 1 and white == "base" else "normal"
+            other = "base" if white == "new" else "new"
+            lines.append(f"Finished game {no} ({white} vs {other}): {('0-1', '1/2-1/2', '1-0')[won]} {{{why}}}")
+    lines += [f"Finished game {2 * (len(pairs) + k) + 1} (new vs base): 1-0 {{normal}}" for k in range(lone)]
+    return "\n".join(lines) + "\n"
+
+
+def shard(run, ptnml, no=0, of=1, start=1, seed=None, cut=False, text=None, **more):
+    """One shard's files; cut: it did not come to its end, so it has no summary."""
+    side = {"ref": "x", "net": "-", "bench": 1, "nps": 1000000, "node_time": 1000}
+    setup = {"name": "made up", "run_id": run, "shard": no, "shards": of, "pairs_requested": sum(ptnml), "opening_start": start,
+             "seed": str(seed or run), "tc": "10+0.1", "hash": 64, "threads": 1, "clock": "node", "rate": "games",
+             "variant": "standard", "book": "MoruMori-v4", "book_sha256": "b", "new": side | {"sha": "n" * 40},
+             "base": side | {"sha": "o" * 40}, "cpu": "none", "nproc": 4, "concurrency": 4} | more
+    files = {"setup.json": json.dumps(setup), "fastchess.log": text or log(ptnml)}
+    if not cut:
+        w, l, d, _ = match.tally([write(files["fastchess.log"])])[1:]
+        files["summary.json"] = json.dumps(setup | {"games": w + l + d, "wins": w, "losses": l, "draws": d, "ptnml": ptnml,
+                                                    "time_losses": {"new": 0, "base": 0}, "speed_played": None, "seconds": {}})
+    return no, files
+
+
+def write(text):
+    """Something that open() reads: tally takes paths."""
+    path = Path(scratch.name) / "log"
+    path.write_text(text)
+    return path
+
+
+def combine(*runs, elo0=0, elo1=10):
+    """What combine prints for runs (id, planned shards x pairs, conclusion, shards), or its last word if it refuses."""
+    runs = {str(run): (plan, end, shards) for run, plan, end, shards in runs}
+
+    def gh(*args, **_):
+        plan, end, _ = runs[args[2]]
+        return json.dumps({"displayTitle": f"match made-up: n vs o 10+0.1 {plan}", "conclusion": end})
+
+    def download(cmd, **_):
+        for no, files in runs[cmd[3]][2]:
+            to = Path(cmd[cmd.index("--dir") + 1]) / f"shard-{no}"
+            to.mkdir(parents=True)
+            for name, text in files.items():
+                (to / name).write_text(text)
+
+    before = match.gh, match.subprocess
+    match.gh, match.subprocess = gh, types.SimpleNamespace(run=download)
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            match.combine(types.SimpleNamespace(run_ids=list(runs), elo0=elo0, elo1=elo1))
+    except SystemExit as e:
+        return f"{out.getvalue()}refused: {e}"
+    finally:
+        match.gh, match.subprocess = before
+    return out.getvalue()
+
+
+def check_same_openings():
+    """A match played twice with one seed is one match, not two."""
+    one = (1, "1x451", "success", [shard(1, EVEN, seed=7)])
+    assert "LLR: 2.55" in combine(one) and "continue" in combine(one)
+    again = combine(one, (2, "1x451", "success", [shard(2, EVEN, seed=7)]))
+    assert "refused: not added up, the same openings" in again and "accept" not in again, again
+    # Half of the lines are the same, or only some of a shard that was cut off.
+    assert "1 to 451 in run 1 shard 0 and 451 to 901 in run 2 shard 0" in combine(one, (2, "1x451", "success", [shard(2, EVEN, seed=7, start=451)]))
+    assert "refused" in combine(one, (2, "1x451", "cancelled", [shard(2, EVEN, seed=7, start=400, cut=True)]))
+    # Another seed, another part of the shuffled book, or the shards of one run are fine.
+    for more in (shard(2, EVEN), shard(2, EVEN, seed=7, start=452)):
+        assert "LLR: 5.10" in combine(one, (2, "1x451", "success", [more]))
+    assert "902 pairs" in combine((1, "2x451", "success", [shard(1, EVEN, k, 2, 451 * k + 1) for k in (0, 1)]))
+
+
+if __name__ == "__main__":
+    for check in [f for name, f in list(globals().items()) if name.startswith("check_")]:
+        check()
+        print(f"{check.__name__}: ok")

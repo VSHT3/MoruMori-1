@@ -2279,7 +2279,8 @@ impl Worker {
     }
 
     /// What the table says of `mv`, played at `pos` at `ply`: at least which score, and from which
-    /// depth, if it says so of anything deeper than quiescence.
+    /// depth, if it says so of anything deeper than quiescence. (`mv` has to fit the board: a move
+    /// that the table names is to be looked at first, see `known`.)
     #[inline(always)]
     fn said(&self, pos: &Position, mv: Move, ply: usize) -> Option<(i32, i32)> {
         let e = self.sh.tt.probe(pos.table_key_after(mv), ply + 1)?;
@@ -2618,7 +2619,7 @@ impl Worker {
                     }
                     return own;
                 }
-                if let Some((score, known)) = self.said(pos, tt_move, ply) {
+                if pos.is_pseudo_legal(tt_move) && let Some((score, known)) = self.said(pos, tt_move, ply) {
                     let after = left(score, depth - 1 - known);
                     if after >= beta && self.holds_here(pos, tt_move, score, ply) {
                         if f_same_reply() != 0 {

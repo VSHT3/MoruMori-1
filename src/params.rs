@@ -573,6 +573,13 @@ params! {
     // [4.2, 7.7]% fewer good moves are missed at the same work. (`prune_hist` 256
     // and `prune_quiet` -424 of `exp/hist-weights`, never played.)
     f_s7_loud_out = 0, 0, 1;
+    // At 6 to 9 plies a node loses one ply at most to the three rules that shorten it as a whole:
+    // after a move that was spared much and did harm, for a calm lead, for want of a hash
+    // move. Judged by a search four plies deeper, two or three plies at once were right and
+    // wrong in 9 and 9 of 1,898 such nodes at 100,000 nodes a move, and in 6 and 45 of 3,770 at
+    // 1,000,000. Each rule alone costs the same at both sizes.
+    f_y6_one_ply = 0, 0, 1;
+
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

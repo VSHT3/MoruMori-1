@@ -2477,6 +2477,11 @@ impl Worker {
             promised = true;
             depth -= 1;
         }
+        // Each of the three rules that have shortened the node by now says that a
+        // ply less will do. Together they would take two or three.
+        if f_y6_one_ply() != 0 && (6..=9).contains(&asked) && depth + 2 <= asked && !pv_node && !testing && !must_move {
+            depth = asked - 1;
+        }
 
         if f_dr_lost() != 0 && !root {
             self.stack[s].lost = previous.lost + asked - depth;

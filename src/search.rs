@@ -278,6 +278,16 @@ fn narrowed(score: i32, found: (i32, i32), asked: (i32, i32), share: i32) -> i32
     }
 }
 
+/// Whether a number of two digits or more reads the same backwards.
+fn palindrome(n: u64) -> bool {
+    let (mut left, mut back) = (n, 0);
+    while left > 0 {
+        back = back * 10 + left % 10;
+        left /= 10;
+    }
+    n > 9 && back == n
+}
+
 /// State shared by all search threads.
 pub struct Shared {
     pub tt: TT,
@@ -765,6 +775,8 @@ pub struct Worker {
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
+    /// Depth of the last search of this game (`f_r2_snooze`).
+    slept: i32,
     /// The ply at which the search last handed over to quiescence, and whether
     /// it expected a cut there (for rules `f_l3_*`, `f_g3_quiet_*` and `f_q4_*`).
     entered: usize,
@@ -2132,6 +2144,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             borrowed: 0,
+            slept: 0,
             entered: usize::MAX,
             hoped: false,
             hoping: usize::MAX,
@@ -2155,6 +2168,7 @@ impl Worker {
 
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
+        self.slept = 0;
         self.hist.main.fill(0);
         if f_t5_swings_apart() != 0 {
             self.swings.fill(0);
@@ -6105,15 +6119,24 @@ entry.map_or(Move::NONE, |e| e.mv)
         // Plies from the last iteration to this one, and the nodes up to then.
         let (mut step, mut before) = (1, 0);
         let mut depth = 0;
+        // Places passed in the order of depths, which the looks back go by: the
+        // same as the depth unless a rule (`f_r2_*`) leaves one out or repeats one.
+        let mut turn = 0usize;
+        // The highest depth from which a fall led back; the depth is the first
+        // after those left out at the start.
+        let (mut summit, mut woken) = (0, false);
+        // The score of the iteration before.
+        let mut score_before = 0;
 
         while depth < max_depth {
+            turn += step.min(max_depth - depth) as usize;
             depth = (depth + step).min(max_depth);
             if f_r3_resume() != 0 && depth < begin {
                 continue;
             }
             if f_r3_stride() != 0 && std::mem::take(&mut stride) && depth < max_depth {
-                expected[depth as usize % TRAVEL] = expected[(depth as usize - 1) % TRAVEL];
-                recent[depth as usize & 15] = result.score;
+                expected[turn % TRAVEL] = expected[(turn - 1) % TRAVEL];
+                recent[turn & 15] = result.score;
                 continue;
             }
             if f_r_stairs() != 0 {
@@ -6121,8 +6144,8 @@ entry.map_or(Move::NONE, |e| e.mv)
                 if skipped {
                     // What looks back over the last depths finds the score before
                     // here, and not one of many depths ago.
-                    expected[depth as usize % TRAVEL] = expected[(depth as usize - 1) % TRAVEL];
-                    recent[depth as usize & 15] = recent[(depth as usize - 1) & 15];
+                    expected[turn % TRAVEL] = expected[(turn - 1) % TRAVEL];
+                    recent[turn & 15] = recent[(turn - 1) & 15];
                     continue;
                 }
             }
@@ -6235,15 +6258,15 @@ entry.map_or(Move::NONE, |e| e.mv)
                     // calm iterations or the size of the last change; the
                     // range, its root and the numbers are from our own games.)
                     let now = 1000.0 / (1.0 + (-score as f64 / 85.0).exp());
-                    if depth == 1 {
+                    if depth == 1 || woken {
                         expected.fill(now);
                     }
                     if f_r3_resume() != 0 && begin > 1 && depth == begin {
                         expected.fill(1000.0 / (1.0 + (-resumed as f64 / 85.0).exp()));
                     }
                     // (A ply that was passed over counts like the one after it.)
-                    for d in depth - step + 1..=depth {
-                        expected[d as usize % TRAVEL] = now;
+                    for t in turn + 1 - step as usize..=turn {
+                        expected[t % TRAVEL] = now;
                     }
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
                     // (`f_r3_still`: not even that, where the score is the same.
@@ -6258,6 +6281,13 @@ entry.map_or(Move::NONE, |e| e.mv)
                     if self.time_is_up(soft_ms as f64 * scale) || f_r3_stop_high() != 0 && self.over {
                         break;
                     }
+                    if f_r2_palindrome() != 0
+                        && self.held.is_none()
+                        && self.spent_ms() as f64 >= 0.4 * soft_ms as f64 * scale
+                        && palindrome(self.nodes / 1000)
+                    {
+                        break;
+                    }
                 }
                 stride = f_r3_stride() != 0 && depth >= 8 && self.calm >= 6 && self.one_look && wanted == 1;
                 if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
@@ -6265,11 +6295,11 @@ entry.map_or(Move::NONE, |e| e.mv)
                 }
                 if let Some(s) = limits.settle {
                     let k = s.iterations.min(15) as usize;
-                    for d in depth - step + 1..=depth {
-                        recent[d as usize & 15] = score;
+                    for t in turn + 1 - step as usize..=turn {
+                        recent[t & 15] = score;
                     }
                     if self.nodes >= s.min_nodes && self.settled >= k as i32 {
-                        let window = (depth as usize - k..=depth as usize).map(|d| recent[d & 15]);
+                        let window = (turn - k..=turn).map(|t| recent[t & 15]);
                         let (lo, hi) = window.fold((INF, -INF), |(lo, hi), v| (lo.min(v), hi.max(v)));
                         if hi - lo <= s.margin {
                             break;
@@ -6284,7 +6314,32 @@ entry.map_or(Move::NONE, |e| e.mv)
                 let grown = if step == 2 { 196 } else { 140 };
                 step = if depth >= 8 && self.nodes * 100 < spent * grown { 2 } else { 1 };
             }
+
+            // ----- Which depth comes next? -----
+            // (`skipped`: `f_r_stairs` leaves none out right after one that these
+            // rules left out, nor the depth to which a fall leads back.)
+            woken = false;
+            if f_r2_stumble() != 0 && depth >= 9 && depth > summit && score_before - score >= 8 {
+                (summit, skipped) = (depth, true);
+                depth -= 1 + step;
+            } else {
+                let effort = || self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
+                if f_r2_snooze() != 0 && depth == 1 && self.slept >= 12 {
+                    depth = (self.slept - 6).min(max_depth - 1).max(1);
+                    (woken, skipped) = (true, true);
+                } else if f_r2_share() != 0 && step == 1 && (7..max_depth - 1).contains(&depth) && effort() >= 0.75 {
+                    // Never the last one, and what looks back over the last
+                    // iterations finds the score before the gap in it.
+                    depth += 1;
+                    turn += 1;
+                    expected[turn % TRAVEL] = expected[(turn - 1) % TRAVEL];
+                    recent[turn & 15] = score;
+                    skipped = true;
+                }
+            }
+            score_before = score;
         }
+        self.slept = result.depth;
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
         if f_v4_foreseen() | f_v4_riser() | f_v4_better() | f_v4_forget() != 0 && result.depth > 0 {

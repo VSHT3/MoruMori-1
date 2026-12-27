@@ -329,6 +329,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rules that were written and never played: what became of each, 2026-12-27 | `exp/root-window`, `rules/four-adapt`, `rules/night-four`, `rules/belief`, `rules/tactic` | measured |
 | Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 |  | rejected |
 | What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27 |  | measured |
+| A ply less for the moves behind a raise on the main line (offline, 2026-12-27) |  | rejected |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
@@ -923,6 +924,7 @@ marked *uncertain*.
 | Rules that were written and never played: what became of each, 2026-12-27 | 71 switches: 16 were played after all, 28 left out for a reason, 27 never played, 14 of these for several threads; two late-move rules may be worth a seat | noted: no forgotten treasure |
 | Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 | the first is wrong in 0.26 and 0.20% of its cuts, in its worst corners up to 1.4%, never enough for the nodes; the second finds twice as much as other late looks and makes the tree 8% [1, 16] larger | rejected before games |
 | What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27 | four faults, none of which crashes: the count of cutoffs below, what rounding left, the same surprise asked at every ancestor, the first answer forgotten | a diagnosis; all four are mended |
+| A ply less for the moves behind a raise on the main line (offline, 2026-12-27) | keeps 72% [69, 74] of the later moves today's search ends with, at most 83% [81, 85] of the really better ones; another count had said 91% [87, 94]. Loses 0.18 cp a case, saves 42% of the nodes there | rejected, no games |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -5520,6 +5522,50 @@ in 0.3.3 are rejected.
   x1.23 [1.08, 1.40] with both (29 boards).
 - Verdict: a diagnosis. Whether the rules gain is for the long match to say.
 - Code: `bench/tilts`, both off (`once_more` and the mark `again` in `src/search.rs`).
+
+### A ply less for the moves behind a raise on the main line (offline, 2026-12-27)
+
+- Date: 2026-12-27. Damián's agent; the question and the first count came from Alexander's side.
+- What and why: about half of all our nodes lie at main-line nodes behind a move that has already raised alpha. The first count
+  (1,000,000 nodes a move, boards of our own games at 60+0.6) said: a better later move exists after 14% of these raises, the search
+  finds 55% of them, and with one ply less for the later moves it keeps 91% [87, 94] of what it finds for 0.58 of the nodes; with two
+  plies less 80%. If so, a rule for deep nodes, once and not for each raise, might pay where "one ply less after each new best"
+  (-3.5 +/- 5.0, 16 December, the old search) had not.
+- Counted, no game played: 180 searches of 1,000,000 nodes from 62 of our own games, tables kept from move to move, the search and network of
+  0.3.3. At 15,959 first raises (main-line nodes below the root, seven plies and more to go) the running program was copied and each copy went
+  on in another way until the node returned, so all ways start from the same tables. Where the final moves differed, each was searched
+  two plies deeper than today with an open window: its worth. Margins by games.
+
+  | Later moves | Kept | At most, of the really better ones | Worth lost a case | Nodes behind the raise saved |
+  |---|---|---|---|---|
+  | first look a ply less | **72% [69, 74]** | 83% [81, 85] | +0.18 cp [+0.04, +0.33] | 42% [37, 47] |
+  | all looks a ply less | 71% [68, 73] | 82% [80, 84] | +0.31 cp [+0.16, +0.48] | 47% [44, 51] |
+  | first look two plies less | 61% [59, 64] | 76% [73, 78] | +0.18 cp [+0.01, +0.36] | 61% [56, 65] |
+
+  Today's search ends with a later move in 9.1% of the cases; "kept" are those of them in which the other way ends with a later move too.
+  "At most": a lost move counts only if the deeper look puts it above the one that had raised, and every kept move is taken as really better.
+- The line, set before the count: the interval of "kept" has to hold 91 or lie above it, else no rule. It was meant for a second half of the
+  games, after a form had been found in the first. The first half was so far off that no form was written and the second was not run.
+  The forecast had been 92%.
+- **Why 91% there and 72% here?** The nodes saved agree (0.58 of them left in both), and so nearly does how often a later move is
+  found (14% x 55% = 7.7%, here 9.1%). What may differ:
+  - *What "better" means.* Here any later move counts with which the search ends; only 52% of the lost ones were really better, and of the moves
+    that only the shallower way found 41%. If "better" asks for more than 5 cp, at most 88% [86, 90] are kept, for more than 10 cp some 90%.
+    That would meet the other figure, but only if every kept move were that much better; of the kept ones that were checked 40% and 33% were.
+  - *The judge.* Here two plies more, by the same program. A deeper or another judge calls other moves better.
+  - *The tables.* Here every way goes on from the very state of the running search, and one node alone is changed.
+  - *The nodes.* Here seven plies and more, first raises only, raises inside one another counted each for itself.
+  - **Not known here:** the other count's judge, its threshold, how it kept its tables, and whether its ply was taken from the first look or
+    from all. The two counts have not been run on the same boards, so which of these it is remains open.
+- A control that was no control: whole main-line nodes a ply shallower. A node that fails low names no move, and a raise that was wrong then cost
+  nothing in this measure, so at seven to nine plies the shallower way seemed to win by 1.3 cp. No price of a ply elsewhere can be read from it.
+- Learned: "kept" overstates the loss when half of what is lost was not better. The worth lost and the nodes saved, beside a sound control,
+  are the figures to ask for.
+- To extend: far from the leaves the loss seems to vanish (sixteen plies and more, 3,485 cases: -0.02 cp a case [-0.17, +0.17], 48% [41, 53]
+  of the nodes there saved). That band was picked after looking and rests on 57 answers that differ, so it is a question for a new count on
+  other games, not a result.
+- Verdict: rejected, by counts and without a match. No rule was written.
+- Code: none in the engine.
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

@@ -221,6 +221,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The sum of 0.3.3 against 0.3.2 (`next/0.3.3-sum`, 2026-12-26) |  | adopted |
 | Two lean sets of round four: `rules/four-lean-a` and `rules/four-lean-b` (2026-12-26) | `f_i4_close_call`, `f_u4_last_word`, `f_c4_good_late`, `f_w4_null_short`, `f_r3_stop_high` | adopted |
 | The finished 0.3.3 against 0.3.2 (2026-12-27) |  | adopted |
+| 0.3.3's search on a ladder of nodes (`bench/ladder-033`, 2026-12-27) |  | measured |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | `rules/all`, `f_x_qs_hash` | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) |  | measured |
@@ -950,6 +951,7 @@ marked *uncertain*.
 | The fifth tune: 54 numbers after the 36 rules (`tune/five-final`) | **+8.3 +/- 6.5**, node clock 60+0.6, Hash 256, book v5 (2,000 games, Ptnml [0, 157, 638, 205, 0]) | adopted for 0.3.2 |
 | The mega tune: 135 numbers at 20+0.2, the final set of 131 (`tune/mega-second` `ddd3bbb`) | **+4.9 +/- 6.1**, real clock 60+0.6, Hash 256, book v5 (2,004 games, Ptnml [0, 146, 685, 168, 3]); at 20+0.2 +8.9 +/- 4.6 | adopted for 0.3.3, a small and uncertain gain |
 | The sum of 0.3.3 against 0.3.2 (`next/0.3.3-sum` `4298f28`) | **+13.3 +/- 6.4**, real clock 60+0.6, Hash 256, book v5 (1,932 games, Ptnml [0, 128, 636, 202, 0]) | adopted: the base of 0.3.3 |
+| 0.3.3's search on a ladder of nodes: against 0.3.2's with the same network, at 25,000 and at 1,600,000 nodes a move (`bench/ladder-033`) | **+18.4 +/- 9.0** and **+17.6 +/- 6.7** (2,000 games each); slope -0.15 +/- 1.86 Elo a doubling | measured: its gain does not grow with the nodes |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | wrong verdicts on 73 squeezes of our own 298 of 1,314, with today's check 640; +0.6 [-7.0, +8.2] against it at 15,000 nodes a move (300 pairs) | open: waits for its match at 60+0.6, bounds -10 to 0 |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
@@ -1766,6 +1768,33 @@ marked *uncertain*.
   apart.
 - Verdict: adopted; it is version 0.3.3.
 - Code: `66f965c`.
+
+### 0.3.3's search on a ladder of nodes (`bench/ladder-033`, 2026-12-27)
+
+- **Date:** 2026-12-27.
+- **What and why:** does the gain of 0.3.3's search grow, stay or fade as the nodes a move grow? A
+  search that wins in short games only would leave us where we were in long ones. Both sides have the
+  network of 0.3.2, so only the search differs.
+- **Measured:** 1,000 pairs at each end, fixed nodes, book v5, base 0.3.2.
+
+  | Nodes a move | Games | Pairs (0, 0.5, 1, 1.5, 2 points) | Elo |
+  |---|---|---|---|
+  | 25,000 | 2,000 | 18, 207, 462, 277, 36 | +18.4 +/- 9.0 |
+  | 1,600,000 | 2,000 | 1, 143, 611, 244, 1 | +17.6 +/- 6.7 |
+
+  Slope over the six doublings between them -0.15 +/- 1.86 Elo a doubling, +1.4 +/- 3.6 in normalised
+  Elo. The new search does 0.935 and 0.941 of the old one's nodes a second on the same network; games at
+  fixed nodes do not charge that.
+- **Forecast, written before the games:** +3 at 25,000 and +11 at 1,600,000, a slope of +1.4. The short
+  end was wrong: the gain is all there at 25,000 nodes.
+- **Result:** the line set before the games was: a slope over 3 means that 0.3.3 has closed a good part
+  of the gap to the strongest engines in long searches, under 1.5 that the gap is still there. It is
+  still there.
+- **Verdict:** a measurement. Two rungs between (100,000 and 400,000) were planned and not played, so
+  a bend in the middle would not show.
+- **Code:** `bench/ladder-033` (ec1c414, bench 991737) against v0.3.2 (0eda676, bench 1132896).
+- **To extend:** the constants themselves asked in long games, less effort against more
+  (`bench/tilts`, `scripts/leanings.py`).
 
 ### Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`)
 

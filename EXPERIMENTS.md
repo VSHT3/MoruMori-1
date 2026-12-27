@@ -535,6 +535,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) |  | measured |
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
 | A last stage on results alone: it loses, and what had foretold it (`pp1024g8i`, 2026-12-27) | `exp/castle-rows` | rejected |
+| A finished network goes on for a few minutes with the engine's rounding in the loop ("polish"), 2026-12-27 | `net/h-polished`, `f_e_tempo` | inconclusive |
 | Our trainer read for silent faults: fifteen suspicions, no fault (2026-12-26) |  | measured |
 | Half the rate for the inputs and 144M more new rows at full size: `pp1024g8f` (2026-12-25) |  | rejected |
 | A correction of the label in the last stages only (2026-12-26) |  | rejected |
@@ -8187,6 +8188,7 @@ Recipe, loss, schedule.
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way, at the rate of the full runs: 0.67% less error, at double length 0.88%, two seeds each; games at twice that rate, 10+0.1: **+3.7 +/- 5.2** (4,000, two seeds); at 4 billion rows +0.22 +/- 0.14% more error; never joined 2.7 +/- 1.1% more error between moves | rejected |
 | Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, four seeds, +4.4 +/- 4.9 at 5+0.05 and +0.5 +/- 6.7 at 60+0.6 (2,000 games, Ptnml [2, 187, 618, 192, 1]) | rejected |
 | A last stage on results alone (`pp1024g8i`, 2026-12-27) | **-21.4 +/- 6.6**, node clock 10+0.1 (2,000 games, Ptnml [5, 240, 629, 125, 1]); results of unseen games read better, starts nobody chose -120 +/- 8 units | rejected |
+| A finished network goes on for a few minutes with the engine's rounding in the loop ("polish"), 2026-12-27 | 22 men and more -0.96 +/- 0.14% error; the build over all boards: games -0.34 +/- 0.11%, quiet nodes of the search +0.24 +/- 0.20%, starts nobody chose +0.04 +/- 0.05%; no result from games | not adopted: closed by the rule for last steps; a match was stopped unread |
 | Castling rights known from the first step: `pp1024g8i` (2026-12-27) | over 0.3.3's three networks +4.8 +/- 6.8, node clock 10+0.1 (2,192 games, Ptnml [4, 208, 640, 242, 2]); at 60+0.6 **+1.2 +/- 6.4** (2,000 games, Ptnml [0, 175, 643, 182, 0]); -2.90% error where the last stage alone gave -2.81% | rejected: level |
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) | half of the noise's cost is the same in every seed; moves and results together forecast 60 played pairs within 8.6 Elo (always 0: 19.5) and four sealed matches within 3 | a measurement; `exp/student-lab` |
 | A ruler from the order of quiet moves (2026-12-25) | how high a net's static answers rank the quiet move of our own deep search: 17.8 Elo off on 22 pairs held out by family (no change 14.7), 8.2 off on ten recipe pairs forecast with a frozen slope (no change 17.6); a net taught the order itself: +3.5 +/- 7.3 at 5+0.05 (1,908 games), +18 promised | a measurement: on probation as a sieve for recipes, no judge of targets, not to be trained on; `exp/move-ruler` |
@@ -10555,6 +10557,48 @@ Recipe, loss, schedule.
 - Limits: two things changed, the target and the choice of rows (played positions only). The same stage with the ordinary
   target on the same rows was not trained, so the loss is not divided between them. One seed.
 - Verdict: rejected.
+
+### A finished network goes on for a few minutes with the engine's rounding in the loop ("polish"), 2026-12-27
+
+- Date: 2026-12-27. Damián's agent. No result from games.
+- What and why: training works in floating point, the engine in rounded whole numbers. A finished network of ours is trained on for a short time as
+  the engine will read it, rounding included. No new weights, the same speed.
+- How: 600 steps of 16,384 boards, rate 3e-5 with a short rise and then down to 0, on 10 million rows of the network's own training files (our
+  self-play), 3 to 7 minutes on ten processor threads. About 1,800 of 18 million numbers change, nearly all by 1. Read through the engine's whole
+  numbers on games of a later generation that no network had learned from.
+- Change of the error in percent, less is better:
+
+  | Network | Polished | With the shift for the side to move taken out |
+  |---|---|---|
+  | `pp1024g8h` as in 0.3.3, 22 men and more | -1.37 +/- 0.15 | **-0.96 +/- 0.14**; squared error against results -1.21 +/- 0.45 (1e-4 a board) |
+  | the same, up to 21 men with a queen | -0.71 +/- 0.14 | **+0.00 +/- 0.14**; 4 to 9 men 2.5 to 10% worse |
+  | `pp1024g8i`, 22 and more | -1.43 +/- 0.13 | not measured |
+  | the same, with a queen | -1.23 +/- 0.13 | not measured |
+  | the same, up to 21 without a queen | +0.62 +/- 0.12, worse | not measured |
+  | `pp1024g8j`, 22 and more | -1.66 +/- 0.12 | not measured |
+
+- **The build for a match:** 0.3.3's network with its part for 22 men and more polished and the shift taken out, the two other parts as they were (`839ba05`
+  over `5157459`; bench 1180015, at depth 6 31556, where the parent has 1276886 and 32653). Trainer and engine agree on 12,000 of 12,000 boards.
+- **The finished exam of that build, over all boards:**
+
+  | Boards of games | Quiet nodes of the search | Starts nobody chose |
+  |---|---|---|
+  | -0.34 +/- 0.11% | **+0.24 +/- 0.20%** | +0.04 +/- 0.05% |
+
+  Better on games, worse on the nodes, by little but beyond the margin. A last step goes to a match only if it is better on games and
+  not worse on nodes and starts ("Error on nodes of the search beside error on boards of games"). So it fails.
+- **No games to report.** A match of 4,000 pairs at 10+0.1 on the node clock was begun before that rule stood. It was stopped after 3 of its 40 pieces, and nobody has read them: both sides
+  expected -0.5 Elo, give or take 3, so it could neither have proved the network nor tested the rule, and its machine hours were wanted elsewhere.
+- Learned:
+  1. **A last step worth 0.3 to 0.6% of the error belongs into the next network, not into a match of its own.** What it may win is smaller than the margin of such a match.
+  2. **Hold the mean answer for the side to move fixed.** The polish also moves a constant: -1.3 cp on full boards, -3.4 cp on boards with queens. On boards of
+     games the constant alone looks like a gain (-0.49 +/- 0.03% and -0.71 +/- 0.03% of the error). Games say no: `f_e_tempo` took 6 cp off the side to move and lost
+     3.3 +/- 1.8 and 2.1 +/- 2.4 Elo.
+  3. **Read the engine's whole numbers, not floating point.** Without rounding in the loop -1.51% became -0.18% in the engine (`pp1024g8i`, 22 men and more).
+- What it does not say: strength, either way. This network was one of the cases that led to the rule, so its failing there is no test of the rule. More steps, a
+  higher rate and rows from nodes of the search are not measured.
+- Verdict: not adopted, closed by the rule for last steps, not by games; a match was begun and stopped unread for its machine hours.
+- Code: none in the repository. The build is `839ba05` on `net/h-polished`, for the match only.
 
 ### Our trainer read for silent faults: fifteen suspicions, no fault (2026-12-26)
 

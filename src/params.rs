@@ -468,6 +468,12 @@ params! {
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
 
+    // Several threads teach and ask one set of correction tables, which grows
+    // with their number. As they mostly search the same positions, each error is
+    // taught several times, so they share the step as well.
+    // (Like idea: Igel.)
+    f_t4_common = 0, 0, 1;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.

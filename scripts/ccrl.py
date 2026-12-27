@@ -99,10 +99,11 @@ def flags(build):
 
 
 def verify_elf(binary, build):
-    """A static, position independent executable, on ARM for pages of up to 64 KB (phones have 4 or 16)."""
+    """A static executable, for PCs at a fixed address (scripts/both.py), for ARM
+    position independent, as Android demands, and for pages of up to 64 KB (phones have 4 or 16)."""
     kind, machine = struct.unpack_from('<HH', binary, 16)
     check(binary[:6] == b'\x7fELF\x02\x01' and machine == {ARM: 183, LINUX: 62}[build], 'Another kind of executable')
-    check(kind == 3, 'Not position independent')
+    check(kind == {ARM: 3, LINUX: 2}[build], 'Position independent or not, the wrong way round')
     offset, (size, count) = struct.unpack_from('<Q', binary, 32)[0], struct.unpack_from('<HH', binary, 54)
     for at in range(offset, offset + size * count, size):
         kind, _, start, address, _, length, _, align = struct.unpack_from('<IIQQQQQQ', binary, at)

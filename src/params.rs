@@ -507,8 +507,8 @@ params! {
     f_y6_lead_bold = 0, 0, 1;
     // Before the test of the hash move against the others searches them, the hash table is asked
     // about the positions they lead to: one that already reaches the bar answers it. (Counted
-    // at 1,600,000 nodes a move: 45 of 100 tests, 7.7% of all nodes, and the test
-    // says the same in 98 of 100.)
+    // at 1,600,000 nodes a move: it acts in 31 of 100 tests, and such a node takes 0.70 of
+    // its nodes. Its answer turns in 1 of 700 cases, as often rightly as wrongly.)
     f_v_replies = 0, 0, 1;
     // At an expected-all node with this many plies and more to go the first look at each late move is
     // a ply shallower; what beats alpha is searched again in full. (Not on the main line, where

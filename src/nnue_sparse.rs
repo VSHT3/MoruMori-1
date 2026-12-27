@@ -1602,20 +1602,55 @@ mod neon {
     /// `sum` plus the dot products of each 4 bytes of `x` (0..=127, so
     /// they read the same as signed) with those of `w`.
     #[inline(always)]
-    unsafe fn dot<const DOT: bool>(sum: int32x4_t, x: int8x16_t, w: *const i8) -> int32x4_t {
+    unsafe fn dot(sum: int32x4_t, x: int8x16_t, w: *const i8) -> int32x4_t {
+        unsafe { vdotq_s32(sum, x, vld1q_s8(w)) }
+    }
+
+    /// The outputs of a layer with the weights `w` and the bias `b` on a
+    /// processor without dot products, for blocks of four inputs (0..=127) at
+    /// `x`, whose numbers come two by two: two products of 127 by 128 fit in
+    /// 16 bits, so a pair is added up before anything is widened.
+    #[inline(always)]
+    unsafe fn pairs<const OUT: usize>(w: *const i8, x: *const i32, b: &[i32; OUT], blocks: impl Iterator<Item = (usize, Option<usize>)>) -> [i32; OUT] {
+        const { assert!(OUT == 16 || OUT == 32) };
         unsafe {
-            let w = vld1q_s8(w);
-            if DOT {
-                vdotq_s32(sum, x, w)
-            } else {
-                let p = vpaddq_s16(vmull_s8(vget_low_s8(x), vget_low_s8(w)), vmull_high_s8(x, w));
-                vpadalq_s16(sum, p)
+            let mut lo = [vdupq_n_s32(0); 8];
+            let mut hi = lo;
+            let input = |i: usize| vreinterpretq_s8_s32(vld1q_dup_s32(x.add(i)));
+            for (i, j) in blocks {
+                let xi = input(i);
+                for r in 0..OUT / 4 {
+                    let wi = vld1q_s8(w.add(4 * OUT * i + 16 * r));
+                    let (mut p, mut q) = (vmull_s8(vget_low_s8(xi), vget_low_s8(wi)), vmull_high_s8(xi, wi));
+                    if let Some(j) = j {
+                        let (xj, wj) = (input(j), vld1q_s8(w.add(4 * OUT * j + 16 * r)));
+                        (p, q) = (vmlal_s8(p, vget_low_s8(xj), vget_low_s8(wj)), vmlal_high_s8(q, xj, wj));
+                    }
+                    lo[r] = vpadalq_s16(lo[r], p);
+                    hi[r] = vpadalq_s16(hi[r], q);
+                }
             }
+            let mut y = [0i32; OUT];
+            for r in 0..OUT / 4 {
+                vst1q_s32(y.as_mut_ptr().add(4 * r), vaddq_s32(vld1q_s32(b.as_ptr().add(4 * r)), vpaddq_s32(lo[r], hi[r])));
+            }
+            y
         }
     }
 
     #[inline(always)]
     pub unsafe fn layer1<const DOT: bool>(head: &Head, l1: &Input) -> [i32; L1] {
+        if !DOT {
+            let two = l1.words().enumerate().flat_map(|(word, mut bits)| {
+                let mut next = move || {
+                    let i = (bits != 0).then(|| word * 64 + bits.trailing_zeros() as usize);
+                    bits &= bits.wrapping_sub(1);
+                    i
+                };
+                std::iter::from_fn(move || next().map(|i| (i, next())))
+            });
+            return unsafe { pairs(head.l1_w.as_ptr().cast(), l1.bytes.as_ptr().cast(), &head.l1_b, two) };
+        }
         // V vectors of four sums cover the outputs of one block; two blocks
         // go into separate sums (8 registers at L1 = 16, 16 at 32, of 32).
         const V: usize = L1 / 4;
@@ -1635,7 +1670,7 @@ mod neon {
                         bits &= bits - 1;
                         let xi = vreinterpretq_s8_s32(vdupq_n_s32(x.add(i).read_unaligned()));
                         for r in 0..V {
-                            s[V * $k + r] = dot::<DOT>(s[V * $k + r], xi, w.add(i * 4 * L1 + 16 * r));
+                            s[V * $k + r] = dot(s[V * $k + r], xi, w.add(i * 4 * L1 + 16 * r));
                         }
                     }};
                 }
@@ -1660,6 +1695,10 @@ mod neon {
     #[inline(always)]
     pub unsafe fn layer2<const DOT: bool>(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
         const { assert!(L2 == 32) };
+        if !DOT {
+            let two = (0..2 * L1 / 4).step_by(2).map(|j| (j, Some(j + 1)));
+            return unsafe { pairs(head.l2_w.as_ptr().cast(), x.as_ptr().cast(), &head.l2_b, two) };
+        }
         unsafe {
             let w = head.l2_w.as_ptr().cast::<i8>();
             let x = x.as_ptr().cast::<i32>();
@@ -1670,7 +1709,7 @@ mod neon {
             for j in 0..2 * L1 / 4 {
                 let xj = vreinterpretq_s8_s32(vdupq_n_s32(x.add(j).read_unaligned()));
                 for r in 0..8 {
-                    s[r] = dot::<DOT>(s[r], xj, w.add(j * 4 * L2 + 16 * r));
+                    s[r] = dot(s[r], xj, w.add(j * 4 * L2 + 16 * r));
                 }
             }
             let mut y = [0i32; L2];

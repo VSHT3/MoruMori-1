@@ -257,6 +257,27 @@ fn static_exchange() {
     }
 }
 
+/// What the side that has just moved threatens, exchanges counted: a man that
+/// is guarded, or whose attacker is pinned, is no threat.
+#[test]
+fn threats_count_the_exchange() {
+    init();
+    for (fen, wins) in [
+        ("4k3/8/8/3n4/8/8/8/3RK3 b - - 0 1", 320),
+        // Guarded by a pawn: the rook would be lost for the knight.
+        ("4k3/8/2p5/3n4/8/8/8/3RK3 b - - 0 1", 0),
+        // The rook is pinned by the bishop and may not take the knight; ...
+        ("4k3/8/8/5n2/7b/8/5R2/4K3 b - - 0 1", 0),
+        // ... pinned along the rank it still wins the rook that pins it.
+        ("4k3/8/8/3n4/8/8/8/K2R3r b - - 0 1", 500),
+        ("4k3/8/8/8/8/8/8/3RK3 b - - 0 1", 0),
+    ] {
+        let pos = Position::from_fen(fen).unwrap();
+        let most = (0..1000).take_while(|&lead| pos.threatens_more_than(lead)).count() as i32;
+        assert_eq!(most, wins, "{fen}");
+    }
+}
+
 /// What `side` gains by the exchange on `to`, where a piece worth `standing`
 /// waits to be taken: the definition itself, one capture at a time. Pieces in
 /// `held` take no part in it, but a king may not take what they guard.
@@ -747,4 +768,49 @@ fn upcoming_repetition_matches_trying_every_move() {
         }
     }
     assert!(checked > 20_000 && found > 1_000, "checked {checked}, found {found}");
+}
+
+#[test]
+fn the_best_exchange_is_worth_what_see_says() {
+    init();
+    let count = if cfg!(debug_assertions) { 500 } else { 20_000 };
+    let (mut asked, mut less) = (0, 0);
+    for pos in random_positions(count, 37) {
+        // (What a pawn wins by promoting is not counted.)
+        let seventh = if pos.stm == WHITE { RANK_7 } else { RANK_2 };
+        if pos.in_check() || pos.piece_bb(pos.stm, PAWN) & seventh != 0 {
+            continue;
+        }
+        let takes = |m: &&Move| m.is_capture() && !m.is_en_passant();
+        let most = pos.legal_moves().as_slice().iter().filter(takes).map(|&m| plain_see(&pos, m)).max().unwrap_or(0).max(0);
+        let (won, mv) = pos.best_exchange(!0);
+        assert!(won <= most, "{won} for {most} in {}", pos.fen());
+        if won > 0 {
+            assert!(pos.is_pseudo_legal(mv) && pos.is_legal(mv));
+            assert_eq!(won, plain_see(&pos, mv), "{} in {}", mv.to_uci(), pos.fen());
+        }
+        asked += 1;
+        less += (won < most) as i32;
+    }
+    // Now and then a dearer man takes better than the cheapest.
+    assert!(less * 200 <= asked, "{less} of {asked}");
+}
+
+#[test]
+fn a_lost_man_is_made_up_for() {
+    init();
+    let amended = |fen: &str, mv: &str| {
+        let pos = Position::from_fen(fen).unwrap();
+        let mv = pos.parse_move(mv).unwrap();
+        assert!(!pos.see_ge(mv, 0));
+        pos.is_amended(mv)
+    };
+    // The pawn that takes the knight guards the bishop too, ...
+    assert!(amended("6k1/8/8/4p3/5b2/1N6/8/5RK1 w - - 0 1", "b3d4"));
+    // ... which another pawn guards here.
+    assert!(!amended("6k1/8/8/4p1p1/5b2/1N6/8/5RK1 w - - 0 1", "b3d4"));
+    // The bishop opens the rook's line to the queen.
+    assert!(amended("3q3k/8/p7/8/8/3B4/8/3R2K1 w - - 0 1", "d3b5"));
+    // One of two that can take has nothing else to do.
+    assert!(!amended("6k1/8/8/2p1p3/5b2/1N6/8/5RK1 w - - 0 1", "b3d4"));
 }

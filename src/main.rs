@@ -14,7 +14,6 @@ mod cpu;
 #[cfg(not(single))]
 mod datagen;
 mod eval;
-mod hanging;
 #[cfg(not(single))]
 mod journal;
 mod machine;
@@ -22,6 +21,7 @@ mod machine;
 #[cfg(test)]
 #[path = "../consoles/src/maths.rs"]
 mod maths;
+mod menace;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]
@@ -36,12 +36,14 @@ mod search;
 mod single;
 #[cfg(test)]
 mod slow;
+mod story;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod chess960_tests;
 #[cfg(threats)]
 mod threats;
+mod tide;
 mod tt;
 mod types;
 mod uci;

@@ -15,10 +15,10 @@ mod bench;
 mod cpu;
 #[path = "../../src/eval.rs"]
 mod eval;
-#[path = "../../src/hanging.rs"]
-mod hanging;
 #[path = "../../src/machine.rs"]
 mod machine;
+#[path = "../../src/menace.rs"]
+mod menace;
 #[path = "../../src/nnue.rs"]
 mod nnue;
 #[path = "../../src/params.rs"]
@@ -33,6 +33,10 @@ mod position;
 mod search;
 #[path = "../../src/single.rs"]
 mod single;
+#[path = "../../src/story.rs"]
+mod story;
+#[path = "../../src/tide.rs"]
+mod tide;
 #[path = "../../src/threats.rs"]
 mod threats;
 #[path = "../../src/tt.rs"]

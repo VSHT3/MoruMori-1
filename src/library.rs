@@ -23,9 +23,9 @@ mod attacks;
 mod bench;
 mod board;
 mod eval;
-mod hanging;
 mod journal;
 mod machine;
+mod menace;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]
@@ -33,8 +33,10 @@ mod pawn_pairs;
 mod play;
 mod position;
 mod search;
+mod story;
 #[cfg(threats)]
 mod threats;
+mod tide;
 mod tt;
 mod types;
 mod uci;

@@ -742,8 +742,9 @@ impl Accumulators {
                 (pos.castling, pos.apart) = (prev.castling, prev.apart);
             }
         }
-        let e = &mut self.memory.stack[at];
-        refresh(net, &mut self.memory.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[2 * self.part + persp], &pos, persp);
+        let memory = &mut *self.memory;
+        let e = &mut memory.stack[at];
+        refresh(net, &mut memory.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[2 * self.part + persp], &pos, persp);
         e.computed[2 * self.part + persp] = true;
     }
 

@@ -23,9 +23,9 @@ pub const LENT: i32 = 128;
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
 
-/// The bucket array, all zero bytes (a valid empty table). On Linux a table
-/// of 2 MiB or more is on huge pages (`zeroed`); it cannot change what a
-/// search does.
+/// The bucket array, all zero bytes (a valid empty table). On Linux, and on
+/// Windows where the user may, a table of 2 MiB or more is on huge pages
+/// (`zeroed`); it cannot change what a search does.
 struct Table {
     ptr: std::ptr::NonNull<Bucket>,
     len: usize,
@@ -69,7 +69,8 @@ unsafe fn mark_huge(_: *mut u8, _: usize) {}
 
 /// Memory full of zeros, or null if the system has no room for it. On Linux
 /// what is aligned to a huge page is marked for them before its first touch,
-/// which removes most of the processor's page-table misses.
+/// which removes most of the processor's page-table misses. Windows has pages
+/// of that size only for some (src/pages.rs). To be given back with `free`.
 ///
 /// # Safety
 /// As for `std::alloc::alloc`: `layout` must not be empty.
@@ -85,7 +86,81 @@ pub unsafe fn zeroed(layout: std::alloc::Layout) -> *mut u8 {
             return p;
         }
     }
+    #[cfg(windows)]
+    {
+        let p = crate::pages::zeroed(layout.size());
+        if !p.is_null() {
+            return p;
+        }
+    }
     unsafe { std::alloc::alloc_zeroed(layout) }
+}
+
+/// Give back what `zeroed` or the global allocator gave.
+///
+/// # Safety
+/// As for `std::alloc::dealloc`: it was given for this layout, and nobody uses
+/// it any more.
+pub unsafe fn free(p: *mut u8, layout: std::alloc::Layout) {
+    #[cfg(windows)]
+    if unsafe { crate::pages::free(p) } {
+        return;
+    }
+    unsafe { std::alloc::dealloc(p, layout) }
+}
+
+/// The owner of one value in memory from `zeroed`: a box, except on Windows,
+/// whose large pages a box could not give back. There the compiler lends out
+/// two of its fields at once only by way of `&mut *own`.
+#[cfg(not(windows))]
+pub type Own<T> = Box<T>;
+#[cfg(windows)]
+pub struct Own<T>(std::ptr::NonNull<T>);
+
+#[cfg(windows)]
+mod own {
+    use super::Own;
+
+    // SAFETY: it owns its value as a box does.
+    unsafe impl<T: Send> Send for Own<T> {}
+    unsafe impl<T: Sync> Sync for Own<T> {}
+
+    impl<T> Own<T> {
+        /// # Safety
+        /// `p` is from `zeroed`, for the layout of `T`, holds a valid value and
+        /// has no other owner.
+        pub unsafe fn from_raw(p: *mut T) -> Own<T> {
+            // SAFETY: a value is never at null.
+            Own(unsafe { std::ptr::NonNull::new_unchecked(p) })
+        }
+    }
+
+    impl<T> std::ops::Deref for Own<T> {
+        type Target = T;
+        #[inline(always)]
+        fn deref(&self) -> &T {
+            // SAFETY: valid until `drop`.
+            unsafe { self.0.as_ref() }
+        }
+    }
+
+    impl<T> std::ops::DerefMut for Own<T> {
+        #[inline(always)]
+        fn deref_mut(&mut self) -> &mut T {
+            // SAFETY: as above, and nobody else has it.
+            unsafe { self.0.as_mut() }
+        }
+    }
+
+    impl<T> Drop for Own<T> {
+        fn drop(&mut self) {
+            // SAFETY: as `from_raw` was promised, and this is the end of it.
+            unsafe {
+                self.0.as_ptr().drop_in_place();
+                super::free(self.0.as_ptr().cast(), std::alloc::Layout::new::<T>());
+            }
+        }
+    }
 }
 
 // Bytes of the tables this thread has made and not dropped, and the most
@@ -219,7 +294,7 @@ impl Drop for Table {
     fn drop(&mut self) {
         #[cfg(test)]
         HELD.with(|h| h.set((h.get().0.wrapping_sub(self.layout.size()), h.get().1)));
-        unsafe { std::alloc::dealloc(self.ptr.as_ptr().cast(), self.layout) }
+        unsafe { free(self.ptr.as_ptr().cast(), self.layout) }
     }
 }
 

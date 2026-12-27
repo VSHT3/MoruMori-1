@@ -116,7 +116,8 @@ fn pages(memory: *mut u8, bytes: usize, part: usize, parts: usize) -> impl Itera
 /// So much of a table each hand makes at a time.
 const MOUTHFUL: usize = 16 << 20;
 /// How many milliseconds a table waits for huge pages, beside 250 for every
-/// gigabyte of a hand: where they are at hand, it takes about as long.
+/// gigabyte: where they are at hand, one thread takes about as long, and a
+/// table of 256 GB is worth a minute of waiting, for a game with it takes hours.
 const PATIENCE: usize = 2000;
 
 /// `zeroed` for a large table: one thread would take long over hundreds of
@@ -149,7 +150,7 @@ unsafe fn zeroed_by(crew: &Crew, layout: std::alloc::Layout) -> *mut u8 {
         let start = crate::search::Instant::now();
         for from in (0..bytes).step_by(parts * MOUTHFUL) {
             let (memory, bytes) = (p.add(from), (bytes - from).min(parts * MOUTHFUL));
-            if huge && start.elapsed().as_millis() as usize <= PATIENCE + (from / parts >> 22) {
+            if huge && start.elapsed().as_millis() as usize <= PATIENCE + (from >> 22) {
                 mark_huge(memory, bytes);
             }
             let memory = std::sync::atomic::AtomicPtr::new(memory);

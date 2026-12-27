@@ -452,7 +452,10 @@ impl TT {
                 }
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.
-                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth
+                // Laboratory, form 3: with more than four threads a result keeps its place
+                // against every shallower one.
+                let kept = if self.crew.threads() > 4 && crate::turns::FORM.load(Relaxed) == 3 { 1 } else { 4 + 2 * pv as i32 };
+                if bound != BOUND_EXACT && old_age == age && depth + kept <= old.depth
                 {
                     if mv != old.mv {
                         let patched = (data & !0xFFFF) | mv.0 as u64;

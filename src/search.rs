@@ -161,7 +161,7 @@ fn place(number: i32) -> i32 {
 #[inline(always)]
 fn told_at(pos: &Position, mv: Move) -> (usize, u64) {
     let key = pos.table_key() ^ (mv.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    (key as usize % TOLD, key >> 32 << 32)
+    (key as usize & ((1 << crate::turns::BITS.load(Relaxed)) - 1), key >> 32 << 32)
 }
 
 /// What a test of thread `id` found that looked `look` plies deep (1 to 255): the
@@ -218,7 +218,7 @@ impl Shared {
             nodes: (0..crew.threads()).map(|_| AtomicU64::new(0)).collect(),
             hit: Mutex::new(None),
             networks: (0..crew.places()).map(|_| Mutex::default()).collect(),
-            told: (0..if crew.threads() > 1 { TOLD } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
+            told: (0..if crew.threads() > 1 { 1 << crate::turns::BITS.load(Relaxed) } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
             crew,
         })
     }
@@ -576,6 +576,7 @@ pub struct Worker {
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
+    pub notes: crate::turns::Notes,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1324,6 +1325,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             borrowed: 0,
+            notes: Default::default(),
         }
     }
 
@@ -1705,6 +1707,9 @@ impl Worker {
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
+        if self.nodes % crate::turns::T_NODES == 0 && crate::turns::ON.load(Relaxed) {
+            crate::turns::pass(self.id, false);
+        }
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
@@ -1959,7 +1964,12 @@ impl Worker {
             return None;
         }
         let (at, mark) = told_at(pos, mv);
-        answers(self.sh.told[at].load(Relaxed), mark, self.id, bar, beta, look)
+        let heard = answers(self.sh.told[at].load(Relaxed), mark, self.id, bar, beta, look);
+        if crate::turns::ON.load(Relaxed) {
+            crate::turns::ASKED.fetch_add(1, Relaxed);
+            crate::turns::HEARD.fetch_add(heard.is_some() as u64, Relaxed);
+        }
+        heard
     }
 
     /// Tell all threads what a test has found. (Only a test made here comes to
@@ -1993,7 +2003,16 @@ impl Worker {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        let at = self.notes.visits.len();
+        let (before, kept) = (self.nodes, std::mem::take(&mut self.notes.below));
+        let r = self.search_in(pos, alpha, beta, depth, ply, cut_node);
+        self.notes.leave(&self.sh.tt, at, self.nodes - before, kept);
+        r
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn search_in(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -2007,6 +2026,9 @@ impl Worker {
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
+        if self.nodes % crate::turns::T_NODES == 0 && crate::turns::ON.load(Relaxed) {
+            crate::turns::pass(self.id, false);
+        }
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
@@ -2098,6 +2120,9 @@ impl Worker {
             let share = eval_shallow();
             if half { (own * (128 - share) + sharp * share) / 128 } else { sharp }
         };
+        if !testing {
+            self.notes.visit(pos.table_key(), depth, pv_node, &entry);
+        }
         let raw_eval;
         let mut doubt = 0;
         // What the tables learn from is the node's own evaluation.
@@ -2724,6 +2749,16 @@ impl Worker {
                     let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
                     spared -= spared * kept / 128;
                 }
+                // Laboratory: what makes the helpers from the fourth on differ.
+                if self.id >= 4 {
+                    match crate::turns::FORM.load(Relaxed) {
+                        // Everyone with reductions of its own, up to 7/16 of a ply.
+                        1 => spared += ((self.id * 5 % 8) as i32 * 2 - 7) * 64,
+                        // Everyone looks at another root move in full.
+                        2 if root && seen == 2 + self.id % 24 => spared = 0,
+                        _ => {}
+                    }
+                }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
@@ -3113,6 +3148,9 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            if crate::turns::LOG.load(Relaxed) {
+                self.notes.finished.push((depth, self.nodes, result.best.to_uci(), score));
+            }
             // The first iterations know less than the search before did.
             if depth >= plan_from() {
                 self.plan = [[0; 64]; 2];
@@ -3283,9 +3321,15 @@ pub fn go(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, answer: 
 #[cfg(not(single))]
 fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: usize, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
+    let t0 = Instant::now();
+    let (begun, ended, over) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+    let (begun, ended, over) = (&begun, &ended, &over);
     sh.tt.new_search();
     for n in &sh.nodes {
         n.store(0, Relaxed);
+    }
+    if crate::turns::ON.load(Relaxed) {
+        crate::turns::deal(workers.len());
     }
     let (main, helpers) = workers.split_first_mut().unwrap();
     sh.crew.settle(0);
@@ -3298,7 +3342,7 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
         let start = move || {
             for h in helpers {
                 // A search that is over needs no more of them.
-                if many && sh.stop.load(Relaxed) {
+                if many && sh.stop.load(Relaxed) && !crate::turns::ON.load(Relaxed) {
                     break;
                 }
                 let helper_limits =
@@ -3306,7 +3350,19 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
                 let id = h.id;
                 let started = std::thread::Builder::new().stack_size(stack).spawn_scoped(scope, move || {
                     sh.crew.settle(id);
-                    h.iterate(pos, &helper_limits)
+                    begun.fetch_max(t0.elapsed().as_micros() as u64, Relaxed);
+                    let on = crate::turns::ON.load(Relaxed);
+                    if on {
+                        crate::turns::wait(id);
+                    }
+                    let r = h.iterate(pos, &helper_limits);
+                    if on {
+                        crate::turns::pass(id, true);
+                    }
+                    if !on {
+                        ended.fetch_max(t0.elapsed().as_micros() as u64, Relaxed);
+                    }
+                    r
                 });
                 if let Err(e) = started {
                     if !limits.silent {
@@ -3325,15 +3381,27 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
             println!("info string searching with 1 thread, the system refuses another: {e}");
         }
         let result = main.iterate(pos, limits);
+        if crate::turns::ON.load(Relaxed) {
+            sh.stop.store(true, Relaxed);
+            crate::turns::pass(0, true);
+        }
         // "go infinite" must not answer until told to stop, nor a pondering
         // search before the expected move has come.
         while (limits.infinite || limits.ponder && sh.hit.lock().unwrap().is_none()) && !sh.stop.load(Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+        over.store(t0.elapsed().as_micros() as u64, Relaxed);
         sh.stop.store(true, Relaxed);
         answer(&SearchResult { nodes: sh.total_nodes(), ..result });
         result
     });
+    if !limits.silent {
+        println!(
+            "info string last helper began {} us after go, last ended {} us after the main thread",
+            begun.load(Relaxed),
+            ended.load(Relaxed) as i64 - over.load(Relaxed) as i64
+        );
+    }
     SearchResult { nodes: sh.total_nodes(), ..result }
 }
 

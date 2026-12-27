@@ -103,6 +103,7 @@ export const TONE = {
     clear: 90, floor: 28, open: 0.25, over: 0.03,
     king: { ratio: 3 / 8, gain: 0.2, attack: 0.007, tail: 0.3 },
     pieces: { gain: 0.09, apart: [0.6, 2.4] }, // seconds since the piece before: from no sub to all of it
+    name: { ratio: 1 / 4, gain: 0.19, attack: 0.12, tail: 1.3 },
     move: { ratio: 3 / 8, gain: 0.24, attack: 0.007, tail: 0.32 },
     home: { ratio: 3 / 8, gain: 0.12, attack: 0.008, tail: 0.24 },
     stand: { ratio: 1 / 4, gain: 0.2, attack: 0.015, tail: 1.3 },
@@ -229,6 +230,8 @@ export const TONE = {
       light: { notes: [6, 9, 12], gain: 0.008, air: 0.014, low: 900, high: 2600 },
       orb: { white: [3, 4, 9 / 2, 6], black: [3 / 2, 2, 9 / 4, 3], gain: 0.04, attack: 0.1, tail: 1, passes: 0.9, closest: 0.8 },
     },
+    // Threads grow out of the pieces, as in the opening, but from afar.
+    threads: { count: 7, power: 0.8, each: 1, gain: 0.014, bell: 0.012, tail: 0.35, damp: 0.07, pan: 0.6 },
     twin: { notes: [6, 9 / 2, 8], gain: 0.013, after: 0.3, attack: 0.05, tail: 0.7, closest: 2.5, calm: 2.5 },
   },
 
@@ -357,6 +360,19 @@ export const TONE = {
       seconds: 6, notes: [3 / 4, 1, 3 / 2, 2, 9 / 4, 3, 4], gain: 0.034, tilt: 0.45, attack: 2.4, tail: 2.6,
       period: 15, wide: 0.95, behind: 0.3, // how much quieter a voice is at the far side of its round
       dark: 380, bright: 950, over: 1.2, drop: 0.03, high: 3,
+    },
+    // The end of the second film: the galaxy from above, its great chord, and how it narrows to one tone, that of
+    // the point with which the film began; the name; and everything goes, that tone last.
+    name: {
+      over: 1.2, every: 0.4, attack: 2.4, period: 15, faster: 2.2, wide: 0.95, tilt: 0.45,
+      notes: [3 / 4, 1, 3 / 2, 2, 9 / 4, 3, 4], gain: 0.034, great: 2.1, dark: 380, bright: 950, full: 1900,
+      point: 4, light: 0.034, breath: 0.25, drop: 0.03, high: 3,
+      letters: { notes: [3 / 2, 2, 9 / 4, 3, 4, 9 / 2, 6], gain: 0.03, attack: 0.5, tail: 1.3 },
+      stands: {
+        strings: [[1 / 2, 0.8], [3 / 4, 1], [1, 0.7], [3 / 2, 0.5], [5 / 2, 0.25]], glass: [2, 3, 5, 6],
+        gain: 0.13, bells: 0.045, bright: 850, tail: 2.3,
+      },
+      leaves: { count: 16, gain: 0.02, pitch: [0.85, 0.3], cutoff: 4200, bed: 0.9 },
     },
     // Down into its middle: every voice sinks from its place at the side to the centre, past the neighbour of
     // its last note, and grows; it ends where a morph() begins.
@@ -783,7 +799,7 @@ function chordValues(nodes, before, id, shape) {
 }
 
 // What takes its time in the scene Training and can be broken off.
-const COURSES = new Set(['dark', 'home', 'patter', 'loose', 'stand', 'forge', 'rise', 'today', 'fall', 'above', 'dive']);
+const COURSES = new Set(['dark', 'home', 'patter', 'loose', 'stand', 'forge', 'rise', 'today', 'fall', 'above', 'dive', 'name']);
 
 export class Sound {
   #live;
@@ -1051,6 +1067,7 @@ export class Sound {
    *   flight     along the best line, for `seconds`, from `fromSeconds` on; `orbs` [{ time, x, white }] are the positions
    *              that are passed, `levels` how fast it goes, told as for shimmer; strength 0 ends it
    *   twin       a line reaches a position met before, which is at `to`
+   *   threads    threads grow out of the pieces within `seconds`, very soft; it can sound within an `open`
    *   land       the best move lands on the board; the only bass of the scene. Can be called `ahead` seconds before
    * Lines and cuts that come too fast are thinned out here.
    */
@@ -1063,6 +1080,10 @@ export class Sound {
     const at = clamp(x, -1, 1);
     const much = clamp(strength);
     const { fold, iteration } = TONE.search;
+    if (type === 'threads') {
+      this.#growThreads(start, Math.max(1.5, seconds ?? 3.3), much);
+      return;
+    }
     this.#leaveCourses(start, TONE.training.room.melt);
     if (type === 'fold' || type === 'open' || type === 'end') {
       this.#count.iteration = 0;
@@ -1116,7 +1137,11 @@ export class Sound {
    *   fall    all of it falls into the middle within `seconds`; a morph() goes on from there
    *   above   the view from high above, for `seconds`, slowly turning; `arrivals` [{ at, x }] are heard as soft drops
    *   dive    from there down into the middle within `seconds`; a morph() goes on from there
-   * dark, patter, loose, forge, rise, today, fall, above and dive can begin `fromSeconds` into their
+   *   name    the end of the second film, from the view above on, to `moments`, in seconds from its beginning:
+   *           arrivals [{ at, x }], great [from, to] (the whole galaxy stands), narrow [from, to] (into one light),
+   *           letters [{ at, x }], stands, leaves [from, to] (star by star) and light [from, to] (the very last).
+   *           Everything ends with it, the bed too
+   * dark, patter, loose, forge, rise, today, fall, above, dive and name can begin `fromSeconds` into their
    * course; any of them, home or stand with `strength` 0 breaks off whichever is
    * running. `at` is in seconds from the beginning of the course.
    *
@@ -2196,6 +2221,27 @@ export class Sound {
     });
   }
 
+  /** Bowed notes that rise to a star each, one after the other and ever faster. */
+  #growThreads(start, length, strength) {
+    const { count, power, each, gain, bell, tail, damp, pan } = TONE.search.threads;
+    const { notes, rise } = TONE.opening.threads;
+    const group = this.#group([], start, mix(0.5, 1, strength));
+    const clock = { from: 0, when: (seconds) => start + seconds };
+    const last = length - each - 0.35;
+    for (let k = 0; k < count; k++) {
+      const begins = last * (Math.log(k + 1) / Math.log(count)) ** power;
+      const lands = begins + each * mix(1, 0.7, k / count);
+      const side = (k & 1 ? 1 : -1) * pan * mix(0.5, 1, hash(k, 451));
+      this.#line(group, clock, this.#bow, {
+        pitch: ease([begins, lands], notes[k] / mix(...rise, k / count), notes[k], true),
+        level: [[begins, 0], [mix(begins, lands, 0.4), 0.6 * gain], ...fall(lands, gain, tail)],
+        pan: ease([begins, lands], 0, side),
+      });
+      this.#strike(group, clock, lands, this.#touch, { rate: notes[k] / 2, gain: bell, pan: side });
+    }
+    group.out.gain.setTargetAtTime(0, start + length - 5 * damp, damp);
+  }
+
   /** The bed goes at `start` and everything else at `end`, echo included. If no best move follows, both return by themselves. */
   #silence(start, end) {
     const { to, fade, longest, back } = TONE.search.flight.hush;
@@ -2290,6 +2336,7 @@ export class Sound {
     else if (type === 'forge') {
       this.#make(this.#forge(start, strength, Math.max(0, fromSeconds), moments, score), start, fromSeconds);
     } else if (type === 'above') this.#turnAbove(start, length, strength, Math.max(0, fromSeconds), given);
+    else if (type === 'name') this.#sayName(start, strength, Math.max(0, fromSeconds), moments);
     else if (type === 'dive') this.#diveIn(start, length, strength, Math.max(0, fromSeconds));
     else if (fromSeconds < length) this.#travel(start, length, strength, Math.max(0, fromSeconds), course, given);
   }
@@ -2815,6 +2862,94 @@ export class Sound {
       const ratio = TONE.training.forge.drop.notes[note];
       this.#glint({ group, clock }, at, { ratio, loud: 0.8, pan: 0.8 * x, isGlass: i % 2 === 0, airy: false, seed: i });
     });
+  }
+
+  /** From the galaxy to a name, and to nothing. */
+  #sayName(start, strength, from, { arrivals = [], great, narrow, letters = [], stands, leaves, light }) {
+    const name = TONE.training.name;
+    const [folds, folded] = narrow;
+    const rises = (time) => smoothstep(great[0] - 3, great[0], time) * (1 - smoothstep(folds, folded, time));
+    const open = (time) => mix(mix(name.dark, name.bright, smoothstep(0, name.attack, time)), name.full, rises(time));
+    const { group, clock, filter, rear } = this.#swept(start, strength, from, open, folded);
+    const end = folded + 0.4;
+    const grid = Array.from({ length: Math.ceil(end / name.every) }, (_, i) => i * name.every);
+    // As it becomes smaller it turns faster.
+    let angle = 0;
+    const turns = grid.map((time) => {
+      angle += (2 * Math.PI * name.every * mix(1, name.faster, smoothstep(folds, folded, time))) / name.period;
+      return angle;
+    });
+    const wide = (time) => 1 - smoothstep(folds, folded, time);
+    const { notes } = name;
+    notes.forEach((ratio, i) => {
+      const own = (k) => turns[k] + (2 * Math.PI * i) / notes.length;
+      const loud = name.gain * Math.min(1.4, ratio ** -name.tilt);
+      // All of them on one note would be far louder than the chord was.
+      const chord = (time) => loud * smoothstep(0, name.attack, time) * mix(1, name.great, rises(time));
+      const level = (time) => mix(name.light / notes.length, chord(time), wide(time));
+      const back = (k) => TONE.around.circle * wide(grid[k]) * (0.5 - 0.2 * Math.cos(own(k)) - 0.3 * Math.cos(turns[k]));
+      this.#line(group, clock, ratio < 2 ? this.#string : this.#bow, {
+        pitch: [[0, ratio], ...ease([folds, folded], ratio, name.point, true)],
+        level: [...grid.map((time) => [time, level(time)]), ...fall(end, level(end), 0.5)],
+        pan: grid.map((time, k) => [time, name.wide * wide(time) * Math.sin(own(k))]),
+        into: filter,
+        behind: grid.map((time, k) => [time, back(k)]),
+        behindInto: rear,
+      });
+    });
+
+    // The one light, which breathes a little and is there to the end.
+    const [dims, dark] = light;
+    const held = Array.from({ length: Math.ceil(dims - folded) }, (_, i) => folded + i);
+    const point = this.#centred(group, 0.6);
+    const lamp = this.#gain(0);
+    const source = this.#oscillator(this.#glass, TONE.root * name.point);
+    this.#follow(lamp.gain, [
+      ...ease([mix(folds, folded, 0.6), folded - 0.1], 0, name.light),
+      ...held.map((time) => [time, name.light * (1 - name.breath * (0.5 - 0.5 * Math.cos((2 * Math.PI * (time - folded)) / 6)))]),
+      ...ease([dims, dark], 0.8 * name.light, 0),
+    ], clock);
+    chain(source, lamp, point);
+    this.#play(group, source, clock.when(mix(folds, folded, 0.6)), clock.when(dark));
+
+    const drops = this.#dropBank();
+    arrivals.forEach(({ at, x = 0 }, i) => {
+      if (at < from) return;
+      const note = drops.length - 1 - Math.floor(name.high * hash(i, 302));
+      this.#strike(group, clock, at, drops[note], { rate: 1, gain: name.drop, pan: 0.8 * clamp(x, -1, 1) });
+      const ratio = TONE.training.forge.drop.notes[note];
+      this.#glint({ group, clock }, at, { ratio, loud: 0.8, pan: 0.8 * x, isGlass: i % 2 === 0, airy: false, seed: i });
+    });
+    const how = name.letters;
+    letters.forEach(({ at, x = 0 }, i) => {
+      if (at < from) return;
+      const place = this.#panner(0.7 * clamp(x, -1, 1));
+      place.connect(group.in);
+      const ratio = how.notes[i % how.notes.length];
+      this.#tone(group, ratio, {
+        start: clock.when(at), attack: how.attack, gain: how.gain * ratio ** -0.3, tail: how.tail, destination: place,
+      });
+    });
+
+    if (stands >= from) {
+      const { strings, glass, gain, bells, bright, tail } = name.stands;
+      const at = clock.when(stands);
+      const word = this.#group(this.#courses, at, mix(0.6, 1, strength));
+      this.#behind(word, word.in, TONE.around.rear.end);
+      this.#sub(this.#courses, at, TONE.sub.name);
+      this.#strings(word, strings, { start: at, turn: at + 0.2, full: at + 1.2, tail, gain, dark: 160, bright });
+      this.#arpeggio(word, glass, { start: at + 0.2, step: 0.3, attack: 0.35, tail, gain: bells });
+    }
+
+    const { count, gain, pitch, cutoff, bed } = name.leaves;
+    this.#strew(group, clock, Array.from({ length: count }, (_, i) => {
+      const way = ((i + 0.4 * hash(i, 311)) / count) ** 1.5;
+      return {
+        at: mix(...leaves, way), sound: pick(this.#grains, mix(...pitch, way) + 0.2 * (hash(i, 312) - 0.5)),
+        pan: 0.5 * (2 * hash(i, 313) - 1), gain: gain * mix(1, 0.5, way),
+      };
+    }), cutoff);
+    this.#bedLevel.gain.setTargetAtTime(0, clock.when(leaves[0]), bed);
   }
 
   /** One long movement down and inwards; no noise, nothing that rises. */

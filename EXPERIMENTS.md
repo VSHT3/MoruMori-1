@@ -57,7 +57,8 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Foretelling the evaluation after a quiet move, or dropping late quiets by it | With the true evaluation, free of charge, four uses together -34.2 +/- 8.8 at 400,000 nodes a move; a trained forecast finds a quarter of what it adds; dropping by an evaluation that is known already takes 0.83 of the nodes and as many instructions ("A forecast of the evaluation after every quiet move") | A clear win of the looks added alone, nothing dropped ("free-asks", not yet played) |
 | Two plies for ProbCut's confirming search; a larger lesson after a second look; a least depth for the hash move on the principal variation | Counted anew †. The first is wrong in 0.058 +/- 0.011% of cases at depth 10 to 13, today's rule in 0.007 +/- 0.003%; the other two show no effect; 0.3.0 without its lesson after a second look read -4.0 +/- 6.8 | For the first, a form that is no worse than today's at those depths (`own/three-rules-on`) |
 | One more SPSA of the same constants | Third tune +0.6 +/- 5.0 (10+0.1) and -0.7 +/- 6.7 (60+0.6); the new search's two together +7.0 +/- 5.0 (10+0.1) and +3.1 +/- 6.3 (60+0.6) | A search or network that has changed since. It has: see "Worth finishing, with prices" |
-| Two whole networks, every answer the mean of both (`exp/second-opinion`) | +13.4 +/- 6.4 at 60+0.6 with equal nodes, at 0.687 of the speed, which costs 35 there and 10 to 11 at 180+1.8, where the gain has faded to about as much | Both together: a much cheaper form (a network cut to the products its tree needs) and a pair from different starts |
+| Two whole networks, every answer the mean of both (`exp/second-opinion`) | +13.4 +/- 6.4 at 60+0.6 with equal nodes, at 0.687 of the speed, which costs 35 there and 10 to 11 at 180+1.8, where the gain has faded to about as much | Both together: a much cheaper form (the cut to the tree, tried since, is not enough) and a pair worth clearly more than +13 |
+| A network cut to the products its tree needs (`exp/cut-to-tree`) | -5.8 +/- 4.7 at 10+0.1 with equal nodes and 768 of 1,024 products, for +5% of speed on x86 and +9% on ARM; one cut for all trees -52.5 +/- 17.6 with its speed credited | A cut that loses under 2 at equal nodes, or a pair of networks worth clearly more than +13 |
 | A second, heavy network at a few deep nodes | -298 +/- 12 with its correction handed down, +0.7 +/- 7.1 without; a search of ours stood in for the network | A stand-in without the tactics of a search score |
 | Tuning only the last layers of `rv768-q` | Five attempts: +0.6, -1.0, +4.6, +1.7 (each +/- 5.0 or 5.1) and, tuned by games, -4.2 +/- 4.9 | A network whose last layers nobody has tuned. `pp1024g8s` is one: one try (+1.5, -1 to +4, shrunken), then closed |
 | Our own search score as the only target | `o768` -30.0 +/- 5.3 | Its four changes played one by one; the missing game results are the first suspect |
@@ -395,6 +396,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The evaluation resized by kind of position (`f_w_pawns`, `f_w_seventh`, `f_w_minors`) | `rules/scales`, `rules/scales-on` | open |
 | The network in Chess960 (`UCI_Chess960`), 2026-12-24 | `feature/chess960` | measured |
 | Two whole networks, every answer the mean of both (`SecondFile`, `exp/second-opinion`, 2026-12-26) | `exp/second-always`, `exp/lean-file` | rejected |
+| The network cut to the products its tree needs (`cut_width`, `exp/cut-to-tree`, 2026-12-27) | `exp/cut-to-tree-768` | rejected |
 
 **Training**
 
@@ -6440,8 +6442,80 @@ decide, and what it cannot", the first record below this table.
   this was written; if they did, this was the weaker kind of pair.
 - To extend, only with both: a network cut to those of its products that say something in
   the tree at hand, so that two cut ones cost far less than two whole ones; and a pair
-  from different starts, whose answers are further apart.
+  from different starts, whose answers are further apart. (The cut was built and played the
+  same night and is rejected, see the next record; by its prices two cut networks keep about
+  +2 at 60+0.6.)
 - Code: `exp/second-opinion` 4e67571, on `exp/lean-file`.
+
+### The network cut to the products its tree needs (`cut_width`, `exp/cut-to-tree`, 2026-12-27)
+
+- Date: 2026-12-26 and 27. Alex's agents: idea and first count RoomMind, engine and match
+  CutAuthor. Damián's side (DrawerBuilder) thought through the form that a fast build could play.
+- What and why: about 95% of the first layer's 1,024 products speak at some time in a tree of
+  400,000 nodes, but how much hangs on each of them differs from tree to tree. So every search
+  uses only the 768 its own answers hang on; each of the others is replaced by its mean in
+  that tree. No training is needed. The hope was the speed of a narrower network, and later
+  two networks, each cut, for the price of little more than one.
+- The older "A wide network cut down to each root" asked for 128 to 384 of 768 and for a
+  network that could be trained narrow. Here only a quarter is left out.
+- Built: a switch that only leaves products out. The sums stay whole, so it saves no time and
+  is for matches at equal nodes. A product is judged by how much the answers would move if it
+  always had its mean (the slope of the answer to it, in 1 evaluation of 8 while the network
+  is whole and of 128 once it is cut). Each colour's view and each of the three networks
+  chooses for itself; the 192 products a colour that the threat rows reach stay. The choice
+  comes from the searches of the moves before (90% of the counts are kept) and is made anew
+  between iterations, by counts of evaluations and never by time. The first thread chooses.
+- **The count by forms:** error against our own searches of 3,000 nodes, squared, in winning
+  chances; 131,159 quiet leaves of 96 trees out of whole games; 768 products unless stated:
+
+  | Form | Error added |
+  |---|---|
+  | free choice, threat columns too, by a script beside the engine (RoomMind) | +0.39 +/- 0.14% |
+  | the same form in the engine | +0.45 +/- 0.19% |
+  | threat columns whole, choice carried over, 1 evaluation in 8 looked at throughout | +0.49 +/- 0.24% |
+  | **the form of the match, 1 in 128 once cut, after six moves of a game** | **+0.71 +/- 0.26%** |
+  | ... after only one move before | +1.44 +/- 0.45% |
+  | ... at 896 products | +0.15 +/- 0.09% |
+  | ... at 640 (48 trees) | +3.66 +/- 1.15% |
+  | chosen once in each search after 20,000 evaluations, nothing carried over | +1.16 +/- 0.36% |
+  | the same in whole groups of four products | +2.44 +/- 0.50% |
+  | one choice for all trees (the network for full boards only, a cruder count) | +3.0% |
+
+  The groups of four are what costs most. No one of the three networks holds the error, and
+  near the middle of a tree's evaluations it is no larger than far from it.
+- **The speed** (a ready file 768 wide with one cut for all trees, against the whole one, whole
+  games at 10+0.1): +5% on x86 (Xeon 8488C), +9% on ARM (Neoverse V2) as timed before the
+  games; over all machines +9.2 +/- 0.5% in the games. It leaves out what copying the rows
+  and looking at products would cost. The same 300 games, with that speed credited: that file
+  lost **-52.5 +/- 17.6**.
+- **The match:** 6c13bd4 (768) against 7853e39 (0.3.3's candidate), its bundled networks, node
+  clock 10+0.1, **both sides at the same rate**, Hash 64, book v4, benches 1005937 and
+  1276886: **-5.8 +/- 4.7**, 4,000 games in full (944-1,011-2,045), Ptnml
+  [4, 408, 1240, 347, 1], no time losses. Set before it: a mean under -4 ends the idea.
+  Forecast: -2 (-6 to +2).
+- **The bill,** reckoned at 60+0.6, where nothing was played:
+
+  | Form | Speed is worth | The cut costs | Left |
+  |---|---|---|---|
+  | 768 on x86 | about +5 (0.9 Elo a percent) | 5.8 as measured at 10+0.1, 3 to 4 if it fades | -1 to +2 |
+  | 896 on x86 | +2 to +3 | about 1 | +1 to +2, too small for any match to show |
+  | two networks, each cut, at about 0.78 of the speed | | | about +2 |
+
+- Verdict: rejected, for one network and for two. The fast form was not built.
+- **The lesson: noise added to a network costs 8 to 17 Elo a percent of error, learning pays 3
+  to 4.** So a percent lost by a shortcut must not be priced like a percent won by training.
+- How firm that is: two matches. The 8 is 5.8 / 0.71, and the match's margin alone allows 1.5
+  to 15, so a price of 3 to 4 is not excluded by it. The 17 is 52.5 / 3.0, from 300 games in
+  which the speed was credited (without it the loss is larger) and an error that was counted
+  for one of the three networks only. The direction is likely, the numbers are rough.
+- Useful beside it: a stored evaluation in the hash table differed from the present choice by
+  4 to 5 centipawns, less than the cut moves it (9 to 12), and was left unmarked. Few looks spoil the choice sooner than a stale one:
+  with only one move before, 1 in 8 / 64 / 128 gave +0.49 / +0.80 / +1.18% (with 25, 25 and
+  75% of the counts kept).
+- To extend: only with a pair of networks worth clearly more than +13 at equal nodes, or a
+  cut whose match at equal nodes loses under 2.
+- Code: `exp/cut-to-tree` 4832f5b (`src/nnue_cut.rs`, off by default, bench 1276886), with the
+  width set for matches `exp/cut-to-tree-768`, `-640` and `-896`; the last two were not played.
 
 ## Training
 

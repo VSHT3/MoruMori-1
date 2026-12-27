@@ -37,6 +37,8 @@ pub fn duel(args: &[String]) {
         let line = &book[roll() as usize % book.len()];
         let start = line.split(';').next().unwrap().split_whitespace().take(4).collect::<Vec<_>>().join(" ") + " 0 1";
         let mask: [u64; 2] = std::array::from_fn(|_| (0..parts.len()).filter(|&i| roll() % 1000 < off).fold(0, |m, i| m | 1 << i));
+        // One part alone: one side has it, the other has not.
+        let mask = if parts.len() == 1 { [1, 0] } else { mask };
         for first in 0..2 {
             for e in engines.iter_mut() {
                 e.new_game();

@@ -2091,38 +2091,67 @@ impl Worker {
         if self.id != 0 || self.borrowed != owed { honest | LENT } else { honest }
     }
 
-    /// What the table says of `mv`, played at `pos` at `ply`: at least which score, and the
-    /// depth that stands behind it. The child may be up to `known_lack` plies shallower than
-    /// a node of `depth` would search it; each missing ply costs `known_price`.
-    fn known(&mut self, pos: &Position, mv: Move, depth: i32, ply: usize) -> Option<(i32, i32)> {
-        // (First of all: by a false match of the key the table can name a move of a piece that
-        // is not there, and then no key comes after it.)
+    /// The key of the position after the hash move, and its entry on the way. 0 if the move does not
+    /// fit the board: by a false match of the key the table can name one of a piece that is not
+    /// there, and then no key comes after it.
+    #[inline(never)]
+    fn ask_after(&self, pos: &Position, mv: Move) -> u64 {
         if !pos.is_pseudo_legal(mv) {
-            return None;
+            return 0;
         }
-        let e = self.sh.tt.probe(pos.table_key_after(mv), ply + 1)?;
+        let key = pos.table_key_after(mv);
+        self.sh.tt.prefetch(key);
+        key
+    }
+
+    /// The score, `beta` or more, that the table vouches for at `pos` because it holds the
+    /// position after `mv`, whose key is `child`; -INF if it does not. That entry may be up to
+    /// `known_lack` plies shallower than a node of `depth` would search it; each missing ply costs
+    /// `known_price`.
+    /// What it finds it also tells the table of `pos`.
+    /// (Most entries say too little: they are sent away before anything is asked of the board.)
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn known(&mut self, pos: &Position, mv: Move, child: u64, beta: i32, depth: i32, ply: usize, raw_eval: i32, former_pv: bool) -> i32 {
+        let Some(e) = self.sh.tt.probe(child, ply + 1) else { return -INF };
         let lack = (depth - 1 - e.depth).max(0);
+        let score = -e.score - lack * known_price();
         // (Depth 0 is quiescence, which has seen captures alone.)
-        if e.bound & BOUND_UPPER == 0
+        if score < beta
+            || e.bound & BOUND_UPPER == 0
             || e.depth == 0
             || lack > known_lack() * f_v_known_near()
             || e.score.abs() >= MATE_IN_MAX
+            || beta.abs() >= MATE_IN_MAX
             || !pos.is_legal(mv)
+            || self.may_be_drawn(pos, mv, score, ply)
         {
-            return None;
+            return -INF;
         }
-        let score = -e.score - lack * known_price();
+        self.sh.tt.store(pos.table_key(), mv, score, raw_eval, (e.depth + 1).min(depth), BOUND_LOWER, former_pv, ply);
+        score
+    }
+
+    /// Whether an entry of the position after `mv` that promises `score` may not count on this road:
+    /// there the position is a draw or has one at hand, or it stands so near fifty moves that
+    /// no answer of the table is taken.
+    fn may_be_drawn(&mut self, pos: &Position, mv: Move, score: i32, ply: usize) -> bool {
+        let resets = mv.is_capture() || pos.pieces[PAWN] & bit(mv.from()) != 0;
+        let halfmove = if resets { 0 } else { pos.halfmove.saturating_add(1) };
+        if halfmove >= 90 {
+            return true;
+        }
+        // So soon after a capture or a pawn's move nothing repeats, and with so many men there is enough
+        // to mate with: then the move need not be made to see it.
+        if halfmove < 3 && pos.occ().count_ones() > 4 {
+            return false;
+        }
         let mut next = *pos;
         next.make(mv);
-        // Near the fifty-move draw no answer of the table is taken, the child's own neither.
-        if next.halfmove >= 90 {
-            return None;
-        }
-        // The entry holds on any road. On this one the child may be a draw, or have one at hand.
         self.keys.push(pos.hash);
         let drawn = self.is_draw(&next, ply + 1) || score > self.drawn(ply) && self.can_repeat(&next, ply + 1);
         self.keys.pop();
-        (!drawn).then_some((score, e.depth + 1))
+        drawn
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2215,6 +2244,16 @@ impl Worker {
                 return e.score;
             }
         }
+
+        // Asked for before the node is weighed, the entry that `known` wants is there when it is looked at.
+        // (A ply may still come back until then.)
+        let asks = f_v_known() | f_v_known_near() != 0
+            && cut_node
+            && !testing
+            && !must_move
+            && !tt_move.is_none()
+            && depth + (previous.spared >= again_back()) as i32 >= known_depth();
+        let child = if asks { self.ask_after(pos, tt_move) } else { 0 };
 
         // ----- Where the node stands -----
         // `own_eval` is the corrected network, `static_eval` leans from there on
@@ -2350,18 +2389,11 @@ impl Worker {
         // the longer look are not made again as long as the last ones hold. (Like idea, for all
         // moves of a node: enhanced transposition cutoffs, common knowledge. The histories learn
         // nothing here, as at any answer of the table.)
-        if f_v_known() | f_v_known_near() != 0
-            && cut_node
-            && !testing
-            && !must_move
-            && !tt_move.is_none()
-            && depth >= known_depth()
-            && beta.abs() < MATE_IN_MAX
-            && let Some((score, known)) = self.known(pos, tt_move, depth, ply)
-            && score >= beta
-        {
-            self.sh.tt.store(pos.table_key(), tt_move, score, raw_eval, known.min(depth), BOUND_LOWER, former_pv, ply);
-            return score;
+        if child != 0 && depth >= known_depth() {
+            let score = self.known(pos, tt_move, child, beta, depth, ply, raw_eval, former_pv);
+            if score != -INF {
+                return score;
+            }
         }
         // What the opponent would do if we passed.
         let mut threat = Move::NONE;
@@ -4355,7 +4387,7 @@ mod slow_tests {
                 for mv in (1..=u16::MAX).step_by(13).map(Move).filter(|&mv| !pos.is_pseudo_legal(mv)) {
                     w.sh.tt.clear();
                     w.sh.tt.store(pos.table_key(), mv, beta + 10, eval, 1, BOUND_LOWER, false, 2);
-                    assert!(w.known(&pos, mv, 6, 2).is_none());
+                    assert_eq!(w.ask_after(&pos, mv), 0);
                     let score = w.search(&pos, beta - 1, beta, 6, 2, true);
                     assert!(score.abs() < MATE_IN_MAX, "{fen}: {:#06x}", mv.0);
                     asked += 1;

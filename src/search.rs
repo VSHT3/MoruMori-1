@@ -57,6 +57,11 @@ const CORR_GRAIN: i32 = 256;
 /// (Like idea: Stockfish, PlentyChess, Stormphrax, Integral, Hobbes, Clover,
 /// Pawnocchio, Viridithas, Coda, Cinder.)
 const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
+/// The same fitted on deeper games of our own (`f_w6_deep`): 25,679 of 20,000 nodes a move
+/// against 317,433 of 2,000, and 6,789 full boards played on at both.
+const WORTH_DEEP: [i32; 8] = [-67, -45, -25, -10, 6, 25, 41, 58];
+/// Half the way there (`f_w6_half`).
+const WORTH_HALF: [i32; 8] = [-59, -39, -21, -10, 2, 16, 27, 39];
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
@@ -2216,7 +2221,13 @@ impl Worker {
                     value += eval::castling(pos);
                 }
                 let group = (pos.occ().count_ones() as usize - 2) / 4;
-                value = value * (200 * 128 + WORTH_BY_MEN[group.min(7)] * men_share()) / (200 * 128);
+                let worth = match (f_w6_deep(), f_w6_half()) {
+                    (0, 0) => WORTH_BY_MEN,
+                    (0, _) => WORTH_HALF,
+                    // Both on is the same as `f_w6_deep` alone.
+                    _ => WORTH_DEEP,
+                };
+                value = value * (200 * 128 + worth[group.min(7)] * men_share()) / (200 * 128);
                 let seventh = pos.colors[WHITE] & 0xFF << 48 | pos.colors[BLACK] & 0xFF << 8;
                 if pos.pieces[PAWN] & seventh != 0 {
                     value = value * worth_seventh() / 1024;

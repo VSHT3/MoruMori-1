@@ -158,6 +158,10 @@ params! {
     // What the network's score is worth by the men on the board (search.rs), and
     // with a pawn of either side a step from promotion, in 1/1024.
     men_share = 125, 0, 512, 16.0;
+    // Those worths by the men from deeper games, and half the way there. Both on is
+    // the same as `f_w6_deep` alone: it wins, and `f_w6_half` then changes nothing.
+    f_w6_deep = 0, 0, 1;
+    f_w6_half = 0, 0, 1;
     worth_seventh = 871, 400, 1300, 20.0;
     // Centipawns for king and rook at home, by wing: they may still castle, or no
     // longer (`f_t5_rights`).

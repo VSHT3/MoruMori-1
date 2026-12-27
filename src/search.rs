@@ -328,6 +328,14 @@ impl Limits {
             plan = ((plan as f64 * share) as u64).min(t);
             hard = ((hard as f64 * share.max(1.0)) as u64).min(most);
         }
+        // With an increment the clock may run down to a few moves' worth, and
+        // then the hard stop lies close to the target or below it: a hard move
+        // could take no longer than an easy one. So the target stays under a
+        // third of the hard stop. What the easy moves then leave is there for
+        // the next hard one. (Without an increment nothing would come back.)
+        if self.movestogo.is_none() && self.inc[stm] > cost {
+            plan = plan.min((hard / 3).max(1));
+        }
         Some((plan, hard.max(1)))
     }
 }
@@ -4205,6 +4213,42 @@ mod slow_tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// With an increment a move may always take three times its target, and
+    /// the clock settles where it can. A full clock, moves to go and a game
+    /// without an increment are planned as before.
+    #[test]
+    fn a_purse_is_kept_for_the_hard_moves() {
+        let budget = |time, inc, men, movestogo| {
+            Limits { time: [Some(time); 2], inc: [inc; 2], movestogo, overhead: 30, ..Limits::default() }.budget(WHITE, men).unwrap()
+        };
+        for inc in [20, 100, 600, 3_000] {
+            for time in (0..400).map(|n| 40 + n * n * inc / 400) {
+                for men in [32, 20, 9, 2] {
+                    let (soft, hard) = budget(time, inc, men, None);
+                    assert!(3 * soft <= hard.max(3), "{time}+{inc}, {men} men: {soft} {hard}");
+                }
+            }
+        }
+        assert_eq!(budget(60_600, 600, 32, None), (2_311, 12_812));
+        assert_eq!(budget(10_100, 100, 32, None), (384, 2_128));
+        for (time, inc, movestogo) in [(1_040, 0, None), (2_000, 600, Some(5))] {
+            let (soft, hard) = budget(time, inc, 12, movestogo);
+            assert!(3 * soft > hard, "{time}+{inc}, {movestogo:?}: {soft} {hard}");
+        }
+        // An empty clock, every search takes its target and each tenth all it
+        // may: after nine easy moves four increments are there again. Without
+        // the purse the clock stayed at two and a half.
+        for inc in [100, 600] {
+            let mut clock = 2 * inc + 30;
+            for n in 1..=80 {
+                let (soft, hard) = budget(clock, inc, 16, None);
+                clock = clock - if n % 10 == 0 { hard } else { soft } + inc;
+                assert!(clock >= 2 * inc + 30, "+{inc}: {clock} after move {n}");
+                assert!(n % 10 != 9 || clock > 4 * inc, "+{inc}: {clock} after move {n}");
             }
         }
     }

@@ -1807,6 +1807,11 @@ params! {
     // From depth 9 on, after a fall of the score by 8 centipawns, the iterations go back a
     // depth before they go on, once for each new depth.
     f_r2_stumble = 0, 0, 1;
+
+    // ----- What a search takes over from the one before (CarryMind) -----
+    // The mark of a former main line counts only if this search left it: older ones
+    // are of lines that the game has mostly left.
+    f_c6_marks = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

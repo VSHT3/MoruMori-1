@@ -2074,6 +2074,17 @@ impl Worker {
         if self.id != 0 || self.borrowed != owed { honest | LENT } else { honest }
     }
 
+    /// The stack for a second search of the node in this place: what the move into it
+    /// had left (`door`), and the cutoffs below as the first search found them before
+    /// its moves. Else the first search's own cutoffs would make the late moves of the
+    /// second one shallower.
+    fn once_more(&mut self, s: usize, door: Option<Stack>, cutoffs_below: i32) {
+        if let Some(door) = door {
+            self.stack[s] = Stack { cutoffs: self.stack[s].cutoffs, whole: true, ..door };
+        }
+        self.stack[s + 1].cutoffs = cutoffs_below;
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
@@ -2088,6 +2099,9 @@ impl Worker {
         if f_same_reply() != 0 {
             self.stack[ply + SS].reply = Move::NONE;
         }
+        // What the move into this node left here, for a second search of it. (Before
+        // anything is taken from it: `f_v_carry` takes its fraction of a ply next.)
+        let door = (f_dr_broken() + f_dr_surprise() != 0).then(|| self.stack[ply + SS]);
         let asked = depth;
         if depth <= 0 {
             return self.qsearch(pos, alpha, beta, ply);
@@ -2590,6 +2604,7 @@ impl Worker {
         let mut replies = [Move::NONE; 8];
         let mut n_replies = 0;
         let mut same = Move::NONE;
+        let cutoffs_below = self.stack[s + 1].cutoffs;
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(at)) {
@@ -3012,7 +3027,7 @@ impl Worker {
         // No move kept the promise that had cost the node its depth. (Before
         // anything is learned or told: the second search does that.)
         if f_dr_broken() != 0 && promised && best_score <= alpha_before && asked >= broken_from() && !pv_node && !testing && !root {
-            self.stack[s].whole = true;
+            self.once_more(s, door, cutoffs_below);
             return self.search(pos, alpha_before, beta, asked, ply, cut_node);
         }
         // An answer nobody expected: a ply more, before it is believed.
@@ -3026,7 +3041,7 @@ impl Worker {
             && best_score.abs() < MATE_IN_MAX
             && if cut_node { best_score <= alpha_before && previous.spared < PLY } else { best_score >= beta }
         {
-            self.stack[s].whole = true;
+            self.once_more(s, door, cutoffs_below);
             return self.search(pos, alpha_before, beta, asked + 1, ply, cut_node);
         }
 
@@ -3715,6 +3730,21 @@ mod drift_tests {
         assert!(hist.new_here(0, 0));
     }
 
+    /// A second search of a node finds what the move into it had left, and the first
+    /// one's cutoffs below are not held against its moves.
+    #[test]
+    fn a_second_search_starts_clean() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let s = 5 + SS;
+        w.stack[s].number = 7;
+        w.stack[s].lost = 2;
+        let door = w.stack[s];
+        (w.stack[s].number, w.stack[s].lost, w.stack[s].cutoffs, w.stack[s + 1].cutoffs) = (3, 4, 6, 9);
+        w.once_more(s, Some(door), 1);
+        let now = w.stack[s];
+        assert_eq!((now.number, now.lost, now.cutoffs, now.whole, w.stack[s + 1].cutoffs), (7, 2, 6, true, 1));
+    }
 }
 
 #[cfg(all(test, target_feature = "avx2"))]

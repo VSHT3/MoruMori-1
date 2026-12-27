@@ -538,10 +538,11 @@ params! {
     // A node that looked won (calm and ahead, no hash move at an expected cut, others as
     // good as the hash move) is searched a ply or two less deep. When then no
     // move keeps the promise, it is searched again at its whole depth.
-    // Such nodes were wrong, by a look at their whole depth, in 0.4 to 2.7% where they failed high
-    // but in 4 to 14% where they failed low: 1.0, 1.3 and 0.9 faults mended for 1,000 nodes at 8 to 10
-    // plies (calm, no hash move, hash move shortened), 0.3, 0.5 and 0.3 at 11 to 14. A deeper look at a
-    // late move mends 0.4 and 0.1. (100,000 nodes a move, tables carried through a game.)
+    // Before the rule, such nodes were wrong by a look at their whole depth in 0.4 to 2.7% where they
+    // failed high, but in 4 to 14% where they failed low. As it plays, with tables carried, the second
+    // search turns 12% (calm), 6% (no hash move) and 17% (hash move shortened) at 8 to 10 plies, 10, 4
+    // and 14% at 11 to 14: 0.7 and 0.2 turned for 1,000 nodes, where a full look at a late move
+    // mends 0.4 to 0.5 and 0.1. From 15 plies on 0.05.
     // (No like idea known to us.)
     f_dr_broken = 0, 0, 1;
     broken_from = 5, 2, 16;

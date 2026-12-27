@@ -613,6 +613,13 @@ params! {
     // nodes a move, 0.29, 0.62, 0.25% at 1,000,000: there an old mark says nothing any more, and
     // buys three times the nodes a look. (Read at 50,000 nodes: -5.2 +/- 4.4.)
     f_c6_marks = 0, 0, 1;
+    // At a main-line node with this many plies and more to go, once a move has raised alpha, the
+    // first look at each later move is a ply shallower; what beats alpha is searched again in full.
+    // Counted in our own games: 23% of all nodes lie in these looks and below them at a million
+    // nodes a move, 41% at four million. (Whether others have a like idea we did not look up.)
+    f_far_raise = 0, 0, 1;
+    far_from = 16, 8, 32;
+
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

@@ -3002,6 +3002,12 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
+                // Far from the leaves, behind a move that has raised alpha: a whole ply less,
+                // whatever the facts above add up to, but never less than one ply. (`spared` below
+                // leaves it out: the reply's own rules see the look as it was judged.)
+                let judged = look;
+                let far = f_far_raise() != 0 && pv_node && !root && !testing && raised > 0 && depth >= far_from();
+                let look = if far { (look - PLY).max(PLY) } else { look };
                 let mut d = plies(look).max(1);
                 if f_v_carry() != 0 {
                     let within = (PLY..=new_depth.max(1) * PLY).contains(&(new_depth * PLY - spared));
@@ -3009,7 +3015,7 @@ impl Worker {
                     d = plies(exact).max(1);
                     self.stack[s + 1].carried = (exact - d * PLY).max(-PLY / 2);
                 }
-                self.stack[s].spared = new_depth * PLY - look;
+                self.stack[s].spared = new_depth * PLY - judged;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
                 if f_d3_hard_won() != 0 && score <= alpha {

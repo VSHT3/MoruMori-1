@@ -474,6 +474,9 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // A node with a repetition at hand never says less than the draw, also where
+    // it was asked above it.
+    f_y6_draw_floor = 0, 0, 1;
 
     // ----- The match of twelve (28 December 2026), all off -----
     // Six small rules as one question. The first five stood above zero in every night that played them,

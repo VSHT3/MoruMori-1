@@ -1793,6 +1793,14 @@ impl Worker {
         if ply & 1 == 0 { self.draw } else { -self.draw }
     }
 
+    /// The score of the node at `ply`, or the draw where a repetition is at hand:
+    /// also who asks above the draw is told no less, or it takes its move into
+    /// this node for better than it is and tells the hash table so.
+    #[inline(always)]
+    fn no_less(&self, pos: &Position, ply: usize, score: i32) -> i32 {
+        if f_y6_draw_floor() != 0 && score < self.drawn(ply) && self.can_repeat(pos, ply) { self.drawn(ply) } else { score }
+    }
+
     fn update_pv(&mut self, ply: usize, mv: Move) {
         let child = self.pv_len[ply + 1];
         self.pv[ply * PV_W] = mv;
@@ -1937,7 +1945,7 @@ impl Worker {
             tt_move = e.mv;
             former_pv |= e.pv;
             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
-                return e.score;
+                return self.no_less(pos, ply, e.score);
             }
             // A real search that came this close to an answer is nearer the
             // truth than quiescence, which is wrong most often near the window.
@@ -2073,7 +2081,7 @@ impl Worker {
         }
         let bound = if best >= beta { BOUND_LOWER } else { BOUND_UPPER };
         self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
-        best.max(least)
+        self.no_less(pos, ply, best.max(least))
     }
 
     /// The hash move against all others: they are searched alone to half the
@@ -2375,7 +2383,7 @@ impl Worker {
                     let rows = self.cont_rows(ply - 1);
                     self.learn_cont(pt, &rows, -malus);
                 }
-                return e.score;
+                return self.no_less(pos, ply, e.score);
             }
         }
 
@@ -3486,7 +3494,7 @@ impl Worker {
                 self.learn_correction(pos, ply, best_score - own_eval, depth);
             }
         }
-        best_score
+        if root || testing { best_score } else { self.no_less(pos, ply, best_score) }
     }
 
     /// One iteration at the root, in a window around `guess` that widens until
@@ -4296,11 +4304,19 @@ mod count_tests {
             pos.make(mv);
         }
         for depth in 0..=4 {
-            let mut w = Worker::new(0, Shared::new(1, 1));
-            w.keys.clone_from(&keys);
-            w.root_depth = depth.max(1);
-            let score = w.search(&pos, -3000, 3000, depth, 3, false);
-            assert!(score >= 0, "depth {depth}: {score}");
+            for (alpha, beta) in [(-3000, 3000), (200, 201)] {
+                if alpha > 0 && f_y6_draw_floor() == 0 {
+                    continue;
+                }
+                let mut w = Worker::new(0, Shared::new(1, 1));
+                w.keys.clone_from(&keys);
+                w.root_depth = depth.max(1);
+                // The second time the hash table may answer.
+                for _ in 0..2 {
+                    let score = w.search(&pos, alpha, beta, depth, 3, false);
+                    assert!(score >= 0, "depth {depth}, above {alpha}: {score}");
+                }
+            }
         }
     }
 

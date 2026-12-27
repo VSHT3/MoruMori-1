@@ -701,6 +701,10 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
             "ponderhit" => engine.ponderhit(),
             "stop" => engine.halt(),
             "quit" => break,
+            "asks" => {
+                engine.settle();
+                crate::asks::t().print();
+            }
             // Conveniences beyond the protocol.
             "d" => {
                 engine.halt();

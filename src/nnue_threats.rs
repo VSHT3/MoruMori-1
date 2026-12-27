@@ -525,6 +525,7 @@ impl Accumulators {
     /// in one pass.
     #[inline(always)]
     fn step<const N: usize>(&mut self, net: &Part, ply: usize, persps: [usize; N], mut fuse: Option<(&mut sparse::Input, usize)>) {
+        crate::asks::t().stepped(ply, N, fuse.is_some());
         let Accumulators { stack, cache, part, .. } = self;
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
@@ -660,6 +661,7 @@ impl Accumulators {
     #[cold]
     #[inline(never)]
     fn rebuild(&mut self, net: &Part, pos: &Position, ply: usize, at: usize, persp: usize) {
+        crate::asks::t().built[crate::asks::t().place] += 1;
         count!(REFRESHES, 1);
         // Only the pieces and the board are taken back, all that is read.
         let mut pos = *pos;

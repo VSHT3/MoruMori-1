@@ -1210,6 +1210,7 @@ impl Worker {
 
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
+        crate::asks::t().start(true);
         self.hist.main.fill(0);
         self.hist.pawn.fill(0);
         self.hist.capt.fill(0);
@@ -1229,11 +1230,14 @@ impl Worker {
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
         if let Some(value) = eval::mating_a_lone_king(pos) {
+            crate::asks::t().lone_king += 1;
             return value;
         }
         match self.net {
             Some(net) => {
+                crate::asks::t().ask(pos.hash, pos.table_key());
                 let mut value = self.nnue.evaluate(net, pos, ply);
+                crate::asks::t().place = crate::asks::OTHER;
                 #[cfg(test)]
                 assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
                 let group = (pos.occ().count_ones() as usize - 2) / 4;
@@ -1514,7 +1518,9 @@ impl Worker {
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
+                (crate::asks::t().place, crate::asks::t().depth) = (crate::asks::AFTER, 0);
                 let raw = self.evaluate(next, ply + 1);
+                crate::asks::t().early = next.table_key();
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
             }
@@ -1592,7 +1598,10 @@ impl Worker {
             return 0;
         }
         self.seldepth = self.seldepth.max(ply);
+        use crate::asks::t;
+        let passed = self.stack[ply + SS - 1].mv.is_none();
         if self.is_draw(pos, ply) {
+            t().node(1, 0, crate::asks::DRAW, pos.table_key(), passed);
             return self.drawn(ply);
         }
         if ply >= MAX_PLY - 1 {
@@ -1605,6 +1614,7 @@ impl Worker {
         if alpha < self.drawn(ply) && self.can_repeat(pos, ply) {
             alpha = self.drawn(ply);
             if alpha >= beta {
+                t().node(1, 0, crate::asks::WINDOW, pos.table_key(), passed);
                 return alpha;
             }
             least = alpha;
@@ -1617,20 +1627,31 @@ impl Worker {
             tt_move = e.mv;
             former_pv |= e.pv;
             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
+                t().node(1, 0, crate::asks::TABLE, pos.table_key(), passed);
                 return e.score;
             }
             // A real search that came this close to an answer is nearer the
             // truth than quiescence, which is wrong most often near the window.
             if !pv_node && pos.halfmove < 90 && e.depth >= qs_near_depth() && e.score.abs() < MATE_IN_MAX {
                 if e.bound == BOUND_LOWER && e.score + qs_near_beta() >= beta {
+                    t().node(1, 0, crate::asks::NEAR, pos.table_key(), passed);
                     return beta;
                 }
                 if e.bound == BOUND_UPPER && e.score - qs_near_alpha() <= alpha {
+                    t().node(1, 0, crate::asks::NEAR, pos.table_key(), passed);
                     return alpha;
                 }
             }
         }
 
+        let end = if in_check {
+            crate::asks::CHECK
+        } else if entry.is_some_and(|e| e.eval != NO_SCORE) {
+            crate::asks::KNOWN
+        } else {
+            crate::asks::ASKED
+        };
+        let end = t().node(1, 0, end, pos.table_key(), passed);
         let (raw_eval, static_eval);
         let mut doubt = 0;
         let mut best;
@@ -1642,7 +1663,10 @@ impl Worker {
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
-                _ => self.evaluate(pos, ply),
+                _ => {
+                    (t().place, t().depth) = (crate::asks::QUIET, 0);
+                    self.evaluate(pos, ply)
+                }
             };
             let correction = self.correction(pos, ply);
             doubt = correction.abs();
@@ -1653,6 +1677,13 @@ impl Worker {
             let trend = if two == NO_SCORE { 0 } else { own_eval - two };
             static_eval = own_eval - lean(swing, trend);
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            if end == crate::asks::ASKED {
+                t().far(1, static_eval - beta);
+                if passed {
+                    t().pass(ply, raw_eval);
+                    t().pass_decides(true, ply, raw_eval, best - beta);
+                }
+            }
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
                     best = beta + (best - beta) * qs_keep() / 100;
@@ -1660,6 +1691,7 @@ impl Worker {
                 if entry.is_none_or(|e| e.bound == BOUND_NONE) {
                     self.sh.tt.store(pos.table_key(), Move::NONE, best, raw_eval, 0, BOUND_LOWER, former_pv, ply);
                 }
+                t().fate(end, 0, 8);
                 return best;
             }
             alpha = alpha.max(best);
@@ -1752,6 +1784,7 @@ impl Worker {
             best = beta + (best - beta) * qs_keep() / 100;
         }
         let bound = if best >= beta { BOUND_LOWER } else { BOUND_UPPER };
+        t().fate(end, 0, if best >= beta { 9 } else if tried == 0 { 10 } else { 11 });
         self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
         best.max(least)
     }
@@ -1773,7 +1806,9 @@ impl Worker {
         self.stack[s].excluded = e.mv;
         // At depth 0 quiescence would answer, which knows no excluded move.
         let look = ((depth - 1) * se_share() / 100).max(1);
+        let ctx = std::mem::replace(&mut crate::asks::t().ctx, 3);
         let score = self.search(pos, bar - 1, bar, look, ply, cut_node);
+        crate::asks::t().ctx = ctx;
         (self.stack[s], self.stack[s + 1]) = kept;
         (bar - score, score)
     }
@@ -1807,8 +1842,10 @@ impl Worker {
         // What the node is worth at least, whatever its searched moves give.
         let mut least = -INF;
 
+        let previous_none = !root && self.stack[s - 1].mv.is_none();
         if !root {
             if self.is_draw(pos, ply) {
+                crate::asks::t().node(0, depth, crate::asks::DRAW, pos.table_key(), previous_none);
                 return self.drawn(ply);
             }
             if ply >= MAX_PLY - 1 {
@@ -1825,6 +1862,7 @@ impl Worker {
                 least = alpha;
             }
             if alpha >= beta {
+                crate::asks::t().node(0, depth, crate::asks::WINDOW, pos.table_key(), previous_none);
                 return alpha;
             }
         }
@@ -1859,6 +1897,7 @@ impl Worker {
                     let rows = self.cont_rows(ply - 1);
                     self.learn_cont(pt, &rows, -malus);
                 }
+                crate::asks::t().node(0, depth, crate::asks::TABLE, pos.table_key(), previous_none);
                 return e.score;
             }
         }
@@ -1889,6 +1928,7 @@ impl Worker {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
+                    (crate::asks::t().place, crate::asks::t().depth) = (crate::asks::MAIN, depth);
                     let raw = self.evaluate(pos, ply);
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
@@ -1901,6 +1941,27 @@ impl Worker {
             self.adjusted(pos, raw_eval, correction)
         };
         self.stack[s].static_eval = own_eval;
+        use crate::asks::t;
+        let end = if in_check {
+            crate::asks::CHECK
+        } else if testing {
+            crate::asks::TEST
+        } else if entry.is_some_and(|e| e.eval != NO_SCORE) {
+            crate::asks::KNOWN
+        } else {
+            crate::asks::ASKED
+        };
+        let passed = previous_none;
+        let end = t().node(0, depth, end, pos.table_key(), passed);
+        if !testing {
+            t().raw[ply] = raw_eval;
+        }
+        if end == crate::asks::ASKED {
+            t().far(0, own_eval - beta);
+            if passed {
+                t().pass(ply, raw_eval);
+            }
+        }
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
         let swing = if in_check || previous.static_eval == NO_SCORE { 0 } else { own_eval + previous.static_eval };
@@ -1976,6 +2037,11 @@ impl Worker {
                 // margin; they are only looked for where that decides.
                 let beats = |more: i32| eval - beta >= (margin + more).max(depth * 4);
                 let most = 2 * rfp_hung();
+                if passed && end == crate::asks::ASKED {
+                    let hung = rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32;
+                    let lead = eval - beta - (margin + hung).max(depth * 4);
+                    t().pass_decides(false, ply, raw_eval, lead.min(raw_eval - beta));
+                }
                 // A lead that only the correction makes does not cut: the
                 // network itself must reach beta, or the hash table say so.
                 if (eval != static_eval || raw_eval >= beta)
@@ -1984,6 +2050,7 @@ impl Worker {
                             && beats(most.min(0))
                             && beats(rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32))
                 {
+                    t().fate(end, depth, 0);
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
             }
@@ -2016,7 +2083,9 @@ impl Worker {
                 self.stack[s].number = 0;
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
+                let ctx = std::mem::replace(&mut t().ctx, 1);
                 let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
+                t().ctx = ctx;
                 self.null_floor = floor;
                 self.keys.pop();
                 if self.stopped {
@@ -2044,6 +2113,7 @@ impl Worker {
                                 ply,
                             );
                         }
+                        t().fate(end, depth, 1);
                         return score;
                     }
                     // Deep nodes: confirm with a real search, null move disabled,
@@ -2087,17 +2157,20 @@ impl Worker {
                     let mut next = *pos;
                     self.play(pos, &mut next, mv, ply);
                     self.stack[s].number = 0;
+                    let ctx = std::mem::replace(&mut t().ctx, 2);
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - probcut_less()).max(0);
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
                     }
+                    t().ctx = ctx;
                     if self.stopped {
                         self.keys.pop();
                         return 0;
                     }
                     if score >= bar {
                         self.keys.pop();
+                        t().fate(end, depth, 2);
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
                     }
@@ -2145,6 +2218,7 @@ impl Worker {
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
+                t().fate(end, depth, 3);
                 return beta + (score - beta) * se_multi() / 100;
             } else if e.score >= beta {
                 extension = -se_neg_beta();
@@ -2532,6 +2606,7 @@ impl Worker {
         }
         self.keys.pop();
 
+        t().fate(end, depth, if tried == 0 { 6 } else if best_score >= beta { 4 } else { 5 });
         if tried == 0 {
             return if testing {
                 alpha
@@ -2722,6 +2797,7 @@ impl Worker {
         }
         self.net = self.sh.network(self.id);
         if let Some(net) = self.net {
+            crate::asks::t().start(false);
             self.nnue.reset(net, pos);
         }
         let game_len = self.keys.len();

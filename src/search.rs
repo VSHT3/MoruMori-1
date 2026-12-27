@@ -2017,6 +2017,10 @@ impl Worker {
         // The entry holds on any road. On this one the child may be a draw, or have one at hand.
         let mut next = *pos;
         next.make(mv);
+        // Near the fifty-move draw no answer of the table is taken, the child's own neither.
+        if next.halfmove >= 90 {
+            return None;
+        }
         self.keys.push(pos.hash);
         let drawn = self.is_draw(&next, ply + 1) || score > self.drawn(ply) && self.can_repeat(&next, ply + 1);
         self.keys.pop();
@@ -2253,7 +2257,6 @@ impl Worker {
             && !must_move
             && !tt_move.is_none()
             && depth >= known_depth()
-            && pos.halfmove < 90
             && beta.abs() < MATE_IN_MAX
             && let Some((score, known)) = self.known(pos, tt_move, depth, ply)
             && score >= beta

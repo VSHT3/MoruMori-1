@@ -17,13 +17,14 @@
 //!         bit 1: the position was reached by replaying its game
 //!         bits 4..8: the castling rights it was searched with
 //!
-//! A record holds no castling rights, no en passant square, no fifty-move
-//! counter and no history, but its game does: `Line` finds the moves from
+//! A record holds no en passant square, no fifty-move counter and no
+//! history, but its game does: `Line` finds the moves from
 //! each record to the next (only positions in check are left out between
 //! them) and to the positions beside the game, and every position is
 //! searched as `datagen` searched it. What stays unknown is what came before
-//! the first record of a game: king and rook at home there are taken to have
-//! their right. That is wrong for a Fischer-random start (datagen's `dfrc`)
+//! the first record of a game: where it says who may castle (byte 27) it is
+//! believed, else king and rook at home are taken to have their right. That
+//! is wrong for a Fischer-random start (datagen's `dfrc`)
 //! that happens to have them there. A record that cannot be reached starts
 //! the line anew; the last line of output counts them.
 //!
@@ -48,9 +49,12 @@ use std::sync::Mutex;
 
 pub const SIDE_SIZE: usize = 8;
 
-/// The position of a record. Of the castling rights in `rights` it gets
-/// those whose king and rook are at home.
+/// The position of a record. It gets the castling rights the record itself
+/// names, or if it names none those of `rights`, and of them the ones whose
+/// king and rook are at home.
 fn record_position(r: &[u8], rights: u8) -> Position {
+    let told = r[27] >> 4;
+    let rights = if told != 0 { told } else { rights };
     let occ = u64::from_le_bytes(r[0..8].try_into().unwrap());
     let mut board = [b'.'; 64];
     let (mut bits, mut i) = (occ, 0);
@@ -397,7 +401,7 @@ mod tests {
         };
         let (mut castling, mut passant, mut gaps, mut far) = (0, 0, 0, 0);
         let (mut same, mut all) = (0, 0);
-        for _ in 0..200 {
+        for n in 0..200 {
             let (mut pos, mut keys) = (Position::startpos(), Vec::new());
             let (mut game, mut side) = (Vec::new(), Vec::new());
             let (mut truth, mut side_truth) = (Vec::new(), Vec::new());
@@ -436,6 +440,10 @@ mod tests {
                 pos.make(moves.get(below(moves.len)));
             }
             game.extend_from_slice(&side);
+            if n % 2 == 0 {
+                // As in a file from before the records named the rights.
+                game.chunks_exact_mut(RECORD_SIZE).for_each(|r| r[27] &= 15);
+            }
             truth.append(&mut side_truth);
             let line = Line::new(&game);
             let mut found = Vec::new();
@@ -455,6 +463,18 @@ mod tests {
         assert!(same * 100 > all * 95, "{same} of {all}");
     }
 
+    /// A right that the record does not name beside others is gone, also with
+    /// king and rook at home.
+    #[test]
+    fn a_record_names_its_rights() {
+        crate::tests::init();
+        let pos = Position::from_fen("r3k2r/8/8/8/8/8/8/R3K2R b Kq - 0 1").unwrap();
+        let mut r = pack(&pos, 0, 50);
+        assert_eq!((r[27], record_position(&r, 15).castling), (1 | (WK | BQ) << 4, WK | BQ));
+        r[27] &= 15;
+        assert_eq!(record_position(&r, 15).castling, 15);
+    }
+
     /// The bytes that only the trainer reads: the kings, the score within
     /// its 16 bits, a result to be filled in, the ply.
     #[test]
@@ -464,7 +484,7 @@ mod tests {
             let r = pack(pos, score, n);
             assert_eq!((r[28] as usize, r[29] as usize), (pos.king_sq(WHITE), pos.king_sq(BLACK)), "{}", pos.fen());
             assert_eq!(i16::from_le_bytes([r[24], r[25]]) as i32, score.clamp(-32_000, 32_000));
-            assert_eq!((r[26], r[27], ply(&r)), (1, pos.stm as u8, n as u16));
+            assert_eq!((r[26], r[27], ply(&r)), (1, pos.stm as u8 | pos.castling << 4, n as u16));
         }
     }
 }

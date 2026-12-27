@@ -1215,16 +1215,39 @@ impl Picker {
         self.seal();
     }
 
+    /// The next move, while there is one. The two commonest answers, the hash move
+    /// and one more quiet move, need little and are found here: `next_of_any` saves
+    /// many registers and works out a part of a hash key before it looks what is
+    /// asked of it, which cost more than these answers themselves.
+    #[inline(always)]
     fn next(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) -> Option<Move> {
+        if self.stage == ST_HASH {
+            self.stage = ST_GEN_NOISY;
+            if pos.is_pseudo_legal(self.tt) {
+                return Some(self.tt);
+            }
+            self.tt = Move::NONE;
+        } else if self.stage == ST_QUIET && !self.skip_quiets && self.cur != self.end {
+            let m = self.next_quiet();
+            if m != self.tt {
+                return Some(m);
+            }
+        }
+        self.next_of_any(pos, w, at)
+    }
+
+    /// The best of the quiet moves that are left. Requires `cur < end`.
+    #[inline(never)]
+    fn next_quiet(&mut self) -> Move {
+        self.pick_best().0
+    }
+
+    /// `next` in every stage but the first.
+    #[inline(never)]
+    fn next_of_any(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) -> Option<Move> {
+        debug_assert_ne!(self.stage, ST_HASH);
         loop {
             match self.stage {
-                ST_HASH => {
-                    self.stage = ST_GEN_NOISY;
-                    if pos.is_pseudo_legal(self.tt) {
-                        return Some(self.tt);
-                    }
-                    self.tt = Move::NONE;
-                }
                 ST_GEN_NOISY => {
                     self.generate_noisy(pos, w, at);
                     self.stage = ST_GOOD_NOISY;

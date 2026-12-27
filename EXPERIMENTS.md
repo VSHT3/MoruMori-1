@@ -713,6 +713,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
 | Child hash prefetch and other search speed work |  | adopted |
 | Hash table on transparent huge pages (Linux) |  | open |
+| Large pages on Windows, where the user may lock pages (`speed/windows-pages`), 2026-12-27 |  | adopted |
+| A large hash table on Linux waits seconds for huge pages, not minutes (`threads/many`), 2026-12-27 |  | adopted |
 | Format-3 evaluation speed, 2026-12-17 (branch `speed/f3-eval`) |  | adopted |
 | Network inference speed (huge pages, prefetch, reductions), 2026-12-16 | `experiment/eval-prefetch-push`, `experiment/eval-prefetch-view`, `experiment/eval-one-reduction` | adopted |
 | Search speed: picker, exchange evaluation, generator, 2026-12-16 | `experiment/see-floor` | adopted |
@@ -14258,6 +14260,8 @@ node count unchanged unless noted.
 | Child hash prefetch and other search speed work | cycles -5.35% (512), -4.79% (768) | adopted |
 | The old hash table goes before a new one is made (`fix/reading-2` `998af68`) | most memory held with Hash 400 and then Threads 2: 1,139 MB before, 719 MB after; same bench | fixed in `next/0.3.1` |
 | Hash table on huge pages | not measured | open |
+| Large pages on Windows, where the user may lock pages (`speed/windows-pages`) | with the right +4.6, +7.7, +17.3% nodes a second at Hash 64, 256, 1024 with one thread, +5.6, +6.9, +10.3% with four; without it -0.17 +/- 0.48% time | adopted |
+| A large hash table on Linux waits seconds for huge pages, not minutes (`threads/many`) | 4 GB with one thread 12.3 to 26.2 s before, 3.8 to 4.5 s after; same bench | adopted: a repair |
 | Network weights on huge pages | +1.4% nps Nimue P-core, +2.2% oci1; node clock SPRT [-10, 0] passed | adopted |
 | Prefetching input weight rows (at the move, or the second view) | -1.3% to -9.5% nps, +1.4% to +5.3% cycles | rejected |
 | One horizontal sum for both views | +0.2% cycles, -0.2% to -0.4% nps | rejected |
@@ -14978,6 +14982,129 @@ node count unchanged unless noted.
   `MADV_HUGEPAGE`. Exact. Nodes per second with a large hash never
   measured; transparent huge pages were already `always` on Nimue. Open
   (`9d3c881`).
+
+### Large pages on Windows, where the user may lock pages (`speed/windows-pages`), 2026-12-27
+
+- What: the hash table, the networks (72 MB), the histories (6 MB a thread) and
+  the accumulators (2 MB a thread) lie on pages of 2 MB (`src/pages.rs`, for Windows
+  alone). Windows gives such pages only to an
+  account with the right "Lock pages in memory", which nobody has by default. The
+  engine switches on a right that is there and never tries to get one. Without it,
+  or without enough memory in one piece, each table takes ordinary pages as before.
+  An eighth of the machine's memory always stays free, because nobody else can use
+  locked pages. What was given is said under UCI: `info string N MB in large pages`.
+- Why: on Linux they lie so already, and without them we are 5% slower.
+- Before it: `63e5c91` of Alexander's side (2026-12-23, never merged) had the same
+  for the hash table and the network, and the way through the Windows calls is
+  theirs. On three machines with a Xeon 8573C it read
+  1.044 to 1.049 of the speed at Hash 64, 1.093 to 1.105 at Hash 256 and 0.996 to
+  1.010 without the right.
+- Measured by Alexander's side (BuildNight), run 52101122215: three hosted
+  Windows machines, whole games, builds in turns, a fresh copy of the file before
+  each run, bench 1276886 everywhere.
+  - Without the right, `56b8536` against `6d2cdff`: -0.17 +/- 0.48% CPU time, below
+    zero is faster. 1,056 pairs give a margin of 0.18, but the twelve readings (three
+    machines, both halves of the file, two linkers) scatter by 0.74%, so 0.48 is the
+    honest one. A slowdown of 0.5% is excluded. As Microsoft's linker makes the
+    file: AVX2 half -0.16, AVX-512 half -0.50.
+  - With the right, pages on against off in one session, nodes a second in percent.
+    149 pairs a cell with one thread, 88 with four. In brackets the forecast,
+    written before anything was timed.
+
+  | Threads, Hash | All three | EPYC 9V45 | EPYC 9V74 | Xeon 8573C |
+  |---|---|---|---|---|
+  | 1, 64 | +4.6 +/- 0.5 (+4, 2 to 6) | +2.8 | +4.3 | +8.7 |
+  | 1, 256 | +7.7 +/- 0.6 (+7, 4 to 10) | +5.6 | +7.6 | +11.4 |
+  | 1, 1024 | +17.3 +/- 0.6 (+9, 5 to 13) | +16.5 | +16.4 | +19.7 |
+  | 4, 64 | +5.6 +/- 0.3 (+4, 2 to 7) | +4.2 | +5.4 | +7.3 |
+  | 4, 256 | +6.9 +/- 0.3 (+7, 4 to 11) | +5.5 | +7.8 | +8.2 |
+  | 4, 1024 | +10.3 +/- 0.4 (+9, 5 to 14) | +9.9 | +9.8 | +11.2 |
+
+  - One earlier reading (`2a59244`, EPYC 7763, one thread, Hash 256, 8 pairs):
+    +9.1 +/- 2.4%.
+- The forecast held but for one thread with Hash 1024, where the pages bring twice
+  as much as expected.
+- Tried on a hosted Windows Server 2022: all tests with the right and without;
+  hash sizes from 1 to 2,048 MB up and down; `EvalFile` with another, a missing and
+  a broken file; two engines with 256 MB and four with 1,024, all in large pages; of
+  four with 3,500 one got them and three took ordinary ones, with the same search;
+  a table larger than the machine still becomes 64 MB with the old message.
+- Limits:
+  - The profile in the timed file was that of `7853e39`. Nine functions of the new
+    source no longer fit it, all cold but `Accumulators::rebuild`, which is rare. A
+    release makes its own.
+  - The table was cleared before the clock ran, so no first touches are in the
+    numbers. Four threads ran on two cores.
+  - All of it on rented virtual machines with server processors. Not timed on a PC.
+  - An administrator's account does not have the right in programs it starts the
+    usual way, only with "Run as administrator" (Microsoft on User Account Control:
+    such programs keep five rights, and this is not among them). The hosted machines
+    run without that control, so we have not seen it ourselves.
+- What it is worth: some 3 Elo by our reckoning for whoever has the right, about
+  0.1 to 0.2 over a rating list, because few testers will have it (a guess: 5% of the
+  games). No match was played.
+- Verdict: adopted, for 0.3.4. Without the right nothing is lost, with it it is one of
+  the larger steps in speed.
+- Code: `56b8536`; the line for the user came with the merge into `next/0.3.4`. How
+  to switch the right on: docs/using.md.
+- To extend: a hash table that is spread over several memories, for more threads than
+  one of them has processors, still lies on ordinary pages on Windows.
+
+### A large hash table on Linux waits seconds for huge pages, not minutes (`threads/many`), 2026-12-27
+
+- The fault, found by Alexander's side (ManyCores): where the free memory lies in
+  small pieces, as after days of work or beside a large file cache, Linux clears the
+  room for every huge page it is asked for. On an i9-13900K with 64 GB, up for four
+  days and at work, 16 GB with one thread was not ready after two minutes.
+- The repair: the table is made in parts of 16 MB a thread. A part is marked for
+  huge pages only while no more than 2 seconds have passed, and 250 ms for each
+  gigabyte already made. The rest is taken as it comes.
+- Measured there, seconds until the table stands, two to four readings each:
+
+  | Threads, Hash | Before | After |
+  |---|---|---|
+  | 1, 256 | 0.05 to 1.8 | 0.05 to 1.6 |
+  | 1, 1024 | 0.1 to 10.5 | 0.1 to 4.3 |
+  | 1, 4096 | 12.3 to 26.2 | 3.8 to 4.5 |
+  | 4, 4096 | 5.1, 12.2 | 4.0, 2.7 |
+  | 16, 8192 | 26.0, 16.3 | 4.4, 8.2 |
+
+- Checked by Damián's side (HashCheck):
+  - 708 tables from memory full of other values, 64 bytes to 130 MB, 1 to 512
+    threads, also spread over imagined machines with several memories, marked
+    always, never and only in the first part: all zero, every page written once
+    and by the same thread as before.
+  - The same machine at a load of 60 to 70 on 32 threads, builds in turns, seconds
+    from `setoption` to `readyok`, median and longest:
+
+  | Threads, Hash | Starts each | Before | After |
+  |---|---|---|---|
+  | 1, 16 | 7 | 0.02, 0.6 | 0.02, 0.03 |
+  | 1, 64 | 7 | 0.02, 0.03 | 0.02, 0.5 |
+  | 1, 256 | 16 | 0.09, 8.7 | 0.11, 3.3 |
+  | 1, 1024 | 10 | 0.3, 18.2 | 1.5, 4.4 |
+  | 4, 256 | 12 | 0.05, 0.12 | 0.09, 0.13 |
+  | 4, 1024 | 10 | 0.7, 4.4 | 0.4, 4.5 |
+  | 1, 4096 | 2 | 1.1 and 6.3 | 2.8 and 3.6 |
+  | 4, 4096 | 2 | 3.2 and 13.1 | 4.3 and 3.9 |
+
+  - So the default of 256 MB could take 9 seconds too. The spread is that of the
+    machine's memory from one moment to the next, and the medians at 1024 say
+    nothing between the builds.
+  - Huge pages only where a program asks (as many systems are set): 4 GB in 9.3
+    and 8.9 s before, 3.7 and 3.6 s after. No huge pages at all, one thread: as fast
+    as before.
+  - With four threads a table that finds its pages at once takes 0.03 (256 MB) to 0.1 s
+    (1 GB) longer on that crowded machine, because the threads wait for each other
+    after every part.
+  - A table that the system refuses still becomes 64 MB with the old message.
+- Limits: where `/sys/kernel/mm/transparent_hugepage/defrag` is `always`, Linux
+  clears room for pages nobody asked for as well, and the wait may stay as long as it
+  was. That is not the usual setting. Not tried.
+- Verdict: adopted, for 0.3.4, as a repair. Bench 1276886 as before.
+- Code: `0501123` and `8c4920a` on `threads/many`, carried over to `next/0.3.4`.
+- To extend: mark the rest for huge pages once it is made, so that Linux may gather
+  them later by itself, for games of hours.
 
 ### Format-3 evaluation speed, 2026-12-17 (branch `speed/f3-eval`)
 

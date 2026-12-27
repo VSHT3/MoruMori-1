@@ -483,17 +483,18 @@ params! {
     // Of two results of one position the deeper stays in the table, by however little and
     // whatever each of them says; the newer best move goes to it all the same. Both were
     // held against the next ten who asked for the position, each by the nodes such a
-    // search takes on average (157 stretches of games at 100,000 nodes a move, 29 at
-    // 1,000,000). One ply deeper the old one spares 19 and 36 nodes, the new one 15 and 29,
-    // two plies 23 and 46 against 15 and 31, five 42 and 63 against 25 and 57. By kind of
-    // bound, depth, men and main line it is so nearly everywhere. The question is the table's
-    // own: moves, evaluations and what the test of the hash move asks were not counted.
+    // search takes on average (218 stretches of games at 100,000 nodes a move, 100 at
+    // 1,000,000). One ply deeper the old one spares 19 and 32 nodes, the new one 14 and 25,
+    // two plies 23 and 38 against 15 and 25, five 42 and 51 against 24 and 36. It is so for
+    // every kind of bound, on the main line and off it, for every depth; only with eight men
+    // and fewer at 1,000,000 nodes it is open. The question is the table's own: moves,
+    // evaluations and what the test of the hash move asks were not counted.
     f_k6_deeper = 0, 0, 1;
     // The same, and results of the two searches before count as well (acts whether the switch
-    // above is on or not). Two plies deeper they spare 18 and 26 nodes from the last search,
-    // new ones 12 and 18; from the one before that 11 and 11, new ones 8 and 9; from three
-    // searches ago nothing is won. In a game 8 and 16% of all nodes ask what the last search
-    // knew and the first, shallow iterations of this one have written over.
+    // above is on or not). Two plies deeper they spare 17 and 23 nodes from the last search,
+    // new ones 12 and 16; from the one before that 10 and 10, new ones 7 and 8; from three
+    // searches ago next to nothing is won. In a game 8 and 16% of all nodes ask what the last
+    // search knew and the first, shallow iterations of this one have written over.
     f_k6_last_search = 0, 0, 1;
     // From twelve plies on late moves of a node that has failed low four times running lose
     // half a ply. A ply less changes 46 and 28 answers for a million nodes there, 344 and

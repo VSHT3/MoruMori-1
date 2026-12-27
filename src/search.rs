@@ -3454,9 +3454,13 @@ impl Worker {
         // No move kept the promise that had cost the node its depth. (Before
         // anything is learned or told: the second search does that. There is one at most,
         // whichever of the three rules asks for it: in it nothing is promised.)
-        let again = f_dr_broken() != 0 && promised && asked >= broken_from()
-            || f_dl_again() != 0 && looked_won && asked >= 6 && (who_most() == 0 || asked <= who_most()) && plies(extension) >= 0
-            || f_dl_again_two() != 0 && looked_won && asked <= 9 && lost >= 2;
+        // `f_dl_again` takes the place of `f_dr_broken`: with both on, it alone decides.
+        let broken = if f_dl_again() != 0 {
+            looked_won && asked >= 6 && (who_most() == 0 || asked <= who_most()) && plies(extension) >= 0
+        } else {
+            f_dr_broken() != 0 && promised && asked >= broken_from()
+        };
+        let again = broken || f_dl_again_two() != 0 && looked_won && asked <= 9 && lost >= 2;
         if again && best_score <= alpha_before && !pv_node && !testing && !root {
             self.once_more(s, door, cutoffs_below, carried);
             let score = self.search(pos, alpha_before, beta, asked, ply, cut_node);

@@ -720,6 +720,7 @@ params! {
     // answer in 8%, right : wrong 6,080 : 3,174 (235 of the games), for 5.9% more nodes: 0.42
     // [0.38, 0.46] for 1,000. At 1,000,000 nodes 3,634 : 2,002, 7.6%, 0.35 [0.29, 0.40].
     // Holds nearly all of `f_dl_again_two`: play one or the other.
+    // Takes the place of `f_dr_broken`, which is silent while this one is on.
     f_dl_again = 0, 0, 1;
     // No second search of a node of more plies than this (0: no limit). Above ten it mends 0.1 and
     // less for 1,000 nodes, and in locked endings the search no longer gets deep.

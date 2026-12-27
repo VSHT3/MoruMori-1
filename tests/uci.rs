@@ -631,3 +631,25 @@ fn castling_in_chess960() {
     app.send("setoption name UCI_Chess960 value false");
     assert_eq!(castle(&mut app, "1rk3r1/pppppppp/8/8/8/8/PPPPPPPP/1RK3R1 w GBgb - 0 1", "c1b1"), "c1b1");
 }
+
+/// `f_dl_again` takes the place of `f_dr_broken`: with both on, the search is that of
+/// `f_dl_again` alone, node for node. (Each of the two alone searches another tree, so the
+/// test would see it if both acted.)
+#[cfg(feature = "tune")]
+#[test]
+fn the_later_form_takes_the_place() {
+    let nodes = |broken: u8, again: u8| {
+        let mut app = App::start();
+        for (name, value) in [("f_dr_broken", broken), ("f_dl_again", again), ("f_dl_again_two", 0)] {
+            app.send(&format!("setoption name {name} value {value}"));
+        }
+        app.send("bench 12");
+        app.send("quit");
+        let heard: Vec<String> = app.lines.iter().collect();
+        let total = heard.iter().rev().find(|l| l.ends_with(" nps")).unwrap_or_else(|| panic!("no count in {heard:#?}"));
+        total.split(' ').next().unwrap().parse::<u64>().unwrap()
+    };
+    let (old, later, both) = (nodes(1, 0), nodes(0, 1), nodes(1, 1));
+    assert_eq!(both, later);
+    assert_ne!(old, later);
+}

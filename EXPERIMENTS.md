@@ -646,6 +646,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What a second network costs, and the way back (`speed/two-nets`) |  | adopted |
 | Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) |  | adopted |
 | The same marks written without a check of the bounds |  | rejected |
+| The same search tree once more, on 0.3.3 (`speed/night`) | `speed/night-fold`, `speed/night-rows`, `speed/two`, `speed/two-nets` | adopted |
 | What a network's width costs, 640 to 1,280 |  | measured |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
@@ -12576,6 +12577,62 @@ node count unchanged unless noted.
   compiler leaves the check at each write away: safe, and the same loop. The
   model gives it 141 cycles on Haswell where the tiles of 64 take 165 and
   those of 128 took 150. Not measured on the clock.
+
+### The same search tree once more, on 0.3.3 (`speed/night`)
+
+- Date: 2026-12-27. SpeedNight, Alex's side.
+- Question: where does 0.3.3's time go, and what of it can go with an equal tree?
+- Profile (13900K, slow cores, AVX2, positions from whole games): the accumulators'
+  step 32% of the cycles with 28 men and 22% with 12, bucket changes and rebuilds 6 to
+  8%, the layers 9%, `search` itself 13 to 16%, the picker 9%. A third of all cycles
+  waits for loads; of the loads from memory 81% are rows of weights. 17 to 24
+  mispredicted branches a node, one in ten of them on random lengths in the step.
+- Counted: a move whose node ends without an evaluation costs no step. 24 to 31% of
+  the steps bring up a ply that is only on the way to an evaluated one; two in three of
+  those are read once.
+- Steps with the same tree, time a node (95%; builds in turns, functions in random
+  orders). The Xeon 8488C has both threads busy; "profile": the build has one of its own
+  from bench 13 and 15, for AVX-512 made in Intel's emulator:
+
+  | Step | Xeon, AVX-512, profile | Xeon, AVX-512, plain | Xeon, AVX2, plain | EPYC 7763, AVX2, plain | 13900K slow, AVX2 | Graviton4 |
+  |---|---|---|---|---|---|---|
+  | the number of a move's rows is made even before the kernels; the marks' bounds checked once | **-0.32 +/- 0.09%** | | | -0.06 +/- 0.28, -0.01 +/- 0.34% | plain +0.1 +/- 0.3, +0.7 +/- 0.7% | +0.07 +/- 0.01% |
+  | Linux: `-C relocation-model=static` | **-0.79 +/- 0.08%** | -0.68 +/- 0.15% | -1.27 +/- 0.17% | -1.04 +/- 0.26% | profile -0.47 +/- 0.25% | not for ARM |
+
+  The first needs 1.0 to 1.5 mispredicted branches and 1.3% of the instructions fewer a
+  node, and next to nothing comes of it: the step waits for its rows, and the other work
+  hides in that wait. The second lets the code name its tables by their addresses
+  (2,766 loads of addresses in the whole program become none).
+- The flag is set for the Linux file alone (`scripts/both.py`). Not in
+  `.cargo/config.toml`: our matches run plain Linux builds and should stay like the
+  Windows file. On Windows a program at a fixed low address runs, with 4 GB of hash too,
+  but needs LLVM's linker and gives up its shuffled place in memory; under Wine it
+  gained +0.06 +/- 0.49% (slow cores, plain): nothing. Android refuses such programs.
+  Start-up and huge pages are as before.
+- Rejected, all exact, 13900K's slow cores, plain: two plies folded into one step the
+  first time and the ply between worked out the second time +0.7 +/- 0.5%
+  (`speed/night-fold`; NetSpeed's fold, again for every sister, had +5.3%); the threat
+  rows of both sides before the piece rows +0.4 +/- 0.4%; the second side's threat rows
+  asked for early +0.2 +/- 0.3%; at a bucket change the old board, or all rows, asked
+  for early -0.1 +/- 0.4 and -0.1 +/- 0.3%; threat rows found for both sides at once,
+  0.5% fewer instructions, +0.6 +/- 0.5% (`speed/night-rows`); plies 0 or 2,048 bytes
+  apart modulo 4,096 -0.1 +/- 0.7 and +0.7 +/- 0.5%; `opt-level` 2 nothing certain.
+  Another order of the threat rows for small pages, as on Windows (which cost 4 to 5% in
+  all): by a model of the address cache they miss it at most 0.05 times a step.
+- Older speed-ups, timed again with a profile (same cores): the evaluation of 0.3.1
+  (22b96bd..c8b0c36) **-5.5 +/- 0.4%** cycles, its search (22b96bd..8522ab7) -1.0 +/-
+  0.3%, less than half of what its plain builds had shown, `speed/two` -2.8 +/- 0.4%,
+  the smaller tiles -0.3 +/- 0.5%, `speed/two-nets` -0.1 +/- 0.3% (as plain there).
+- Learned: (1) Two sources with one target folder and old file dates (`git archive`,
+  `rsync -a`): cargo hands out the program of the other source, and with an equal bench
+  nothing tells. A reading of mine raced a program against itself. `touch` the sources, or
+  a folder for each. (2) On the slow cores one reading is worth about +/- 1.5%, whatever
+  margin it prints: the flag read -2.0, -0.9 and -0.3%.
+- To extend: the first step with a profile on a processor with AVX2 alone. The same
+  addresses without a fixed place, from one register for all tables, would serve Windows.
+- Verdict: adopted for the version after 0.3.3, if the reader agrees: the flag for the
+  Linux file; the two small steps are open.
+- Code: `f916be0`, `8f91ee2`, and the commit of this record.
 
 ### What a network's width costs, 640 to 1,280
 

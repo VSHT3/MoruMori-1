@@ -83,7 +83,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | A second result in the hash table, skipped evaluations, a small network beside the large one | `exp/long-think-beside` -4.3 +/- 7.2, though deeper; `exp/skip-eval` -8.2 +/- 7.5, with the price of speed on v4 -3.0 +/- 7.6; small network reckoned at -7 (-14 to -1) | For the small network the one gate named in its record |
 | `exp/square-holders`, additive tactical heads, threat rows 384 wide, `exp/correction-net` | What they gain at equal nodes is less than their speed costs | A much cheaper form |
 | 32-byte hash clusters (`tt/cluster`) | -2.7 +/- 5.5; even a crowded table loses at most 3.5% of the nodes to entries pushed out | A store of our own that costs no speed: the first form lost -6.7 +/- 5.7, the second reads -2.5 +/- 5.9 (Hash 8, 10+0.1) |
-| Warm-up, `--min-ply 16`, loss power, `explore 20` | Level, or no more than two seeds differ | Nothing |
+| Warm-up over 2% of the steps, `--min-ply 16`, loss power, `explore 20` | Level, or no more than two seeds differ | Nothing. A climb of the rate over the first tenth or fifth is open: "Five gentler beginnings of a training" |
 | Endgame tables of our own | Under +1 Elo, counted | Games won by endings, see the record |
 | `tune/v3-step`, `tune/v3-half`, `test/sing-first`, `test/sing-clean`, `test/sing-long`, `test/sib-gap`, `search/cuckoo`, `search/cuckoo-qs`, `f_capt_fut`, `f_rfp_ttpv`, `f_qs_exact`, `f_nmp_cut` | Their search or their constants are gone, and none was shown above zero on a clock | The same question to the new search |
 
@@ -498,7 +498,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How much of a network's error is luck, and what that luck costs in games (2026-12-26) |  | measured |
 | Copies laid together on the way, and the best products of two networks (offline, 2026-12-26) |  | rejected |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) |  | open |
-| Five gentler beginnings of a training, and what a control has to be (2026-12-27) |  | rejected |
+| Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27) |  | open |
 | Where the error lies that all our networks share (2026-12-26) |  | measured |
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
 | Our trainer read for silent faults: fifteen suspicions, no fault (2026-12-26) |  | measured |
@@ -4366,7 +4366,7 @@ none is left there under its old name.
 - **Cost:** the draw's own column said 1.9% for `f_h3_out` where whole games against the plain engine say
   4.2%. All 28 timed rules together cost 9.9%. Time a rule against the plain engine.
 - Two lean sets of six rules each were built from this and played 1,000 pairs at 60+0.6 on the real clock
-  against `f4cfa19`: with `f_h3_out` (run 51992044317) +5.7 +/- 6.3, with `f_m3_rival` in its place (run
+  against `f4cfa19`, promised +6.5 and +5.1 after their cost: with `f_h3_out` (run 51992044317) +5.7 +/- 6.3, with `f_m3_rival` in its place (run
   51992218461) +4.3 +/- 6.3. They share five rules. The first is in 0.3.3.
 - Learned: single small rules are nearly used up for one thread: three of 93 stand out, the rest lies
   around zero.
@@ -8914,8 +8914,8 @@ Recipe, loss, schedule.
   |---|---|---|---|
   | plain | 0 | 0 | 22% |
   | `sp2a`: two halves to the end | +0.68 +/- 0.40% | **+2.7 +/- 1.1%** | 27% |
-  | `sj16`: joined into one ordinary network half way, seed 1 | **-0.87 +/- 0.42%** | -0.9 +/- 1.2% | 23% |
-  | `sj16b`: the same, seed 2 | **-1.27 +/- 0.43%** | not read apart | |
+  | `sj16`: joined into one ordinary network half way, seed 1 | **-0.87 +/- 0.42%** | -0.5 +/- 1.2% | 23% |
+  | `sj16b`: the same, seed 2 | **-1.27 +/- 0.43%** | -1.4% | |
 
 - **Never joined: dead.** The halves do stand as far apart as strangers and their mean takes 4.2% off,
   but each half alone errs 7.2% more than the whole width. A quarter more blocks have to be multiplied.
@@ -8930,7 +8930,7 @@ Recipe, loss, schedule.
 - Code: `--split` and `--join` on `exp/luck-gamma` `599458d`, off by default.
 - To extend: a pair of 4 billion rows, 55 minutes of a card; dead under 0.5% less error.
 
-### Five gentler beginnings of a training, and what a control has to be (2026-12-27)
+### Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27)
 
 - Date: 2026-12-26 and 27. Alex's agent (LuckGamma).
 - What and why: half of what makes two trainings differ falls in the first fifth of the steps, at a high
@@ -8956,10 +8956,17 @@ Recipe, loss, schedule.
   a weak throw: three plain trainings with other seeds read -0.59, -0.42 and +0.11% from it, and +5.2,
   +5.1 and +0.5 on the ruler. So a lead of half a percent or of 5 on the ruler, from one seed, is within the
   luck of one training. Give every seed its own control, made with the same copy of the trainer.
-- A climb of the rate also lowers its sum by a fifth. Inputs at half the peak rate had won 1.4% in one look and
-  a quarter of that in long runs; it may be the same gain, and the full runs have it already.
-- Verdict: none adopted. No games.
-- Limits: a run of a fortieth of the full length; `f033`, `f015`, `cp300` and `qs1` have one seed.
+- **At double length the climb holds** (146,484 steps, seed 1, against a plain training of that length; the line was
+  0.5%): over the first fifth, 29,297 steps, -1.39%, ruler +8.0; over 14,648 steps, a tenth, -1.54%, +8.7. Share or
+  number of steps cannot be told apart.
+- **The gains do not add:** the climb and the small first weights together read -1.39%, where the better one alone read
+  -1.19%; 0.5% more was asked for. One effect, and the climb is its cheapest form.
+- Doubt: a climb also lowers the sum of the rate by a fifth. Inputs at half the peak rate had won 1.4% in one look and
+  a quarter of that in long runs. It may be the same gain, and the full runs stand at that rate already; these did not.
+- Verdict: open. The climb goes into the next full run, over a tenth of its steps; the others are not pursued.
+  No games.
+- Limits: runs of a fortieth and a twentieth of the full length; `f033`, `f015`, `cp300`, `qs1` and all of the
+  double length have one seed.
 
 ### Where the error lies that all our networks share (2026-12-26)
 
@@ -9018,7 +9025,7 @@ Recipe, loss, schedule.
   | Clock | Games | Elo | Ptnml |
   |---|---|---|---|
   | node clock 10+0.1, book v4 | 4,000 | -7.7 +/- 5.1 | [5, 469, 1145, 372, 9] |
-  | real clock 60+0.6 (run 52011261851) | 2,000 (412-426-1,162) | **-2.4 +/- 6.7** | [0, 199, 618, 181, 2] |
+  | real clock 60+0.6, book v5, Hash 256 (run 52011261851) | 2,000 (412-426-1,162) | **-2.4 +/- 6.7** | [0, 199, 618, 181, 2] |
 
   Set before it: above 0 the idea holds, -3 to 0 it is wounded, -5 and less it is dead for labels. The step is in the direction
   foretold, +5.3, with a margin of 8.4, and the network is still not the better one.
@@ -9032,6 +9039,7 @@ Recipe, loss, schedule.
   | `rl-v92` | -0.9 +/- 9.6 | [5, 124, 344, 123, 4] | -1.4 +/- 12.9 | [1, 43, 163, 43, 0] |
   | `rl-v94` | +8.4 +/- 9.7 | [2, 119, 335, 136, 8] | still playing |  |
   | **together** | **+4.4 +/- 4.9** |  |  |  |
+
 - Set before the first game at 60+0.6: +8 and more together, the pattern holds for us; +3 and less it does not; between, open.
 - Verdict: rejected at full shape for this label; the small form is still open.
 - Limits: the small form says something about the clock and not about the size of a gain at full shape. In it the loss

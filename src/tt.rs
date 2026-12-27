@@ -427,6 +427,22 @@ impl TT {
         None
     }
 
+    /// The entry of `hash` if it says "at most" and is `least` plies deep or more.
+    #[inline(always)]
+    pub fn probe_at_most(&self, hash: u64, least: i32, ply: usize) -> Option<TTEntry> {
+        let mut found = 0;
+        for e in self.bucket(hash).0.iter().rev() {
+            let data = e[1].load(Relaxed);
+            found = std::hint::select_unpredictable(e[0].load(Relaxed) ^ data == hash, data, found);
+        }
+        if ((found >> 48 & 127) as i32) < least || found >> 56 & BOUND_UPPER as u64 == 0 {
+            return None;
+        }
+        let mut entry = unpack(found);
+        entry.score = score_from_tt(entry.score, ply);
+        Some(entry)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn store(
         &self,

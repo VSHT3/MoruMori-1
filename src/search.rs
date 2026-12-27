@@ -650,6 +650,8 @@ pub struct Worker {
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
+    rivals: Box<(MoveList, [u64; MAX_MOVES])>,
+    rivals_of: (u64, u64),
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1380,6 +1382,8 @@ impl Worker {
             keys: Vec::with_capacity(1024),
             plan: [[0; 64]; 2],
             null_floor: 0,
+            rivals: Box::new((MoveList::new(), [0; MAX_MOVES])),
+            rivals_of: (0, 0),
             root_nodes: vec![0; 4096],
             nodes: 0,
             seldepth: 0,
@@ -2012,10 +2016,34 @@ impl Worker {
     /// less will do for a score below `beta`: it only says how deep to search `mv`, while
     /// one from beta on may end the node. (Asking the table about the replies is a known idea,
     /// "enhanced transposition cutoffs"; there it is asked of a node, not of this test.)
-    fn known_rival(&self, pos: &Position, mv: Move, bar: i32, beta: i32, look: i32, ply: usize) -> Option<i32> {
+    fn known_rival(&mut self, pos: &Position, mv: Move, bar: i32, beta: i32, look: i32, ply: usize) -> Option<i32> {
         // An entry knows nothing of the path: neither of a repetition at hand nor
         // of the end of the fifty moves.
         if pos.halfmove >= 90 || self.can_repeat(pos, ply) {
+            return None;
+        }
+        if crate::lab::form() >= 3 {
+            let room = &mut *self.rivals;
+            let n = if crate::lab::form() == 4 && self.rivals_of == (pos.hash, self.nodes) {
+                room.0.len
+            } else {
+                room.0.len = 0;
+                pos.gen_moves(&mut room.0, true, true);
+                pos.table_keys_after(room.0.as_slice(), |i, key| {
+                    self.sh.tt.prefetch(key);
+                    room.1[i] = key;
+                });
+                room.0.len
+            };
+            let least = (look - 1).min((look - 3).max(1));
+            for (&m, &key) in room.0.as_slice().iter().zip(&room.1[..n]) {
+                let Some(e) = self.sh.tt.probe_at_most(key, least, ply + 1) else { continue };
+                let score = -e.score;
+                let deep = e.depth >= look - 1 || score < beta;
+                if score >= bar && score < MATE_IN_MAX && deep && m != mv && pos.is_legal(m) {
+                    return Some(score);
+                }
+            }
             return None;
         }
         let mut list = MoveList::new();
@@ -2418,6 +2446,16 @@ impl Worker {
                     && pos.is_pseudo_legal(e.mv)
             });
 
+        if crate::lab::form() == 4 && test_hash && (f_v_replies() != 0 || crate::lab::ghost() != 0) {
+            let room = &mut *self.rivals;
+            room.0.len = 0;
+            pos.gen_moves(&mut room.0, true, true);
+            pos.table_keys_after(room.0.as_slice(), |i, key| {
+                self.sh.tt.prefetch(key);
+                room.1[i] = key;
+            });
+            self.rivals_of = (pos.hash, self.nodes);
+        }
         // ----- Leaving early -----
         if !pv_node && !testing && !must_move && !whole {
             // Reverse futility: so far ahead that the remaining depth will not

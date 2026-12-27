@@ -2272,7 +2272,7 @@ impl Worker {
                         self.judge("f_t3_null_raw", 1, pos, alpha, beta, depth, ply, cut_node, false);
                     }
                 }
-                let (nodes_then, outer) = (self.nodes, borrowed_lead && !std::mem::replace(&mut self.within, self.within || borrowed_lead));
+                let (nodes_then, outer) = (self.nodes, borrowed_lead && !std::mem::replace(&mut self.within, true));
                 let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
                 // With half a pawn to spare a look a ply shallower says the same in all
                 // but 1 to 4 of 10,000 cases. (Like idea: Stockfish.)
@@ -2733,7 +2733,7 @@ impl Worker {
                 self.stack[s].extended += 1;
             }
             let mut score = 0;
-            let outer = other && !std::mem::replace(&mut self.within, self.within || other);
+            let outer = other && !std::mem::replace(&mut self.within, true);
 
             // ----- How deep is the first look? -----
             let spared = own + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -3305,6 +3305,7 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
+        self.within = false;
         println!("T {} {}", self.nodes, crate::tally::T.iter().map(|x| x.swap(0, Relaxed).to_string()).collect::<Vec<_>>().join(" "));
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));

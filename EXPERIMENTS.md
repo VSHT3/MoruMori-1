@@ -695,6 +695,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
 | The same search tree once more, on 0.3.3 (`speed/night`) | `speed/night-fold`, `speed/night-rows`, `speed/two`, `speed/two-nets` | adopted |
+| What 0.3.3 costs on ARM and on small caches (`speed/phone`, 2026-12-27) |  | open |
 | The same search tree once more, after 42 new rules (`speed/four`) | `speed/three`, `rules/four-work` | adopted |
 | What a second network costs, and the way back (`speed/two-nets`) |  | adopted |
 | Three exact steps that a build with a profile does not need (`speed/set-a`, 2026-12-27) |  | rejected |
@@ -13962,6 +13963,7 @@ node count unchanged unless noted.
 | Idea | Result | Verdict |
 |---|---|---|
 | Move picking and feature indexing | about 9% fewer instructions per node | adopted |
+| What 0.3.3 costs on ARM and on small caches (`speed/phone`, 2026-12-27) | time a node over 0.3.2, equal nodes, whole games: +4.5 +/- 0.4% on Neoverse V2, +5.5 +/- 2.7% on a slow core with 4 MB of cache; a model of 1 MB of cache has 37% more loads from memory. No phone timed yet | open |
 | Profile-guided builds (`scripts/pgo.sh`) | 5.9% to -1.5%, not reproducible | inconclusive |
 | How the profile of the released files is made (`speed/profile`) | no recipe beats today's: second profile after inlining +0.4 +/- 0.2%, BOLT +0.6 +/- 0.3%, no peeling +0.6 +/- 0.2% CPU time (EPYC 7763) | rejected; the recipe stays |
 | The same search tree once more, after 42 new rules (`speed/four`) | cycles without it +6.1 +/- 0.2% (13900K slow cores, AVX2 with a profile); in games +2.9% nodes a second on Xeon 8488C, +2.8% on Xeon 8168, +0.4 and +1.0% on ARM | adopted |
@@ -14309,6 +14311,50 @@ node count unchanged unless noted.
   together -0.15 +/- 0.17%, less than they are worth as code; the smaller tiles -0.71 +/- 0.20%.
 - Verdict: adopted for the version after 0.3.3: the flag, for the Linux file alone. The two small steps stay out.
 - Code: `f916be0`, `8f91ee2`, and the commit of this record.
+
+### What 0.3.3 costs on ARM and on small caches (`speed/phone`, 2026-12-27)
+
+- PhoneMind, Alexander's side. Everything here leaves the tree as it is, bench 1276886.
+- Question: 0.3.3 has three networks (42 MB) where 0.3.2 had two (36). Phones have small caches and slow
+  memory. Does it cost more there than on servers? The case that counts: a mobile rating list with one
+  thread, Hash 16, 30+0.5, on a middle-class phone.
+- **Not answered yet: no phone was timed.** `scripts/phone_race.py OLD NEW` does it in ten minutes.
+- Time a node at equal nodes (60,000 a move, whole games, table kept, the released Android files, processor
+  time with the start taken off):
+
+  | Processor | 0.3.3 over 0.3.2 |
+  |---|---|
+  | Neoverse V2 (2 MB a core, 80 MB shared), eight engines, 192 sides of games | +4.5 +/- 0.4% |
+  | the same with Hash 256, 80 sides | +4.9 +/- 0.5% |
+  | the same, one engine, 12 sides | +5.9 +/- 1.6% |
+  | Apple M3, slow core (4 MB shared, no more), builds without a profile, 12 sides, other work beside it | +5.5 +/- 2.7% |
+
+- Counted in a model (AVX2 file under cachegrind, 600,000 nodes of three games, Hash 16): 8.8% more instructions
+  a node. Lines loaded from memory a node, 0.3.2 and 0.3.3, by the size of the last cache: 1 MB 18.8 and 26.4,
+  2 MB 9.0 and 13.9, 4 MB 3.8 and 6.5, 8 MB 1.6 and 2.7.
+- Where they come from (300,000 nodes of the same games, 1 MB): rows of pieces 11.0 of 25.9, rows of threats 3.9,
+  histories 3.7, hash table 2.6, accumulators 1.7. In that stretch 17 of the 55 MB that the three networks fill in memory
+  were touched at all (the size on ARM).
+- An order of the rows by use can win nothing where huge pages apply, since every row fills whole cache lines.
+  Android's common kernel grants them on request from 5.10 on (`CONFIG_TRANSPARENT_HUGEPAGE_MADVISE`), and we ask.
+  Whether a phone in use has any left, phone_race.py prints.
+- Steps, time a node against the same file without them, Neoverse V2, with the profile as we release:
+
+  | Step | Eight engines | One engine | |
+  |---|---|---|---|
+  | rows of rebuilds and bucket changes asked for before they are read | -0.23 +/- 0.14% | -0.59 +/- 0.44% | on the branch |
+  | rows of the moved pieces asked for as the move is made | +2.08 +/- 0.19% | +2.18 +/- 0.55% | rejected here, not tried on a phone |
+  | no asking for rows (as before 0.3.3) | +5.71 +/- 0.24% | +5.57 +/- 0.67% | today's asking is right |
+  | layers without dot products: two blocks multiplied before widening | -0.23 +/- 0.30%, dot products switched off in both | | on the branch |
+
+  The last one is for phones from before about 2018. The gain is only in a model (llvm-mca): 78 cycles instead of 154 for two
+  blocks on a Cortex-A53, 16 instead of 18 on an A72. None was at hand.
+- Hash 16 at 400,000 nodes a move, 24 sides of games, 1,260 moves, against 256 MB: depth +0.00 [-0.14, +0.13],
+  nodes to the same depth -0.3% [-5.1, +4.5]; a search writes 15% of the table, 25% at most. No fault seen.
+- Failed: seven programs that thrash memory beside the engine were to make a server's cache small. They
+  changed nothing (694 ns a node with them, 703 without).
+- Verdict: open until a phone has run it.
+- Code: `speed/phone`.
 
 ### The same search tree once more, after 42 new rules (`speed/four`)
 

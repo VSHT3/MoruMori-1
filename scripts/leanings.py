@@ -124,9 +124,11 @@ LEANS_ON = {
 BESIDE = {"margin": ("f_v_known_near", "f_v_known_near answers some tests itself; of the others 37 in 100 give the hash move a ply, not 40")}
 
 # What a rider costs in time, in Elo at 60+0.6: games at fixed nodes do not charge it, so it is taken off before the line.
-# In percent of the speed, on an idle machine, times what a percent is worth (SPEED_ELO, measured on book v4; nobody has
-# measured it on v5). Set before any game of the long part. The others are not measured.
-PRICE = {"f_v_known_near": 2.6 * factorial.SPEED_ELO / 100}
+# In percent, times what a percent of speed is worth (SPEED_ELO, measured on book v4; nobody has measured it on v5). Set
+# before any game of the long part: f_v_known_near by its speed on an idle machine (2.8 +/- 0.2 by instructions a node),
+# the others by instructions a node at 400,000 nodes. Those not named cost less than 0.6% or save some; f_dr_rows costs
+# memory besides, which only a clock shows.
+PRICE = {f: percent * factorial.SPEED_ELO / 100 for f, percent in {"f_v_known_near": 2.6, "f_p4_after": 1.0, "f_same_reply": 0.9}.items()}
 
 
 def pairs_of(names, pairs=tuple(PRODUCTS)):

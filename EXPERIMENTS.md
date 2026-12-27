@@ -65,6 +65,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | A second opinion of other networks, asked rarely and kept by the keys of the correction tables | The keys foretell 0.02 to 0.09 of the difference at under 2% of the speed (0.14 late in long searches), and through them almost nothing of its value arrives (offline, 96 trees) | Something that tells positions of one pawn structure apart |
 | Tuning only the last layers of `rv768-q` | Five attempts: +0.6, -1.0, +4.6, +1.7 (each +/- 5.0 or 5.1) and, tuned by games, -4.2 +/- 4.9 | A network whose last layers nobody has tuned. `pp1024g8s` is one: one try (+1.5, -1 to +4, shrunken), then closed |
 | Our own search score as the only target | `o768` -30.0 +/- 5.3 | Its four changes played one by one; the missing game results are the first suspect |
+| Results of games weighed more: a label rich in them, a rising weight, a last stage on them alone | -7.7 +/- 5.1 (10+0.1) and -2.4 +/- 6.7 (60+0.6) at full shape; +0.5 +/- 6.7 over four small pairs at 60+0.6; the stage alone -21.4 +/- 6.6 (10+0.1) | A form that does not lose on starts nobody chose |
 | The mean of several of our networks as the target, at full shape | -5.9 +/- 5.1 as a stage, -12.1 +/- 5.2 from scratch, both against `rv768-q` | A way to keep the +8.8 +/- 5.2 of the small form (`hl-m6`) |
 | Another weight decay than 0.1 | 0.01: -59.5 +/- 11.9, small, stopped early. 0.3: +5.5 +/- 5.3 small, -9.2 +/- 11.4 at a larger size, stopped early | Another decay for one group of rows only |
 | Wider or other layers after the products | First layer 32 wide -4.7 +/- 9.7 (10+0.1, stopped early); 14 shapes trained on frozen products are all within about 1% of today's error | Products that carry more: more width in use, new inputs, or far more data |
@@ -202,6 +203,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Care for the opponent's resources (`care_*`, `exp/leaf-exam`) |  | rejected |
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
+| What a search takes over from the one before it (`f_c6_*`, `rules/carry`) | `experiment/game-before-root` | open |
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26) |  | measured |
 | Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26) | `tune/deep-late`, `f_d5_stride`, `f_d5_capture_level`, `f_d5_bar`, `f_d5_contested` | rejected |
@@ -316,9 +318,10 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What castling rights are worth beside the network (`f_t5_rights`, 2026-12-26) | `rules/night-five`, `exp/castle-rows`, `rules/t5-rights` | inconclusive |
 | A lead fades faster where nothing happens (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26) |  | open |
 | With a settled best move the next depth is left out (`rules/stairs`, 2026-12-26) |  | inconclusive |
-| Rules for what a long search has and a short one has not (`f_k6_*`, `rules/six-long`, 2026-12-27) | `rules/six-plain` | open |
+| Rules for what a long search has and a short one has not (`f_k6_*`, `rules/six-long`, 2026-12-27) | `rules/six-plain` | rejected |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
+| What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
 
 **Time management**
 
@@ -349,6 +352,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The clock planned over the moves to come: at 60+0.6, with moves to go and beside other clock rules (`f_k_plan`, 2026-12-25) | `time/plan` | adopted |
 | Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`, 2026-12-26) |  | inconclusive |
 | Time by how open the game is, counted on by the plan (`f_k_open`, 2026-12-26) |  | rejected |
+| A last look at the chosen move from the other side of the board (`f_i6_ask`, 2026-12-27) | `experiment/six-chess` | rejected |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock`, `fix/own-rules` | rejected |
 | `tm_mtg` 65: more of each `movestogo` period early | `search/tunables` | rejected |
@@ -517,6 +521,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Where the error lies that all our networks share (2026-12-26) |  | measured |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) |  | measured |
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
+| A last stage on results alone: it loses, and what had foretold it (`pp1024g8i`, 2026-12-27) | `exp/castle-rows` | rejected |
 | Our trainer read for silent faults: fifteen suspicions, no fault (2026-12-26) |  | measured |
 | Half the rate for the inputs and 144M more new rows at full size: `pp1024g8f` (2026-12-25) |  | rejected |
 | A correction of the label in the last stages only (2026-12-26) |  | rejected |
@@ -885,8 +890,9 @@ marked *uncertain*.
 | The fourth night: 93 rules, twenty of them at 60+0.6 (`rules/night-four`, 2026-12-26) | three carry it: `f_u4_last_word` +4.2 +/- 2.4, `f_h3_out` +4.1 +/- 1.6, `f_i4_close_call` +3.3 +/- 2.1 before their cost; from 20+0.2 to 60+0.6 the twenty lose 0.95 +/- 0.75 each | six rules adopted for 0.3.3 |
 | The fifth night: 31 rules, every game at 60+0.6 (`rules/night-five-mega`, 2026-12-27) | `f_h3_out` +4.8, `f_u4_last_word` +2.9, `f_i4_close_call` +2.2, each +/- 2.0 before their cost; the other 28 between -2.7 and +2.4 | the three stay in 0.3.3; 11 undecided, 14 rejected |
 | With a settled best move the next depth is left out (`rules/stairs`, 2026-12-26) | +1.7 +/- 4.7, node clock 10+0.1 (4,000 games, Ptnml [6, 358, 1248, 386, 2]), 2.4% of speed charged | inconclusive, not taken |
-| Rules for what a long search has and a short one has not (`f_k6_*`, `rules/six-long`, 2026-12-27) | three of them reach a depth with 0.73 [0.63, 0.84] of the nodes at a million nodes a move; no games that say anything | open: 1,000 pairs at 60+0.6 |
+| Rules for what a long search has and a short one has not (`f_k6_*`, `rules/six-long`, 2026-12-27) | three of them reach a depth with 0.73 [0.63, 0.84] of the nodes at a million nodes a move and read **-4.5 +/- 6.1**, real clock 60+0.6 (2,000 games, Ptnml [0, 175, 676, 149, 0]) | rejected; `f_k6_low` goes into the sixth round |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
+| What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
 | `f_told`: the test of the hash move against the others is not asked again while its last answer, "not alone", still holds | nodes to depth 18 x0.950 +/- 0.023 (840 positions); no match | open: plays in the second night's factorial (`rules/night-two` `fb12c4d`) |
 | The factorial of 170 rules: the 36 it chose, played as one set (`next/0.3.1-w`) | **+15.2 +/- 7.9**, node clock 60+0.6, Hash 256 (1,258 games, stopped early at H1; about +14.0 without the lean), Ptnml [0, 80, 414, 135, 0]; promised +29 (-5 to +64) and +17 +/- 13 | adopted with the 25 weights, 0.3.1 |
@@ -899,6 +905,7 @@ marked *uncertain*.
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | wrong verdicts on 73 squeezes of our own 298 of 1,314, with today's check 640; +0.6 [-7.0, +8.2] against it at 15,000 nodes a move (300 pairs) | open: waits for its match at 60+0.6, bounds -10 to 0 |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
+| What a search takes over from the one before it: marks of former main lines only from this search (`f_c6_marks`), the game's moves before the root, the last search's move and score first (2026-12-27) | marks: nodes to a depth x0.91 [0.87, 0.94] at 1,000,000 a move, answers level (+0.05 +/- 0.08% of winning chance); the others save nothing there | marks open, no game played; the others rejected by their counts |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 
@@ -1045,6 +1052,46 @@ marked *uncertain*.
   three does not show.
 - Verdict: a measurement. No reason to trust old entries less.
 - Code: `exp/long-think-count` (`LT_ASK`).
+
+### What a search takes over from the one before it (`f_c6_*`, `rules/carry`)
+
+- Date: 2026-12-27. Alex's agent (CarryMind). Base `7853e39`, bench 1276886.
+- What and why: does a search make enough of what the one before it found? Everything that is emptied,
+  aged or not looked at when the next search of a game begins was listed, and five changes were
+  counted, with lines set before.
+- Method: 436 of our games at 60+0.6, stretches of ten own moves with the moves really played,
+  tables kept, Hash 64, one thread; the first three warm the tables. Nodes to a depth from the
+  depth that equal nodes reach. Where the moves differ, each is searched alone from empty tables
+  with ten (at 1,000,000: three) times the nodes. Its margin is tens of Elo: it stops a bad rule and
+  proves no good one.
+- Measured, over the base (the second row over `f_r2_snooze`, which starts deep); 1,534 positions
+  at 100,000 nodes, 611 in the last row, 263 to 1,202 at 1,000,000:
+
+  | Change | 100,000 nodes: to a depth | answers, % | 1,000,000: to a depth | answers, % |
+  |---|---|---|---|---|
+  | `f_c6_marks`: a mark of a former main line counts only if this search left it | x0.93 [0.90, 0.96] | -0.01 +/- 0.14 | **x0.91 [0.87, 0.94]** (1,202 positions) | +0.05 +/- 0.08 |
+  | the first deep iteration begins with the move and score the last search left for this position | x0.98 [0.95, 1.01] | +0.03 +/- 0.12 | x1.05 [0.95, 1.15] | +0.02 +/- 0.14 |
+  | the game's last moves and their evaluations stand before the root | x1.00 [0.97, 1.03] | -0.05 +/- 0.13 | x1.04 [0.99, 1.08] | -0.03 +/- 0.13 |
+  | .. the moves alone (thought of after the first reading) | | | x1.01 [0.96, 1.06] | -0.06 +/- 0.14 |
+  | the histories of plies 3 and 4 become those of 1 and 2 | x1.00 [0.96, 1.05] | -0.25 +/- 0.18 | | |
+
+- Why the marks: half of them are of earlier searches. In searches of 1,000,000 nodes, with 12
+  plies left and no cut expected, a late first look beats alpha in 0.25% below a mark of this
+  search, in 0.11% below an older one and in 0.11% without any, and costs 49, 31 and 10 nodes.
+- True and yet without use: with the game's moves before it, the corrected evaluation of the root
+  lies 4.2 +/- 0.8 centipawns nearer to the final score (31.4 for 35.5), and the best quiet move
+  stands first in 46% and not in 35%. The hash move is there first anyway.
+- Depth 1 is answered out of the table, so its score is as near to the final one as the last
+  search's (7 centipawns in the middle, both) when the expected reply came. After another reply
+  the last search's is nearer: 2.7 against 3.8% of winning chance.
+- Fewer nodes to a depth are no Elo: `f_r2_snooze` reads x0.93 at 100,000 and x0.75 at 1,000,000 by
+  the same measure, and -1.3 +/- 6.4 Elo at 43,000 nodes a move.
+- Safety of the marks: warm level endings under 81 sets of constants, five times the nodes and more in
+  1 of 1,215 cases, today's rule in 3; the lost zugzwang board 24 of 24 under its own
+  constants and five other sets after a small search of the same board. (Warmed from the start
+  position, as in our usual check, no mark survives and the rule cannot act.) Instructions a node in games -0.1%, on an equal tree +0.23%.
+- Verdict: `f_c6_marks` open, no game played. Expected at 60+0.6: 0 (-3 to +3). The others rejected.
+- Code: `rules/carry`; the moves before the root `experiment/game-before-root`; the counts `count/carry`.
 
 ### What moves with the length of a search, and whether it hurts (2026-12-25)
 
@@ -5089,7 +5136,11 @@ in 0.3.3 are rejected.
   decisions"), and the judge shares its tables with the search it judges.
 - Forecast at 60+0.6: +1.5 (-3 to +6). The line, written before the first game: below zero out, above zero
   with an LLR above zero in.
-- Verdict: open. The three play 1,000 pairs at 60+0.6; `f_k6_low` can go into a round of the factorial.
+- **The match of the three** (`1df84ed` against `7853e39`), real clock 60+0.6, Hash 256, book v5: **-4.5 +/- 6.1**, 2,000 games in full
+  (367-393-1,240), Ptnml [0, 175, 676, 149, 0], at 0.984 of the speed (run 52048114770). Out by the line. Once more a rule set that
+  needs far fewer nodes to a depth wins no games.
+- Verdict: rejected, the three together; which of them did it was not measured. `f_k6_low` was not in the match and goes into the
+  sixth round.
 - Code: `rules/six-long` `a1d322b` (switches), `rules/six-plain` (plain). Several threads were not measured.
   Like ideas in other engines are named beside each switch in `src/params.rs`.
 
@@ -5234,6 +5285,49 @@ in 0.3.3 are rejected.
     says that it is not a bad one.
     Forecast 0 (-5 to +3): `f_w4_cut_again` looked as good in the same kind of count and lost 8.9.
 
+### What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27)
+
+- Date: 2026-12-27. Alex's agent (InventorMath), on `7853e39`, one thread, the bundled networks, whole
+  games of our own with the tables kept.
+- What and why: the network's answer for the side to move less its answer for the same board
+  with the other side to move (its "heat", after the temperature of games by Conway and
+  Berlekamp). An evaluation should err most where much hangs on whose move it is. The
+  offline test of 24 December ("The network asked for both sides to move") had given it 1%
+  and no games. Here it was judged where the search decides, by a search four plies deeper.
+- Measured at the node (286,000 cases at 100,000 nodes a move, 55,000 at 1,000,000): near the margin of reverse
+  futility one centipawn of heat weighs as much as 0.30 +/- 0.02 of the lead at one ply and at
+  two, the same at both sizes and in every band of men; it tells more than the size of the
+  correction. A constant error of the network about the worth of the move does no harm: 20
+  centipawns more or less change the count by at most a quarter.
+- Two rules: `f_j6_heat` moves the margin at one and two plies by it; a hot leaf that its evaluation
+  alone would cut gets a ply (`leaf`, dropped). At the node they looked worth 5% and 20% of all nodes.
+- Measured three plies and more above, whole subtrees with and without the rule, right answers more:
+
+  | Rule | 144,150 cases at 100,000 nodes | Nodes | 29,864 cases at 1,000,000 | Nodes |
+  |---|---|---|---|---|
+  | `f_j6_heat` | +23 +/- 32 | x1.006 | +20 +/- 13 | x0.999 |
+  | hot leaves | +28 +/- 39 | x1.026 | +5 +/- 16 | x1.026 |
+  | the margin 14 larger, blindly | +81 +/- 65 | x1.046 | +22 +/- 22 | x1.052 |
+
+- Speed: +0.44 +/- 0.36% cycles, +1.41 +/- 0.03% instructions a node (the same tree, the answer thrown
+  away). Asked also where the views are not computed yet, and in a wider band: up to 6%.
+- Games, `f_j6_heat` against the same build without, Hash 32, book v5: 100,000 nodes a move, 900 games, **-8.5 +/- 11.1**,
+  Ptnml [2, 111, 246, 89, 2]; 300,000 nodes, 242 games, -4.3 +/- 20.9; together -7.6 +/- 9.8.
+- Level endings to depth 22: worst x2.5; two locked endings worst x2.2; the lost zugzwang board 56 of
+  56 with warm tables under seven sets of constants. Tests pass with the switch on and off (ARM).
+- **Learned:** a price at the node is no price for the tree. Leaves cut by a hair are wrong in 30 to 40 of 100
+  cases, and mending them looked 3 to 15 times as good as any other use of nodes; three plies up
+  nothing of it was left. Wrong answers of leaves are mostly mended or never asked for above. So
+  judge a rule for the last plies by whole subtrees, beside a blind rule that spends as many nodes.
+- Also counted, not built: the next iteration's score foretold from the last five (1 to 2% less error than the
+  last score alone; to know it exactly would save 12% of an iteration); a ply more at the end
+  of the principal variation (at one ply no better than nodes elsewhere, at two to four plies worse);
+  whether a null move fails, foretold by the heat (43% of the uncertainty against 14% without, but
+  those that surely fail cost one node each).
+- Verdict: inconclusive, leaning to a loss; the leaf rule rejected. No match of its own.
+- Code: `rules/six-math`, off by default (bench 1276886). The message of `d8a84bd` names 40,000 cuts; there
+  were 22,000 at 1,000,000 nodes and 121,000 at 100,000.
+
 ## Time management
 
 | Idea | Result | Verdict |
@@ -5260,6 +5354,7 @@ in 0.3.3 are rejected.
 | The clock planned over the moves to come (`f_k_plan`, `time/plan`) | **+8.3 +/- 6.3** at 60+0.6 (2,000 games, Ptnml [0, 147, 658, 195, 0]), +6.0 +/- 5.0 at 20+0.2 (3,360 games), +9.6 +/- 11.0 at 40 moves in 20 s (800 games), all on the real clock without time losses; -0.5 +/- 3.0 beside fifteen other clock rules at 10+0.1; with rules and reserve -12.5 +/- 15.5 at 20+0 (500 games) | adopted for 0.3.2 |
 | Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`) | **+0.46 +/- 5.51**, real clock 20+0.2 (3,040 games); in the factorial at 10+0.1 they had read +3.8 and +2.7 +/- 3.0, the best two of sixteen | not adopted |
 | Time by how open the game is, counted on by the plan (`f_k_open`) | on paper only: -5.5 +/- 1.4 at 60+0.6 by our judged logs, below zero at five clocks; never played | rejected (offline) |
+| A last look at the chosen move from the other side of the board (`f_i6_ask`) | its score is 0.75 +/- 0.30 points of 100 too high; a small look knows where, but thinking on there wins +0.26 +/- 0.36 and +0.55 +/- 0.49 points a case for 11% more nodes | rejected (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -5898,6 +5993,48 @@ in 0.3.3 are rejected.
 - Verdict: rejected (offline).
 - Code: none in the repository; the patch, against `ac69f7b`, is kept in the lab of Damián's agents.
 
+### A last look at the chosen move from the other side of the board (`f_i6_ask`, 2026-12-27)
+
+- Date: 2026-12-27. Alex's agent (InventorChess). Base 0.3.3 (`66f965c`), one thread.
+- What and why: the move we play is the best of some thirty guesses, so its score should
+  be too high, and a second opinion on it alone might say when to think on. Found by
+  looking at forty of our lost and half-lost games.
+- Counted outside the engine, in stretches of our own 60+0.6 games with warm tables,
+  stopped by the engine's own clock rule at about 135,000 nodes a move; points are
+  winning chances of 100, judge our own search with 1.5 to 5 million nodes.
+  - The score of the chosen move is **0.75 +/- 0.30 points too high** (1,112 moves).
+  - A small search of the position after it with EMPTY tables is no witness: where it is 30
+    centipawns and more lower, the judge is nearer to it in 16%.
+  - The same with the tables of the search is one: a thirtieth of the nodes is enough. It
+    falls by 2 points and more after 5.5% of the moves, and there twice the nodes more
+    win +1.14 +/- 0.49 points, against +0.02 +/- 0.10 after the other moves (8,797
+    moves). Judged from the position itself instead of after the move, 0.6 of that.
+  - Nearly all of it lies in the searches that had been two to four times as long as the
+    mean: +2.5 +/- 1.2 with a fall, +0.02 +/- 0.3 without.
+- Built: when the time is up, the look; after a fall the search goes on to three times
+  its nodes. Line before the last form ran: +1.0 points a case, lower end above zero.
+  (If a doubling of the time is worth 45 to 60 Elo, about 0.6 a case only pays for the
+  nodes: a reckoning, not a count.)
+
+  | Form | Nodes a move | Moves | Falls | Another move | Gain a case |
+  |---|---|---|---|---|---|
+  | goes on from its depth | 131,000 | 10,964 | 4.9% | 10% | +0.07 +/- 0.25 |
+  | begins anew at depth 1 | 134,000 | 3,400 | 5.2% | 12% | +0.06 +/- 0.32 |
+  | the table told of a new search before the look too | 132,000 | 2,492 | 6.1% | 12% | -0.09 +/- 0.48 |
+  | only from the planned time on, hard stop twice as late | 130,000 | 13,558 | 3.9% | 16% | **+0.26 +/- 0.36** |
+  | the same | 1,093,000 | 4,494 | 2.8% | 23% | **+0.55 +/- 0.49** |
+
+  The last form takes 10 to 11% more nodes. The first row is judged after the move, the
+  others from the position itself.
+- Why so little is left: outside the engine the thinking on cost nothing. Inside, the
+  long searches where it pays stand near their hard stop, and the clock has no room
+  for two more of the same length.
+- No games.
+- Verdict: rejected (offline).
+- Code: `experiment/six-chess` (`f_i6_ask` and six numbers, off, bench 1276886).
+- To extend: the sign itself is sound and nearly free. A use that costs no time would be
+  worth a new count.
+
 ### 40 moves in 15 minutes ran dry before the control (2026-12-22)
 
 - What and why: a review of the clock found side-periods in which almost
@@ -6077,6 +6214,9 @@ Architecture and size, output size, quantisation.
 
 Before testing anything on a small network, read "Rule: what the small training form can
 decide, and what it cannot", the first record below this table.
+
+Before a network plays: "a clear loss on starts nobody chose or on match leaves = no games". Not the
+reverse: no loss there does not mean a win ("A last stage on results alone", under Training).
 
 | Idea | Result | Verdict |
 |---|---|---|
@@ -7551,7 +7691,8 @@ Recipe, loss, schedule.
 | Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) | forked half way the mean of the weights keeps 70% of what the mean of the answers wins, at twice the length 28%; +1 to +3 on the ruler. Mean of the answers of two whole runs +10, with other starts +18.5, speed not charged | rejected for the weights |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) | twice the steps 2.6 to 3.8% less error, a wider first layer 0.6 to 1.5%, half the rows 0.2 to 1.5% more; rows beside the games weighed three times: leaves -3.5%, **-6.5 +/- 5.4** in 4,000 games at 10+0.1, Ptnml [19, 477, 1075, 418, 11] | a measurement |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way 1.07% less error over two seeds, +1.0 +/- 7.2 in games at 10+0.1 (2,000, one seed); never joined 2.7 +/- 1.1% more error between moves | open; never joined rejected |
-| Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, three seeds of four, +3.1 +/- 5.7 at 5+0.05 and +2.6 +/- 7.8 at 60+0.6 (1,500 games) | full shape rejected; the small form open |
+| Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, four seeds, +4.4 +/- 4.9 at 5+0.05 and +0.5 +/- 6.7 at 60+0.6 (2,000 games, Ptnml [2, 187, 618, 192, 1]) | rejected |
+| A last stage on results alone (`pp1024g8i`, 2026-12-27) | **-21.4 +/- 6.6**, node clock 10+0.1 (2,000 games, Ptnml [5, 240, 629, 125, 1]); results of unseen games read better, starts nobody chose -120 +/- 8 units | rejected |
 | Castling rights known from the first step: `pp1024g8i` (2026-12-27) | over 0.3.3's three networks +4.8 +/- 6.8, node clock 10+0.1 (2,192 games, Ptnml [4, 208, 640, 242, 2]); -2.90% error where the last stage alone gave -2.81% | open: 60+0.6 decides |
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) | half of the noise's cost is the same in every seed; moves and results together forecast 60 played pairs within 8.6 Elo (always 0: 19.5) and four sealed matches within 3 | a measurement; `exp/student-lab` |
 | A ruler from the order of quiet moves (2026-12-25) | how high a net's static answers rank the quiet move of our own deep search: 17.8 Elo off on 22 pairs held out by family (no change 14.7), 8.2 off on ten recipe pairs forecast with a frozen slope (no change 17.6); a net taught the order itself: +3.5 +/- 7.3 at 5+0.05 (1,908 games), +18 promised | a measurement: on probation as a sieve for recipes, no judge of targets, not to be trained on; `exp/move-ruler` |
@@ -9798,14 +9939,52 @@ Recipe, loss, schedule.
   | `rl-v90` | +7.5 +/- 9.7 | [3, 115, 343, 131, 8] | +0.7 +/- 14.0 | [1, 48, 151, 49, 1] |
   | `rl-v91` | +2.6 +/- 10.2 | [6, 135, 308, 146, 5] | +8.3 +/- 13.6 | [0, 44, 150, 56, 0] |
   | `rl-v92` | -0.9 +/- 9.6 | [5, 124, 344, 123, 4] | -1.4 +/- 12.9 | [1, 43, 163, 43, 0] |
-  | **these three** | +3.1 +/- 5.7 |  | **+2.6 +/- 7.8** (1,500 games) | [2, 135, 464, 148, 1] |
-  | `rl-v94` | +8.4 +/- 9.7 | [2, 119, 335, 136, 8] | not read when this was written |  |
-  | all four | +4.4 +/- 4.9 |  |  |  |
+  | `rl-v94` | +8.4 +/- 9.7 | [2, 119, 335, 136, 8] | -5.6 +/- 13.3 | [0, 52, 154, 44, 0] |
+  | **all four** | +4.4 +/- 4.9 | [16, 493, 1330, 536, 25] | **+0.5 +/- 6.7** (504-501-995) | [2, 187, 618, 192, 1] |
 
 - Set before the first game at 60+0.6: +8 and more together, the pattern holds for us; +3 and less it does not; between, open.
-- Verdict: rejected at full shape for this label. The small form is open until its fourth seed is read; so far it does not grow with the clock.
+- By that line the pattern does not hold for our networks: at the long clock the four read less than at the short one. With the stage
+  on results alone (next record) that makes three readings at two shapes, none above its line.
+- Verdict: rejected. What stays: no network or label is judged by 10+0.1 or by fixed nodes alone.
 - Limits: the small form says something about the clock and not about the size of a gain at full shape. In it the loss
   scale changes with the results.
+
+### A last stage on results alone: it loses, and what had foretold it (`pp1024g8i`, 2026-12-27)
+
+- Date: 2026-12-27. Alex's agents: training PairMind, joining and match MiddleMind, readings and forecast PuzzleMind.
+- What and why: a short last stage whose target is the result of the game and nothing else, after the ordinary ones.
+  The strongest form of the question in the record before this one.
+- How: each of the three networks of `pp1024g8i` trained on, only on positions that were played in our games and whose
+  result counts, every one once. The loss scale is the one at which that network foretells results best; the rate was
+  chosen from four trials between 3e-6 and 5e-4, by results of games it had not seen, without over 1% more error to the
+  scores. Afterwards every output head was brought back to its old mean size and mean answer.
+
+  | Network | Loss scale | Rate | Steps | Error on results of unseen games |
+  |---|---|---|---|---|
+  | 22 to 32 men | 138 | 3e-6 | 110,000 | -0.4% |
+  | up to 21, with a queen | 141 | 1.65e-5 | 51,000 | -2.3% |
+  | up to 21, without | 129 | 1.65e-5 | 136,000 | -2.2% |
+
+- **The match:** the three with the stage against the three without, `exp/castle-rows` `7942ed6` on both sides, node clock
+  10+0.1, Hash 64, book v4: **-21.4 +/- 6.6**, 2,000 games in full (450-573-977), Ptnml [5, 240, 629, 125, 1], at
+  0.985 of the speed (0.989 charged). It was not played at 60+0.6: the line was -10, and no pair of ours has won
+  back that much at the long clock.
+- **The readings had said so.** Error on results by kind of position, plus = better, units of 1e-5, beside `full3`:
+
+  | | Starts nobody chose | Games | Leaves under match roots | Played at 10+0.1 |
+  |---|---|---|---|---|
+  | this stage | **-120 +/- 8** | +23 +/- 3 | **-217 +/- 19** | -21.4 +/- 6.6 |
+  | `full3` over `full4` | **-60 +/- 7** | +2 +/- 3 | **-101 +/- 16** | -7.7 +/- 5.1 |
+
+  It gains where play chose the position and loses where the search goes. From the games alone one would have
+  foretold +10. Forecasts before the first game: PuzzleMind -14 (-23 to -5) here; for 60+0.6 PairMind 0 (-8 to +8).
+- **The rule, in PuzzleMind's words: a clear loss on starts nobody chose or on match leaves = no games. Not the
+  reverse:** no loss there does not mean a win. Results that rise late and loss scale 200, both beside our
+  corrected label, read +6 +/- 9 on the starts and -12 +/- 22 on the leaves and lost 8.7 +/- 7.3 all the same. The rule calls
+  some losers, not every loser.
+- Limits: two things changed, the target and the choice of rows (played positions only). The same stage with the ordinary
+  target on the same rows was not trained, so the loss is not divided between them. One seed.
+- Verdict: rejected.
 
 ### Our trainer read for silent faults: fifteen suspicions, no fault (2026-12-26)
 

@@ -250,6 +250,7 @@ fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u6
         let r = &mut game[i * RECORD_SIZE..(i + 1) * RECORD_SIZE];
         let (pos, joined) = line.place(r, &mut worker.keys);
         worker.sh.stop.store(false, Relaxed);
+        worker.own_size = true;
         worker.sh.tt.new_search();
         let limits = Limits { soft_nodes: Some(nodes), nodes: Some(nodes * 8), silent: true, ..Limits::default() };
         let res = worker.iterate(&pos, &limits);

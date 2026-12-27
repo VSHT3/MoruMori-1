@@ -376,6 +376,7 @@ fn search(
     settle: Option<Settle>,
     spent: Option<&mut Searches>,
 ) -> (Move, i32) {
+    worker.own_size = true;
     worker.sh.stop.store(false, Relaxed);
     worker.sh.tt.new_search();
     worker.keys.clear();

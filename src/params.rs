@@ -484,10 +484,6 @@ params! {
     // nodes ask what was lost so. Harm of words up to a ply too deep 113 and 34; of the
     // others the judge says little, for it is no deeper than they are.
     f_k6_last_search = 0, 0, 1;
-    // A root move that took under a 256th of the last iteration rests every second one from
-    // the twelfth on, once the best move holds: these take 6 and 7% of the nodes, and
-    // became the best move in 14 of 16,123 and 14 of 25,929 cases.
-    f_k6_rest = 0, 0, 1;
     // From twelve plies on late moves of a node that has failed low four times running lose
     // half a ply. A ply less changes 46 and 28 answers for a million nodes there, 344 and
     // 183 where it has failed low once or twice.

@@ -534,12 +534,6 @@ pub struct Worker {
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
     root_nodes: Vec<u64>,
-    /// What each root move took in the last iteration in which it was searched, and
-    /// what all took in the last.
-    root_last: Vec<u64>,
-    root_spent: u64,
-    /// The last iteration that searched each root move.
-    root_asked: Vec<i32>,
     pub nodes: u64,
     seldepth: usize,
     root_depth: i32,
@@ -1307,9 +1301,6 @@ impl Worker {
             plan: [[0; 64]; 2],
             null_floor: 0,
             root_nodes: vec![0; 4096],
-            root_last: vec![0; 4096],
-            root_spent: 0,
-            root_asked: vec![0; 4096],
             nodes: 0,
             seldepth: 0,
             root_depth: 0,
@@ -2001,15 +1992,6 @@ impl Worker {
         if self.id != 0 || self.borrowed != owed { honest | LENT } else { honest }
     }
 
-    /// Whether the root move `mv` rests in this iteration.
-    fn rests(&self, mv: Move) -> bool {
-        // (`root_last` still holds the last iteration, unless this one has searched it.)
-        self.root_depth >= 12
-            && self.root_asked[mv.from_to()] < self.root_depth
-            && (self.root_depth as usize + mv.from() + mv.to()) % 2 == 0
-            && self.root_last[mv.from_to()] * 256 < self.root_spent
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
@@ -2509,11 +2491,6 @@ impl Worker {
                 continue;
             }
             seen += 1;
-            // Every second iteration a root move rests that took less than a 256th of the
-            // nodes of the last one, unless the best move is failing.
-            if root && f_k6_rest() != 0 && seen > 3 && raised > 0 && !partial && self.rests(mv) {
-                continue;
-            }
             let quiet = !mv.is_noisy();
             if !quiet {
                 seen -= std::mem::take(&mut in_vain);
@@ -2818,13 +2795,6 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
-                if f_k6_rest() != 0 {
-                    if self.root_asked[mv.from_to()] != self.root_depth {
-                        self.root_asked[mv.from_to()] = self.root_depth;
-                        self.root_last[mv.from_to()] = 0;
-                    }
-                    self.root_last[mv.from_to()] += self.nodes - nodes_before;
-                }
             }
 
             if score > best_score {
@@ -3084,8 +3054,6 @@ impl Worker {
         // Only the root moves' entries are ever written or read.
         for &mv in legal.as_slice() {
             self.root_nodes[mv.from_to()] = 0;
-            self.root_last[mv.from_to()] = 0;
-            self.root_asked[mv.from_to()] = 0;
         }
         self.root_pv.clear();
         self.held = None;
@@ -3141,9 +3109,7 @@ impl Worker {
         for depth in 1..=max_depth {
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
-            let before = self.nodes;
             let score = self.aspire(pos, depth, result.score, result.best);
-            self.root_spent = self.nodes - before;
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
             result.best = self.root_best;

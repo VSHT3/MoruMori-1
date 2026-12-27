@@ -614,3 +614,32 @@ fn castling_in_chess960() {
     app.send("setoption name UCI_Chess960 value false");
     assert_eq!(castle(&mut app, "1rk3r1/pppppppp/8/8/8/8/PPPPPPPP/1RK3R1 w GBgb - 0 1", "c1b1"), "c1b1");
 }
+
+/// A lone thread is no helper: with the second looks for helpers alone it searches
+/// as without them, and with them for the first thread as with them for all. (Here
+/// and not beside the search's own tests: the switches are the whole process's.)
+#[cfg(feature = "tune")]
+#[test]
+fn a_lone_thread_leaves_the_second_looks_to_helpers() {
+    let told = |looks: i32, who: i32| {
+        let mut app = App::start();
+        for (name, value) in [("f_dr_broken", looks), ("f_dr_surprise", looks), ("f_dr_who", who)] {
+            app.send(&format!("setoption name {name} value {value}"));
+        }
+        let mut told = Vec::new();
+        for moves in ["d2d4 g8f6", "d2d4 g8f6 c2c4 e7e6", "d2d4 g8f6 c2c4 e7e6 b1c3 f8b4"] {
+            app.send(&format!("position startpos moves {moves}"));
+            let heard = app.ask("go depth 13", "bestmove");
+            assert!(!heard.iter().any(|l| l.contains("unknown option")), "{heard:#?}");
+            let last = heard.iter().rfind(|l| l.contains(" nodes ")).unwrap();
+            told.push((number(last, "nodes"), number(last, "cp"), heard.last().unwrap().clone()));
+        }
+        told
+    };
+    let off = told(0, 0);
+    assert_eq!(told(1, 1), off);
+    assert_eq!(told(1, 2), off);
+    let on = told(1, 0);
+    assert_eq!(told(1, 3), on);
+    assert_ne!(on, off);
+}

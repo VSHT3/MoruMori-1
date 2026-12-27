@@ -50,7 +50,7 @@ on:
         required: false
         default: "tm_soft tm_share tm_travel"
       flip:
-        description: "Play a factorial of the switches (f_*, 0 or 1, now 0) instead (scripts/factorial.py): chance that a switch differs between the sides"
+        description: "Play a factorial of the switches (f_*, 0 or 1, now 0) instead (scripts/factorial.py): chance that a switch differs between the sides; or lean, for scripts/leanings.py with nodes:share,... as tc"
         required: false
         default: ""
       switches:
@@ -104,6 +104,12 @@ jobs:
           [[ $BOOK != *-frc-* ]] || { echo "the tuner plays standard chess: $BOOK is for Chess960"; exit 1; }
           [[ $CHAINS =~ ^[1-9][0-9]*$ && $CHAINS -le 256 ]] || { echo "chains must be 1..256"; exit 1; }
           [[ $GAMES =~ ^[1-9][0-9]*$ ]] || { echo "games must be a positive integer"; exit 1; }
+          SIZES='^[1-9][0-9]*:[1-9][0-9]*(,[1-9][0-9]*:[1-9][0-9]*)*$'
+          if [[ $FLIP == lean ]]; then
+            [[ $TC =~ $SIZES ]] || { echo "tc must be nodes:share,nodes:share for leanings"; exit 1; }
+            [[ $SWITCHES =~ ^((--out-of-play\ [a-z0-9_,]+|--widths\ [a-z_]+=[1-8](,[a-z_]+=[1-8])*|--cost-share\ [01](\.[0-9]+)?|--tilt\ 0(\.[0-9]+)?)\ ?)*$ ]] || { echo "switches: --widths, --cost-share, --tilt or --out-of-play"; exit 1; }
+            FLIP=1 SWITCHES= TC=1+1
+          fi
           [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0"; exit 1; }
           [[ $R_END =~ ^[0-9]*\.?[0-9]+$ ]] || { echo "r_end must be a number"; exit 1; }
           [[ $C_SCALE =~ ^[0-9]*\.?[0-9]+$ ]] || { echo "c_scale must be a number"; exit 1; }
@@ -199,6 +205,14 @@ jobs:
           echo "book $BOOK, $(wc -l < "$OPENINGS") lines, SHA-256 $(sha256sum < "$OPENINGS" | cut -d' ' -f1)" | tee "$OUT/book.txt"
           cd src
           SEED=$(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 ))
+          if [[ $FLIP == lean ]]; then
+            timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/leanings.py run --engine target/tune/release/MoruMori-1 --sizes "$TC" \
+              --seed "$SEED" --cpus "0-$((NPROC - 1))" --nice 0 --out "$OUT/leanings.jsonl" $SWITCHES 2>&1 | tee "$OUT/leanings.log" || true
+            lines=$(cat "$OUT/leanings.jsonl" 2>/dev/null | wc -l || true)
+            ((lines > 1)) || { echo "::error::chain $CHAIN played no pair: $(tail -1 "$OUT/leanings.log")"; exit 1; }
+            echo "$((lines - 1)) pairs"
+            exit
+          fi
           if [[ -n $FLIP ]]; then
             factorial=scripts/factorial.py bundles=()
             if [[ -n $BUNDLES ]]; then

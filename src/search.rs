@@ -57,6 +57,16 @@ const CORR_GRAIN: i32 = 256;
 /// Pawnocchio, Viridithas, Coda, Cinder.)
 const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
 const PAWN_HIST: usize = 512;
+/// And with `f_dr_rows`.
+const PAWN_HIST_MORE: usize = 8192;
+
+/// Rows of the pawn history in use.
+#[inline(always)]
+fn pawn_rows() -> usize {
+    if f_dr_rows() != 0 { PAWN_HIST_MORE } else { PAWN_HIST }
+}
+/// Pawn structures whose taught moves are remembered one by one.
+const SHEETS: usize = 8192;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
@@ -431,6 +441,12 @@ struct Stack {
     excluded: Move,
     /// The node may be cut only by a move, not by passing or by its evaluation.
     must_move: bool,
+    /// Searched again at its whole depth or a ply deeper, as the node did not
+    /// answer as expected (`f_dr_broken`, `f_dr_surprise`). Told to the next search of this ply alone.
+    whole: bool,
+    /// The last answer from this ply comes from a second search of its node, or rests on
+    /// a reply that does (`f_dr_surprise`).
+    again: bool,
     /// Row of the continuation-history table for the move made at this ply.
     cont: usize,
     /// Plies the singular test has added on the path to this node.
@@ -448,6 +464,11 @@ struct Stack {
     former_pv: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,
+    /// Hash of the pawns of this node (`f_dr_new`).
+    pawn_hash: u64,
+    /// Plies that the nodes on the path to this one, and this one, took off
+    /// their own depth, less those they gave back (`f_dr_lost`).
+    lost: i32,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -455,6 +476,8 @@ const EMPTY_STACK: Stack = Stack {
     mv: Move::NONE,
     excluded: Move::NONE,
     must_move: false,
+    whole: false,
+    again: false,
     cont: CONT_NONE,
     extended: 0,
     threats: 0,
@@ -463,6 +486,8 @@ const EMPTY_STACK: Stack = Stack {
     number: 0,
     former_pv: false,
     pawns: 0,
+    pawn_hash: 0,
+    lost: 0,
 };
 
 pub struct SearchResult {
@@ -505,11 +530,23 @@ struct Histories {
     /// [ply][from-to]
     low: [i16; LOW_PLIES * 4096],
     /// [pawn hash][piece-to]
-    pawn: [i16; PAWN_HIST * 768],
+    pawn: [i16; PAWN_HIST_MORE * 768],
     /// [previous move's class and piece-to (+1 empty row)][piece-to]
     cont: [i16; (CONT_NONE + 1) * 768],
     /// [table][side][hash]
     corr: Corrections,
+    /// [pawn hash] (`f_dr_new`)
+    sheets: [Sheet; SHEETS],
+}
+
+/// One pawn structure's own sheet: which quiet moves, [piece][to], ever had a
+/// lesson under it. A structure that is taught and finds another's sheet in
+/// its place starts a new one.
+#[derive(Clone, Copy)]
+#[repr(align(64))]
+struct Sheet {
+    pawns: u64,
+    taught: [u64; 12],
 }
 
 #[cfg(not(feature = "console"))]
@@ -519,6 +556,23 @@ type Corrections = [i16; CORR_TABLES * 2 * CORR_SIZE];
 type Corrections = Box<[i16]>;
 
 impl Histories {
+    /// A quiet move had a lesson under these pawns.
+    #[inline(always)]
+    fn tick(&mut self, pawns: u64, piece_to: usize) {
+        let sheet = &mut self.sheets[pawns as usize % SHEETS];
+        if sheet.pawns != pawns {
+            *sheet = Sheet { pawns, taught: [0; 12] };
+        }
+        sheet.taught[piece_to / 64] |= 1 << (piece_to % 64);
+    }
+
+    /// Whether it never had one, as far as is remembered.
+    #[inline(always)]
+    fn new_here(&self, pawns: u64, piece_to: usize) -> bool {
+        let sheet = &self.sheets[pawns as usize % SHEETS];
+        sheet.pawns != pawns || sheet.taught[piece_to / 64] >> (piece_to % 64) & 1 == 0
+    }
+
     fn new() -> Box<Histories> {
         let layout = std::alloc::Layout::new::<Histories>();
         // SAFETY: all fields are numbers, for which zero bytes are valid, and
@@ -1359,10 +1413,13 @@ impl Worker {
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
         self.hist.main.fill(0);
-        self.hist.pawn.fill(0);
+        self.hist.pawn[..pawn_rows() * 768].fill(0);
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        if f_dr_new() != 0 {
+            self.hist.sheets.fill(Sheet { pawns: 0, taught: [0; 12] });
+        }
         self.plan = [[0; 64]; 2];
     }
 
@@ -1401,7 +1458,7 @@ impl Worker {
         Lookup {
             danger: Danger::new(pos),
             rows: self.cont_rows(ply),
-            pawns: (pos.pawn_hash as usize % PAWN_HIST) * 768,
+            pawns: (pos.pawn_hash as usize % pawn_rows()) * 768,
             low: (ply < LOW_PLIES).then_some(ply * 4096),
         }
     }
@@ -1439,6 +1496,9 @@ impl Worker {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         learn_aloud(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
         learn_aloud(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
+        if f_dr_new() != 0 {
+            self.hist.tick(pos.pawn_hash, pt);
+        }
         if let Some(low) = at.low {
             learn(&mut self.hist.low[low + mv.from_to()], bonus);
         }
@@ -2005,6 +2065,18 @@ impl Worker {
         true
     }
 
+    /// Whether this thread takes a second look where a node did not answer as
+    /// expected (`f_dr_who`).
+    #[inline(always)]
+    fn careful(&self) -> bool {
+        match f_dr_who() {
+            0 => true,
+            1 => self.id != 0,
+            2 => self.id % 2 == 1,
+            _ => self.id == 0,
+        }
+    }
+
     /// The node at `ply`, expected to be cut, where only a move may cut it.
     /// The node's own counters are left as they were.
     fn by_a_move(&mut self, pos: &Position, beta: i32, depth: i32, ply: usize) -> i32 {
@@ -2059,6 +2131,17 @@ impl Worker {
         if self.id != 0 || self.borrowed != owed { honest | LENT } else { honest }
     }
 
+    /// The stack for a second search of the node in this place: what the move into it
+    /// had left (`door`), and the cutoffs below as the first search found them before
+    /// its moves. Else the first search's own cutoffs would make the late moves of the
+    /// second one shallower.
+    fn once_more(&mut self, s: usize, door: Option<Stack>, cutoffs_below: i32) {
+        if let Some(door) = door {
+            self.stack[s] = Stack { cutoffs: self.stack[s].cutoffs, whole: true, ..door };
+        }
+        self.stack[s + 1].cutoffs = cutoffs_below;
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
@@ -2069,6 +2152,13 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
+        // What the move into this node left here, for a second search of it. (Before
+        // anything is taken from it: `f_v_carry` takes its fraction of a ply next.)
+        let door = (f_dr_broken() + f_dr_surprise() != 0).then(|| self.stack[ply + SS]);
+        if f_dr_surprise() != 0 {
+            self.stack[ply + SS].again = false;
+        }
+        let asked = depth;
         if depth <= 0 {
             return self.qsearch(pos, alpha, beta, ply);
         }
@@ -2113,6 +2203,9 @@ impl Worker {
         // ----- What the hash table knows -----
         let excluded = self.stack[s].excluded;
         let must_move = self.stack[s].must_move;
+        let careful = self.careful();
+        let whole = careful && f_dr_broken() + f_dr_surprise() != 0 && std::mem::take(&mut self.stack[s].whole);
+        let mut promised = false;
         let partial = root && !self.barred.is_empty();
         let testing = partial || !excluded.is_none();
         let entry = if testing { None } else { self.probe(pos, ply) };
@@ -2127,7 +2220,8 @@ impl Worker {
             // whatever it finds with it is told to the table a ply less deep: so
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
-            let borrows = self.id == 0 && e.lent && depth >= lend_from() && e.depth == depth - 1 && !must_move;
+            // (Nor in a second search: it asks what the first one has just told.)
+            let borrows = self.id == 0 && e.lent && depth >= lend_from() && e.depth == depth - 1 && !must_move && !(whole && f_dr_surprise() != 0);
             if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if borrows {
                     self.borrowed += 1;
@@ -2223,7 +2317,7 @@ impl Worker {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             // (Like idea: Stockfish, Obsidian, Clover, Viridithas, Triumviratus.)
-            if !previous.mv.is_none() && !previous.mv.is_noisy() {
+            if !previous.mv.is_none() && !previous.mv.is_noisy() && !whole {
                 let bonus = (-hist_swing() * swing).clamp(-swing_most(), swing_most());
                 hint(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
@@ -2235,11 +2329,16 @@ impl Worker {
                 depth -= 1;
             }
         }
+        if f_dr_lost() != 0 {
+            // (Told here as well, for the null move and ProbCut.)
+            self.stack[s].lost = if root { 0 } else { previous.lost + asked - depth };
+        }
 
         // The hash move will be tested against the others: a deep enough
         // score says it is good.
         let test_hash = !root
             && !testing
+            && !whole
             && depth >= se_depth() + former_pv as i32
             && (ply as i32) < self.root_depth * 2
             && entry.is_some_and(|e| {
@@ -2250,7 +2349,7 @@ impl Worker {
             });
 
         // ----- Leaving early -----
-        if !pv_node && !testing && !must_move {
+        if !pv_node && !testing && !must_move && !whole {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
@@ -2283,7 +2382,7 @@ impl Worker {
         // What the opponent would do if we passed.
         let mut threat = Move::NONE;
         let mut at = None;
-        if !pv_node && !in_check && !testing {
+        if !pv_node && !in_check && !testing && !whole {
             // Null move: if passing still beats beta, the position is too good.
             if depth >= 3
                 && cut_node
@@ -2328,8 +2427,12 @@ impl Worker {
                     // node goes on as if passing had failed.
                     // (Nodes below ask for themselves, so nothing has to be
                     // forbidden there or put back.)
-                    if f_null_check() != 0 && Self::squeezed(pos) {
-                        let look = (depth * nmp_look() / 100).max(1);
+                    // (With little lead the pass is wrong more often: the same
+                    // look, not so deep.)
+                    let squeeze = f_null_check() != 0 && Self::squeezed(pos);
+                    let near = careful && f_dr_near() != 0 && depth >= near_from() && static_eval < beta + near_lead();
+                    if squeeze || near {
+                        let look = (depth * if squeeze { nmp_look() } else { near_look() } / 100).max(1);
                         let real = self.by_a_move(pos, beta, look, ply);
                         if self.stopped {
                             return 0;
@@ -2420,14 +2523,21 @@ impl Worker {
             && !testing
             && depth >= calm_depth()
             && static_eval >= beta + calm_lead()
+            && !whole
             && Danger::new(pos).threatened == 0
         {
+            promised = true;
             depth -= 1;
         }
 
         // No hash move at a node expected to matter: search shallower first.
-        if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
+        if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing && !whole {
+            promised = true;
             depth -= 1;
+        }
+
+        if f_dr_lost() != 0 && !root {
+            self.stack[s].lost = previous.lost + asked - depth;
         }
 
         // ----- The hash move against the others -----
@@ -2461,6 +2571,7 @@ impl Worker {
             if extension < 0 {
                 // How far the best of the others came above the bar.
                 extension = (extension - se_over() * ((-short).min(128) - OVER) / 64).min(0);
+                promised |= plies(extension) < 0;
             }
         }
 
@@ -2483,7 +2594,7 @@ impl Worker {
         }
         node -= mark;
         node += eff_worse() * !improving as i32;
-        node -= eff_doubt() * doubt / 32;
+        node -= eff_doubt() * if f_dr_cap() != 0 { doubt.min(doubt_most()) } else { doubt } / 32;
         if !in_check && alpha.abs() < MATE_IN_MAX {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512) / 256;
         }
@@ -2501,6 +2612,9 @@ impl Worker {
         let Some(at) = &at else { unreachable!() };
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
+        if f_dr_new() != 0 {
+            self.stack[s].pawn_hash = pos.pawn_hash;
+        }
         let mut picker = Picker::new(tt_move, false);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
@@ -2545,6 +2659,8 @@ impl Worker {
         // What was borrowed before the moves, and before the last of them.
         let owed_before = self.borrowed;
         let mut owed_last = owed_before;
+        let cutoffs_below = self.stack[s + 1].cutoffs;
+        let mut first_again = false;
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(at)) {
@@ -2761,6 +2877,11 @@ impl Worker {
                 if quiet && !threat.is_none() && !next.in_check() && !meets(pos, mv, threat) {
                     spared += eff_threat();
                 }
+                // The more plies the nodes on the way here took off their own
+                // depth, the more a look finds that was reduced again.
+                if f_dr_lost() != 0 {
+                    spared -= path_lost() * (2 * self.stack[s].lost.clamp(0, 4) - 1) / 2;
+                }
                 // No cutoff ever touched it after these last two moves: a zero
                 // there means never seen, not half good. (Not after a null move or
                 // at the start: nothing is known of any move there.)
@@ -2769,6 +2890,10 @@ impl Worker {
                     let unseen = |row: usize| (row != CONT_NONE * 768) & (hist_entry(&self.hist.cont, row + i) == 0);
                     if unseen(at.rows[0]) & unseen(at.rows[1]) {
                         spared += eff_unseen();
+                    } else if f_dr_new() != 0 {
+                        // Nor under these pawns: a move known from elsewhere
+                        // alone passes less often than its history says.
+                        spared += if self.hist.new_here(pos.pawn_hash, i) { new_more() } else { -new_less() };
                     }
                 }
                 let two = self.stack[s - 2];
@@ -2838,6 +2963,9 @@ impl Worker {
                 self.keys.pop();
                 return 0;
             }
+            if tried == 1 {
+                first_again = self.stack[s + 1].again;
+            }
             // After more than a small subtree what was asked for before it has
             // been pushed out of the near caches again.
             if self.nodes - nodes_before > 64 {
@@ -2901,6 +3029,47 @@ impl Worker {
             };
         }
 
+        // No move kept the promise that had cost the node its depth. (Before
+        // anything is learned or told: the second search does that.)
+        if careful && f_dr_broken() != 0 && promised && best_score <= alpha_before && asked >= broken_from() && !pv_node && !testing && !root {
+            self.once_more(s, door, cutoffs_below);
+            let score = self.search(pos, alpha_before, beta, asked, ply, cut_node);
+            self.stack[s].again = true;
+            return score;
+        }
+        // An answer nobody expected: a ply more, before it is believed. (Not where
+        // the reply it rests on was itself searched twice, or rests on such a one:
+        // the same surprise, some plies on, has been paid for. And not without end
+        // along a line.)
+        let paid = if best_score >= beta { self.stack[s + 1].again } else { first_again };
+        if careful
+            && f_dr_surprise() != 0
+            && asked >= surprise_from()
+            && !promised
+            && !whole
+            && !pv_node
+            && !testing
+            && !root
+            && (ply as i32) < self.root_depth * 2
+            && best_score.abs() < MATE_IN_MAX
+            && if cut_node { best_score <= alpha_before && previous.spared < PLY } else { best_score >= beta }
+            && !paid
+        {
+            if best_score >= beta {
+                // The move that cut is to be the first one tried.
+                let score = (best_score * depth * 128 + beta * beta_weight()) / (depth * 128 + beta_weight());
+                self.sh.tt.store(pos.table_key(), best_move, score, raw_eval, self.signed(depth, owed_last), BOUND_LOWER, former_pv, ply);
+            }
+            self.once_more(s, door, cutoffs_below);
+            let score = self.search(pos, alpha_before, beta, asked + 1, ply, cut_node);
+            self.stack[s].again = true;
+            return score;
+        }
+
+        if f_dr_surprise() != 0 && paid && !testing && !root {
+            self.stack[s].again = true;
+        }
+
         // Moves were left out for not beating the draw at hand, so that is all
         // the table may be told of them: another path here may have no draw.
         best_score = best_score.max(least);
@@ -2934,6 +3103,9 @@ impl Worker {
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
             learn_aloud(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             learn_aloud(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
+            if f_dr_new() != 0 {
+                self.hist.tick(previous.pawn_hash, pt);
+            }
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
         }
@@ -3562,6 +3734,44 @@ mod thread_tests {
     }
 }
 
+#[cfg(test)]
+mod drift_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
+    /// A sheet knows its own pawns' moves and starts anew for others in its place.
+    #[test]
+    fn sheets_of_pawns() {
+        let mut hist = Histories::new();
+        let (one, two) = (77u64, 77 + SHEETS as u64);
+        assert!(hist.new_here(one, 0) && hist.new_here(one, 767));
+        hist.tick(one, 0);
+        hist.tick(one, 767);
+        assert!(!hist.new_here(one, 0) && !hist.new_here(one, 767) && hist.new_here(one, 64));
+        assert!(hist.new_here(two, 0));
+        hist.tick(two, 5);
+        assert!(!hist.new_here(two, 5) && hist.new_here(two, 0) && hist.new_here(one, 0));
+        // No structure at all is not one that was taught.
+        assert!(hist.new_here(0, 0));
+    }
+
+    /// A second search of a node finds what the move into it had left, and the first
+    /// one's cutoffs below are not held against its moves.
+    #[test]
+    fn a_second_search_starts_clean() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let s = 5 + SS;
+        w.stack[s].number = 7;
+        w.stack[s].lost = 2;
+        let door = w.stack[s];
+        (w.stack[s].number, w.stack[s].lost, w.stack[s].cutoffs, w.stack[s + 1].cutoffs) = (3, 4, 6, 9);
+        w.once_more(s, Some(door), 1);
+        let now = w.stack[s];
+        assert_eq!((now.number, now.lost, now.cutoffs, now.whole, w.stack[s + 1].cutoffs), (7, 2, 6, true, 1));
+    }
+}
+
 #[cfg(all(test, target_feature = "avx2"))]
 mod tests {
     use super::*;
@@ -3993,6 +4203,10 @@ mod shared_tests {
         deep(|| {
             let pos = Position::from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3").unwrap();
             for (child, bound) in [(700, BOUND_LOWER), (-700, BOUND_UPPER)] {
+                // (A cut nobody expected is looked at again, deeper than these children are known.)
+                if f_dr_surprise() != 0 && bound == BOUND_UPPER {
+                    continue;
+                }
                 for (id, told, left) in [(0, 8 | LENT, 9 | LENT), (0, 9, 10), (1, 9 | LENT, 10 | LENT), (1, 9, 10 | LENT)] {
                     let mut w = one_of_two(id);
                     w.root_depth = 12;

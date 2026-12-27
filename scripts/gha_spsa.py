@@ -185,7 +185,7 @@ def main():
     d.add_argument("--threads", type=int, default=1, help="search threads of each side: one game at a time for so many CPUs")
     d.add_argument("--only", default="", help="tune just these constants (space-separated)")
     d.add_argument("--exclude", help="leave these at their values (default: tm_soft tm_share tm_travel, with --only none)")
-    d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance")
+    d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance; or lean: scripts/leanings.py, --tc nodes:share,...")
     d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"')
     d.add_argument("--bundle", action="append", default=[], metavar="NAME:OPTION=VALUE,...",
                    help="with --flip: options dealt together as one more switch (scripts/factorial.py)")

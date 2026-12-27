@@ -489,6 +489,20 @@ params! {
     // by itself. A further ply costs x1.67 the nodes at 20,000 and x1.28 at 8,000,000, so
     // the ply that it saves is worth less the longer the search.
     f_z_calm = 0, 0, 1;
+    // From ten plies on we look too carefully: three rules that save effort where nearly
+    // nothing was ever wrong, as one, for each acts seldom in short searches (three times as
+    // often at 1,500,000 nodes as at 500,000). Wrong, in searches of 6,000,000 nodes:
+    // - Late moves past the twelfth get half a ply less: 71 wrong of 3,450 with 10 to 12 plies
+    //   left and 12 of 1,597 with 13 to 15; moves before them 216 of 5,550 and 60 of 2,003.
+    // - With 10 to 19 plies left, no cut expected and the table 25 and more below alpha, however
+    //   shallow, the node is a ply shallower: 28 of 1,087 and 10 of 473; others 156 of 1,054
+    //   and 75 of 629. (Like idea: Clover, Reckless, Coda, GaiaChess.)
+    // - From twelve on late moves of a node that has failed low four times running lose half a
+    //   ply: a ply less changes 46 and 28 answers for a million nodes at 100,000 and 1,000,000,
+    //   344 and 183 where it has failed low once or twice.
+    //   (Like idea: Reckless, Coda, Gaia, Clover.)
+    // (`f_p4_number`, `f_p4_known_low` by LongAuthor, `f_k6_low` by SixLong.)
+    f_s7_deep_less = 0, 0, 1;
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

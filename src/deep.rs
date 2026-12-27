@@ -106,7 +106,24 @@ pub struct Lab {
     put: bool,
     /// One node in so many that was shortened and failed low is searched again whole.
     nodes_too: u64,
+    /// Shortened nodes: one in so many at 4-5, 6-7, 8-9, 10-12, 13+ plies asked.
+    srate: [u64; 5],
+    pend: Vec<Pend>,
 }
+/// A shortened node on the way, drawn by lot.
+struct Pend {
+    ply: usize,
+    from: u64,
+    beta: i32,
+    asked: i32,
+    cut_node: bool,
+    whole: Vec<i64>,
+    text: String,
+    turned: bool,
+    cutoffs: i32,
+}
+/// The ply whose return ends this copy, and its pipe and first node.
+static mut ENDS: (i32, i32, u64) = (-1, -1, 0);
 static mut LAB: Option<Box<Lab>> = None;
 static mut ON: bool = false;
 fn lab() -> &'static mut Lab {
@@ -185,6 +202,11 @@ fn split() -> Result<Vec<i64>, i32> {
         if pid == 0 {
             close(fds[0]);
             ON = false;
+            ENDS = (-1, -1, 0);
+            if let Some(l) = (*(&raw mut LAB)).as_mut() {
+                l.pend.clear();
+                l.open.clear();
+            }
             return Err(fds[1]);
         }
         close(fds[1]);
@@ -236,7 +258,12 @@ pub struct Case<'a> {
 impl Worker {
     pub(super) fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
         if !on() || depth <= 0 {
-            return self.search_in(pos, alpha, beta, depth, ply, cut_node);
+            let score = self.search_in(pos, alpha, beta, depth, ply, cut_node);
+            let ends = unsafe { ENDS };
+            if ends.0 == ply as i32 && self.stack[ply + SS].excluded.is_none() {
+                tell(ends.1, &[far(score - beta) as i64, (self.nodes - ends.2) as i64, self.stopped as i64]);
+            }
+            return score;
         }
         let s = ply + SS;
         let inner = !self.stack[s].excluded.is_none() || self.stack[s].must_move;
@@ -247,6 +274,14 @@ impl Worker {
         lab().p[ply] = P { pv: beta - alpha > 1, start: self.nodes, rec, ..NO_P };
         let below = self.stack[s + 1].cutoffs;
         let score = self.search_in(pos, alpha, beta, depth, ply, cut_node);
+        // A copy made below this node comes back here too: it counts nothing.
+        if !on() {
+            let ends = unsafe { ENDS };
+            if ends.0 == ply as i32 && !inner {
+                tell(ends.1, &[far(score - beta) as i64, (self.nodes - ends.2) as i64, self.stopped as i64]);
+            }
+            return score;
+        }
         let l = lab();
         while l.open.last().is_some_and(|x| x.ply >= ply) {
             if inner && l.open.last().unwrap().ply == ply {
@@ -258,6 +293,40 @@ impl Worker {
         if inner {
             l.p[ply] = kept;
             return score;
+        }
+        while l.pend.last().is_some_and(|x| x.ply > ply) {
+            l.pend.pop();
+        }
+        if l.pend.last().is_some_and(|x| x.ply == ply) {
+            let mut x = l.pend.pop().unwrap();
+            if !self.stopped {
+                let high = score >= beta;
+                let nodes = self.nodes - x.from;
+                // The judge, four plies deeper and not shortened, where two of the answers differ.
+                let mut judge = Vec::new();
+                if x.turned || (x.whole[0] >= 0) != high && x.whole[2] == 0 {
+                    judge = match split() {
+                        Err(fd) => {
+                            let from = self.nodes;
+                            self.node_limit = from + 10 * l.cap;
+                            self.stack[s + 1].cutoffs = x.cutoffs;
+                            unsafe { WHOLE = ply as i32 };
+                            let v = self.search_in(pos, x.beta - 1, x.beta, x.asked + 4, ply, x.cut_node);
+                            tell(fd, &[far(v - x.beta) as i64, (self.nodes - from) as i64, self.stopped as i64]);
+                        }
+                        Ok(x) => x,
+                    };
+                }
+                if !x.text.contains('|') {
+                    x.text += " | |";
+                }
+                let _ = write!(x.text, " | {} {} {} | {} {} |", x.whole[0], x.whole[1], x.whole[2], far(score - beta), nodes);
+                for v in judge {
+                    let _ = write!(x.text, " {v}");
+                }
+                x.text.push('\n');
+                l.text += &x.text;
+            }
         }
         // A node that was shortened and then failed low, by lot searched again whole; and four plies deeper.
         if !inner && !self.stopped && depth >= 8 && beta - alpha == 1 && score <= alpha && l.p[ply].short != 0 && l.p[ply].exit == 6 && draw(l.nodes_too) {
@@ -309,6 +378,113 @@ impl Worker {
             l.nodes.insert(key, r);
         }
         score
+    }
+
+    /// A node that has just been shortened, by lot: what it says in a copy that is not. True in that copy.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn shortened(&mut self, pos: &Position, ply: usize, beta: i32, asked: i32, cut_node: bool, names: &'static str, facts: &[i32]) -> bool {
+        let l = lab();
+        let band = match asked { ..=5 => 0, 6..=7 => 1, 8..=9 => 2, 10..=12 => 3, _ => 4 };
+        if !draw(l.srate[band]) {
+            return false;
+        }
+        while l.pend.last().is_some_and(|x| x.ply >= ply) {
+            l.pend.pop();
+        }
+        let (p, g) = (&l.p[ply], l.gen_);
+        let r = &p.rec;
+        let own = if ply % 2 == 0 { l.guess } else { -l.guess };
+        let to_pv = (0..=ply).rev().position(|k| l.p[k].pv).unwrap_or(99) as i32;
+        let mut sum = 0;
+        for k in 0..ply {
+            sum += self.stack[k + SS].spared;
+        }
+        let more = [
+            ("nr_visits", if r.gen_ == g { r.visits } else { 0 }),
+            ("nr_iters", if r.gen_ == g { r.iters } else { 0 }),
+            ("nr_high", if r.gen_ == 0 { -1 } else { r.high as i32 }),
+            ("nr_s", if r.gen_ == 0 { 3000 } else { far(r.score - beta) }),
+            ("nr_turns", r.turns),
+            ("nr_refs", r.refuters.iter().filter(|x| !x.is_none()).count() as i32),
+            ("bar", far(beta - own)),
+            ("to_pv", to_pv),
+            ("sum_spared", sum),
+            ("rootnum", self.stack[SS].number),
+            ("spent", (self.nodes * 1000 / self.node_limit.max(1)) as i32),
+            ("_at", self.nodes as i32),
+            ("_key", (pos.hash >> 34) as i32),
+        ];
+        let mut text = format!("N {}", l.srate[band]);
+        for x in facts.iter().copied().chain(more.iter().map(|x| x.1)) {
+            let _ = write!(text, " {x}");
+        }
+        if !l.head {
+            l.head = true;
+            let _ = write!(l.text, "M {names}");
+            for (n, _) in &more {
+                let _ = write!(l.text, "{n} ");
+            }
+            l.text.push('\n');
+        }
+        let whole = match split() {
+            Err(fd) => {
+                self.node_limit = self.nodes + l.cap;
+                unsafe { ENDS = (ply as i32, fd, self.nodes) };
+                return true;
+            }
+            Ok(x) => x,
+        };
+        l.pend.push(Pend { ply, from: self.nodes, beta, asked, cut_node, whole, text, turned: false, cutoffs: self.stack[ply + SS + 1].cutoffs });
+        false
+    }
+
+    /// The node failed low after all: searched again as `f_dr_broken` does. In a copy that goes on with it, the answer.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn broken(&mut self, pos: &Position, ply: usize, alpha: i32, beta: i32, asked: i32, cut_node: bool, door: Stack, below: i32, after: [i32; 4]) -> Option<i32> {
+        let l = lab();
+        if l.pend.last().is_none_or(|x| x.ply != ply) {
+            return None;
+        }
+        let from = self.nodes;
+        let cap = l.cap;
+        let again = |w: &mut Worker| {
+            let s = ply + SS;
+            w.stack[s] = Stack { cutoffs: w.stack[s].cutoffs, ..door };
+            w.stack[s + 1].cutoffs = below;
+            unsafe { WHOLE = ply as i32 };
+            w.search_in(pos, alpha, beta, asked, ply, cut_node)
+        };
+        let said = match split() {
+            Err(fd) => {
+                self.node_limit = from + cap;
+                let v = again(self);
+                tell(fd, &[far(v - beta) as i64, (self.nodes - from) as i64, self.stopped as i64]);
+            }
+            Ok(x) => x,
+        };
+        let turned = said[0] >= 0 && said[2] == 0;
+        let mut text = format!(" | {} {} {} {} {} {} {} |", after[0].max(-3000), after[1], after[2], after[3], said[0], said[1], said[2]);
+        if l.control > 0 && (turned || draw(l.control)) {
+            match split() {
+                Err(fd) => {
+                    lab().copy = fd;
+                    return Some(again(self));
+                }
+                Ok(x) => {
+                    let mv = Move(x[0] as _);
+                    let _ = write!(text, " {} {} {}", mv.to_uci(), x[1], x[2]);
+                    if !l.root_moves.contains(&mv) {
+                        l.root_moves.push(mv);
+                    }
+                }
+            }
+        }
+        let x = l.pend.last_mut().unwrap();
+        x.turned = turned;
+        x.text += &text;
+        None
     }
 
     /// A short look at a quiet, passed or not, is noted for the next one.
@@ -594,7 +770,7 @@ impl Worker {
     }
 }
 
-/// deep FILE FROM TO STEP NODES HASH WARM RATES CONTROL OTHERS JUDGE KEEP PUT BROKEN
+/// deep FILE FROM TO STEP NODES HASH WARM RATES CONTROL OTHERS JUDGE KEEP PUT BROKEN SHORTENED
 /// FILE: a name and the boards of one side in a row, tab apart. RATES: one case in so many at 8-9, 10-12, 13+ plies.
 /// CONTROL: one empty look in so many goes on to the root (0: none). OTHERS: one empty look in so many gets the other looks.
 /// JUDGE: 0 none, else the board's judge has so many times the nodes.
@@ -628,6 +804,11 @@ pub fn run(a: &[String]) {
             keep: n(11),
             put: n(12) != 0,
             nodes_too: n(13),
+            srate: a.get(14).map_or([0; 5], |x| {
+                let v: Vec<u64> = x.split(',').map(|x| x.parse().unwrap()).collect();
+                [v[0], v[1], v[2], v[3], v[4]]
+            }),
+            pend: Vec::new(),
         }));
     }
     let _ = lab().on;
@@ -646,16 +827,18 @@ pub fn run(a: &[String]) {
             l.events = [0; 3];
             l.root_moves.clear();
             // The tables of the counter are carried through the warm searches too.
-            let rate = l.rate;
+            let (rate, srate) = (l.rate, l.srate);
             if k < warm {
                 l.rate = [0; 3];
+                l.srate = [0; 5];
             }
             l.guess = 0;
             unsafe { ON = true };
             let r = engine.go_sync(Limits { nodes: Some(nodes), silent: true, ..Limits::default() });
             unsafe { ON = false };
-            l.rate = rate;
+            (l.rate, l.srate) = (rate, srate);
             l.open.clear();
+            l.pend.clear();
             if k < warm {
                 l.text.clear();
                 l.head = false;

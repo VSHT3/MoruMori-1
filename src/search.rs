@@ -2023,6 +2023,8 @@ impl Worker {
         }
         self.seldepth = self.seldepth.max(ply);
         let whole = deep::whole(ply);
+        let door = self.stack[ply + SS];
+        let asked = depth;
         let root = ply == 0;
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
@@ -2166,7 +2168,7 @@ impl Worker {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             // (Like idea: Stockfish, Obsidian, Clover, Viridithas, Triumviratus.)
-            if !previous.mv.is_none() && !previous.mv.is_noisy() {
+            if !previous.mv.is_none() && !previous.mv.is_noisy() && !whole {
                 let bonus = (-hist_swing() * swing).clamp(-swing_most(), swing_most());
                 hint(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
@@ -2183,6 +2185,7 @@ impl Worker {
         // score says it is good.
         let test_hash = !root
             && !testing
+            && !whole
             && depth >= se_depth() + former_pv as i32
             && (ply as i32) < self.root_depth * 2
             && entry.is_some_and(|e| {
@@ -2193,7 +2196,7 @@ impl Worker {
             });
 
         // ----- Leaving early -----
-        if !pv_node && !testing && !must_move {
+        if !pv_node && !testing && !must_move && !whole {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
@@ -2227,7 +2230,7 @@ impl Worker {
         // What the opponent would do if we passed.
         let mut threat = Move::NONE;
         let mut at = None;
-        if !pv_node && !in_check && !testing {
+        if !pv_node && !in_check && !testing && !whole {
             // Null move: if passing still beats beta, the position is too good.
             if depth >= 3
                 && cut_node
@@ -2357,6 +2360,7 @@ impl Worker {
             }
         }
 
+        let full_depth = depth;
         // So good that even the null move was not needed, or was not good
         // enough by a little: with nothing hanging a ply less will show it.
         // (Like idea: Stockfish, Stormphrax, Hobbes, Gaia.)
@@ -2381,12 +2385,14 @@ impl Worker {
         // ----- The hash move against the others -----
         let mut extension = 0;
         let mut gap = 0;
+        let (mut bar_over, mut bar_beta) = (0, 0);
         if test_hash {
             let e = entry.unwrap();
             let (short, score) = self.singular(pos, &e, beta, depth, ply, cut_node, pv_node);
             if self.stopped {
                 return 0;
             }
+            (bar_over, bar_beta) = (-short, score - beta);
             if short > 0 {
                 // Alone: extend, more the further the others fell short.
                 gap = short;
@@ -2420,6 +2426,31 @@ impl Worker {
         }
 
         deep::exit(ply, 6);
+        if deep::on() && !pv_node && !testing && !must_move && !root && (depth < full_depth || extension < 0) {
+            let far = |x: i32| x.clamp(-3000, 3000);
+            let dark = |x: i32| if in_check { 3000 } else { far(x) };
+            macro_rules! facts {
+                ($($n:ident: $e:expr),* $(,)?) => { (concat!($(stringify!($n), " "),*), &[$(($e) as i32),*]) };
+            }
+            let calm = full_depth >= calm_depth() && !former_pv && !in_check && static_eval >= beta + calm_lead() && depth < full_depth
+                && Danger::new(pos).threatened == 0;
+            let (names, facts) = facts! {
+                asked: asked, whole: full_depth, now: depth, calm: calm, blind: tt_move.is_none() && depth < full_depth,
+                ext: extension, bar_over: bar_over, bar_beta: far(bar_beta), cut: cut_node, former: former_pv, check: in_check,
+                lead: dark(static_eval - beta), ev: dark(eval - beta), own: dark(own_eval - beta), doubt: doubt, trend: dark(trend), swing: dark(swing), improving: improving,
+                e_d: entry.map_or(-30, |e| e.depth - asked), e_b: entry.map_or(0, |e| e.bound),
+                e_s: entry.map_or(3000, |e| if e.bound == 0 { 3000 } else { far(e.score - beta) }),
+                tt: if tt_move.is_none() { 0 } else { 1 + tt_move.is_noisy() as i32 },
+                p_num: previous.number, p_spared: previous.spared, p_noisy: previous.mv.is_noisy(), p_none: previous.mv.is_none(),
+                pp_num: self.stack[s - 2].number, pp_spared: self.stack[s - 2].spared, extended: previous.extended,
+                threat: !threat.is_none(), men: pos.occ().count_ones(), ply: ply, rd: self.root_depth, half: pos.halfmove,
+                below: self.stack[s + 1].cutoffs, own_cutoffs: self.stack[s].cutoffs, pieces: pos.has_non_pawn_material(pos.stm),
+            };
+            if self.shortened(pos, ply, beta, asked, cut_node, names, facts) {
+                depth = full_depth;
+                extension = extension.max(0);
+            }
+        }
         deep::real(ply, depth);
         // ----- The facts of the node, as effort spared to each of its moves -----
         let mut node = 0;
@@ -2501,6 +2532,7 @@ impl Worker {
         // What was borrowed before the moves, and before the last of them.
         let owed_before = self.borrowed;
         let mut owed_last = owed_before;
+        let cutoffs_below = self.stack[s + 1].cutoffs;
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(at)) {
@@ -2908,6 +2940,13 @@ impl Worker {
             } else {
                 self.drawn(ply)
             };
+        }
+
+        // No move kept what the shortening had promised: in a copy the second search of `f_dr_broken`.
+        if deep::on() && !testing && best_score <= alpha_before
+            && let Some(v) = self.broken(pos, ply, alpha_before, beta, asked, cut_node, door, cutoffs_below, [best_score - alpha_before, tried as i32, seen as i32, n_quiets as i32])
+        {
+            return v;
         }
 
         // Moves were left out for not beating the draw at hand, so that is all

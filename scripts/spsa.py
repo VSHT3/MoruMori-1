@@ -150,7 +150,7 @@ def remote_host(spec, book, n_book, local_bench):
 
 
 def play(host, cpu, args, point, pgn, config):
-    """One point: `args.pairs` game pairs from consecutive openings."""
+    """One point: `args.pairs` game pairs from consecutive openings, or as many as the point says."""
     opts = [f"option.{k}={v}" for k, v in args.fixed.items()]
     cmd = ["fastchess"]
     for side in ("plus", "minus"):
@@ -158,7 +158,7 @@ def play(host, cpu, args, point, pgn, config):
     limit = [f"nodes={args.nodes}"] if args.nodes else [f"tc={args.tc}", f"timemargin={args.timemargin}"]
     cmd += ["-each", *limit, f"option.Hash={args.hash}", "option.Threads=1", *opts,
             "-openings", f"file={host.book}", "format=epd", "order=sequential", f"start={point['opening']}",
-            "-games", "2", "-rounds", str(args.pairs), "-repeat", *ADJUDICATION,
+            "-games", "2", "-rounds", str(point.get("pairs", args.pairs)), "-repeat", *ADJUDICATION,
             "-concurrency", "1", "-recover", "-ratinginterval", "0", "-srand", str(point["k"] + 1),
             "-config", f"outname={config}"]
     if pgn:
@@ -185,7 +185,11 @@ class Tuner:
         # Reentrant: `timeout` signals the process and then its group, so a
         # second TERM can interrupt `halt` in the thread that holds the lock.
         self.lock = threading.RLock()
-        self.claimed = state["pairs"]
+        # Every k below `claimed` was handed to a worker; those in `open` have not come back. Workers finish
+        # out of turn, so the number of finished pairs alone does not say which were played.
+        self.claimed = state.get("claimed", state["pairs"])
+        self.open = set(state.get("open", []))
+        self.again = sorted(self.open)  # what an interruption cut off comes first
         self.stop = threading.Event()
         self.procs = set()
         self.error = None
@@ -198,12 +202,16 @@ class Tuner:
         """Claim the next pair indices and build the two engines' values."""
         args, params = self.args, self.state["params"]
         with self.lock:
-            if self.claimed >= self.state["n_pairs"] or self.stop.is_set():
+            if self.stop.is_set() or not self.again and self.claimed >= self.state["n_pairs"]:
                 return None
-            k = self.claimed
-            self.claimed += args.pairs
+            if self.again:
+                k = self.again.pop(0)
+            else:
+                k = self.claimed
+                self.claimed += args.pairs
+            self.open.add(k)
             rng = random.Random(f"{args.seed}:{k}")
-            point = {"k": k, "plus": {}, "minus": {}, "move": {}, "flip": {},
+            point = {"k": k, "pairs": min(args.pairs, self.state["n_pairs"] - k), "plus": {}, "minus": {}, "move": {}, "flip": {},
                      "opening": rng.randrange(self.state["book_lines"] - args.pairs + 1) + 1}
             for name in self.names:
                 p = params[name]
@@ -226,7 +234,9 @@ class Tuner:
                 p["theta"] = min(p["max"], max(p["min"], p["theta"] + d))
                 p["drift"] += d
                 p["var"] += (point["move"][name] * result) ** 2
-            st["pairs"] += self.args.pairs
+            st["pairs"] += point["pairs"]
+            self.open.discard(point["k"])
+            st["claimed"], st["open"] = self.claimed, sorted(self.open)
             st["games"] += wins + losses + draws
             st["wins"] += wins
             st["losses"] += losses
@@ -284,7 +294,7 @@ class Tuner:
                     break
                 if proc.returncode:
                     raise RuntimeError(f"fastchess exited with {proc.returncode}:\n" + out[-2000:])
-                self.apply(point, *parse_result(out, self.args.pairs))
+                self.apply(point, *parse_result(out, point.get("pairs", self.args.pairs)))
             except Exception as e:  # stop the whole run; the state holds every finished point
                 with self.lock:
                     self.error = self.error or f"{host.name} cpu {cpu}: {e}"
@@ -395,6 +405,10 @@ def main():
     if args.nodes is not None and args.nodes < 1:
         ap.error("--nodes must be positive")
     args.fixed = dict(kv.split("=", 1) for kv in args.option)
+    own = {"Threads", "Hash", "NodeTime", "EvalFile"} & set(args.fixed)
+    if own:
+        ap.error(f"--option {', '.join(sorted(own))}: set here, not by --option (--hash, --node-time, --net; a tune has one "
+                 "thread a side, and its rate and constants are for one)")
     if args.net:
         args.fixed["EvalFile"] = str(Path(args.net).resolve())
     if args.nodes is None and args.node_time:

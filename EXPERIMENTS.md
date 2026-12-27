@@ -234,6 +234,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `improving` also when the static evaluation reaches beta | `test/improving-beta` | rejected |
 | After a fail low at the root, look only below the bound that failed (`exp/root-window`) |  | rejected |
 | What a search answers when its time is up: two repairs (`fix/root-retry`, 2026-12-27) |  | adopted |
+| A new best move that a later pass takes back: how often a stop plays it, and which move is right (2026-12-27) | `fix/root-retry` | measured |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
 | A singular search that leaves its node undisturbed (`test/sing-clean`) | `test/sing-first`, `f_r2_singular_hash`, `f_r2_test_cutoffs` | rejected |
 | ProbCut from depth 3 with a smaller margin (`test/probcut-main`) | `test/sing-first`, `test/drop-probcut` | inconclusive |
@@ -915,6 +916,7 @@ marked *uncertain*.
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
 | What a search takes over from the one before it: marks of former main lines only from this search (`f_c6_marks`), the game's moves before the root, the last search's move and score first (2026-12-27) | marks: nodes to a depth x0.91 [0.87, 0.94] at 1,000,000 a move, answers level (+0.05 +/- 0.08% of winning chance); the others save nothing there | marks open, no game played; the others rejected by their counts |
+| A new best move that a later pass takes back: how often a stop plays it, and which move is right (2026-12-27) | played by 1 of 3,357 searches on the clocks 60+0.6 and 12 min + 8 s; the old move is better by +1.0 [-1.1, +3.2] points in 100 games (138 pairs, each move at 64 times the nodes); reckoned +0.1 Elo, no match | a measurement: the repair (`fix/root-retry`) stays |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 
@@ -2180,9 +2182,9 @@ marked *uncertain*.
 
   Everything else is the same in all of them, to the node and the expected reply. Bench
   1276886, as before.
-- Not shown: that the old move is the better one. Both failed in the last full pass, and the new
-  one had looked better a depth higher. In so few searches no match can tell. How often it happens
-  in games is being counted apart and will be added here.
+- Not shown here: that the old move is the better one. Both failed in the last full pass, and the
+  new one had looked better a depth higher. In so few searches no match can tell. How often it
+  happens in games, and which of the two moves is right, is counted in the next record.
 - One board for it: `2q1rr1k/3bbnnp/p2p1pp1/2pPp3/PpP1P1P1/1P2BNNP/2BQ1PRK/7R b - - 0 1` with
   63,394 nodes gave e7d8 with "at least -69" and now gives f8g8. It is no test, for the next
   network or rule moves the number. The test sets the outcomes of the passes itself
@@ -2194,6 +2196,51 @@ marked *uncertain*.
   hard limit.
 - Verdict: adopted as a repair, no Elo claimed.
 - Code: `fix/root-retry`.
+
+### A new best move that a later pass takes back: how often a stop plays it, and which move is right (2026-12-27)
+
+- Date: 2026-12-27. Damián's side. The fault was found by reading; its repair is the first of the
+  record above. This count was made on the code before it (`886cf9b`, bench 1276886).
+- Why: the repair is right by the meaning of the window. Whether the old move is also the better
+  one, nobody had shown. Fixed before the count: the repair stays if the bench does and if the
+  mean difference does not speak for the old behaviour; no match, for one could not show it.
+- How it was counted: the build plays itself from our own openings, each side with a hash table of
+  its own that stays warm along the game, by our own time rules on the node clock. It writes down
+  every pass at the root. "Near a stop" takes each search as if it had been stopped at every moment
+  between half and all of its hard limit.
+
+  | Clock, threads | Searches | Stopped inside an iteration | Then a new move still standing | Then a move taken back | The same near a stop |
+  |---|---|---|---|---|---|
+  | 60+0.6, one | 1,613 | 28 (1.7%) | 1 | 1 | 0.026% |
+  | 12 min + 8 s, one | 1,744 | 51 (2.9%) | 2 | 0 | 0.004% |
+  | both, four | 1,259 | 59 (4.7%) | 2 | 0 | 0.044 and 0.018% |
+  | 60+0.6 at a thirteenth of the nodes, one | 12,347 | 1,077 (8.7%) | 35 | 4 | 0.05 to 0.08% |
+
+  The games at 12 min + 8 s had a thirteenth of their real nodes, as many as those at 60+0.6.
+  Earlier in a search the state is more frequent: 0.25 to 0.64% of all the time after the first 15%
+  of the hard limit. Searches at a fixed number of nodes stop anywhere, so there it shows roughly
+  ten times as often as on a clock (5 of 2,400 in the record above).
+- Which move is right: 138 pairs of the old move and the one taken back, 5 from real stops and the
+  others from moments in the same searches when a stop would have played it. Each move was searched
+  alone, from an empty table, with 64 times the nodes. The old move is better by **+1.0
+  [-1.1, +3.2] points in 100 games** (drawn anew by game): better in 67, worse in 61, level in 10.
+  The 19 pairs from the slower games say +3.2 +/- 3.6, the 5 real stops -2.6 +/- 6.0. One pair
+  differs by 8.8 points on average, to either side.
+- A second form goes back to the old move only as long as the pass after has not searched the new
+  one again. It plays as the repair does in 83% of that time; in the 32 pairs where it does not,
+  the repair's move is better by +2.8 +/- 5.8. No reason for it.
+- The control, new moves that no pass has taken back: they are rightly played. The new move is
+  better by +1.7 +/- 0.9 points in 100 (122 pairs, 111 of them with only 16 times the nodes): better
+  in 51, worse in 29, level in 42. To throw them away as well would cost 1.0 to 1.6 Elo.
+- Learned: a move refuted in a shallower pass is a coin toss, not a mistake. After a pass above the
+  window its lower end stays where it was, so the pass that takes the new move back finds the old
+  one no better, and it mostly looks one or more plies less deep than the pass that found it.
+- Reckoned from share, difference and 65 moves a game: +0.1 Elo at 60+0.6 [-0.1, +0.4], +0.02 at
+  12 min + 8 s. The ranges hold the doubt about the difference, not that about the share. No match
+  was played.
+- Verdict: a measurement; the repair stays.
+- Code: the repair is `7c6c0d3` in `fix/root-retry`. The build that writes the passes down is in no
+  branch.
 
 ### Two changes to the window at the root (2026-12-21, the search of 0.2.9)
 

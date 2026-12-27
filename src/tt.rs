@@ -15,8 +15,8 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
-/// The lowest bits of the key hold a note on the result; the rest tells positions apart.
-const NOTE: u64 = 255;
+/// The two lowest bits of the key hold `TTEntry::times`; 62 tell positions apart.
+const NOTE: u64 = 3;
 
 /// Added to the depth of a result that the first thread may count a ply deeper
 /// than it is (`Worker::signed`). No search is this deep, so the bit is free.
@@ -237,12 +237,8 @@ pub struct TTEntry {
     pub pv: bool,
     /// The first thread may borrow a ply here.
     pub lent: bool,
-    /// The bound was found by passing: `mv` is an older move that never made it.
-    pub pass: bool,
     /// How many shallower results in a row had said the same before, up to 3.
     pub times: i32,
-    /// Base-two logarithm of the nodes it took.
-    pub work: i32,
 }
 
 impl TTEntry {
@@ -288,9 +284,7 @@ fn unpack(d: u64) -> TTEntry {
         bound: (d >> 56 & 3) as u8,
         pv: d >> 58 & 1 != 0,
         lent: d >> 55 & 1 != 0,
-        pass: false,
         times: 0,
-        work: 0,
     }
 }
 
@@ -422,9 +416,7 @@ impl TT {
             if note <= NOTE {
                 let mut entry = unpack(data);
                 entry.score = score_from_tt(entry.score, ply);
-                entry.pass = note & 1 != 0;
-                entry.times = (note >> 1 & 3) as i32;
-                entry.work = (note >> 3 & 31) as i32;
+                entry.times = note as i32;
                 return Some(entry);
             }
         }
@@ -432,12 +424,7 @@ impl TT {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn store(&self, hash: u64, mv: Move, score: i32, eval: i32, depth: i32, bound: u8, pv: bool, ply: usize) {
-        self.store_noted(hash, mv, score, eval, depth, bound, pv, ply, false, 0)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn store_noted(
+    pub fn store(
         &self,
         hash: u64,
         mut mv: Move,
@@ -447,8 +434,6 @@ impl TT {
         bound: u8,
         pv: bool,
         ply: usize,
-        pass: bool,
-        work: u64,
     ) {
         let mut times = 0;
         // The mark does not count when results are compared.
@@ -487,7 +472,7 @@ impl TT {
                     return;
                 }
                 if old.bound & bound != 0 {
-                    times = (note >> 1 & 3) + (depth > old.depth) as u64;
+                    times = (note + (depth > old.depth) as u64).min(NOTE);
                 }
                 slot = e;
                 break;
@@ -501,8 +486,7 @@ impl TT {
             }
         }
         let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);
-        let note = pass as u64 | times.min(3) << 1 | (work.max(1).ilog2() as u64).min(31) << 3;
-        slot[0].store(hash ^ note ^ data, Relaxed);
+        slot[0].store(hash ^ times ^ data, Relaxed);
         slot[1].store(data, Relaxed);
     }
 

@@ -468,13 +468,38 @@ params! {
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
 
-    f_k6_last_search = 0, 0, 1;
-    f_k6_pass = 0, 0, 1;
+    // ----- Rules on trial, round six: what a long search knows and a short one does not -----
+    // Counted on positions of our own games at 60+0.6, tables warm from the moves before, one
+    // thread: 134 searches of 100,000 nodes and 75 of 1,000,000. At cases drawn by lot the
+    // process was copied: once as it is, once the other way, once a search four plies deeper as
+    // the judge. "Harm": answers spoiled less answers mended for a million nodes saved; at
+    // other nodes with six plies left and more a ply less costs 223 and 160, by size.
+    //
+    // The table remembers how often in a row deeper searches of a node gave the same answer.
+    // From six plies on an answer given three times that lacks one ply is taken, and asked
+    // again when it lacks two. Harm 58 [22, 129] and 22 [3, 56]; a tenth of the nodes.
     f_k6_steady = 0, 0, 1;
-    f_k6_lead = 0, 0, 1;
-    f_k6_far = 0, 0, 1;
+    // What the search one move earlier found four plies deeper and more is not written over
+    // by the first, shallow iterations of this one, as within one search. 8 and 16% of all
+    // nodes ask what was lost so. Harm of words up to a ply too deep 115 and 34; of the
+    // others the judge says little, for it is no deeper than they are.
+    f_k6_last_search = 0, 0, 1;
+    // A root move that took under a 256th of the last iteration rests every second one from
+    // the twelfth on, once the best move holds: these take 6 and 7% of the nodes, and
+    // became the best move in 14 of 16,123 and 14 of 25,929 cases.
     f_k6_rest = 0, 0, 1;
+    // From twelve plies on late moves of a node that has failed low four times running lose
+    // half a ply. A ply less changes 46 and 28 answers for a million nodes there, 344 and
+    // 183 where it has failed low once or twice.
     f_k6_low = 0, 0, 1;
+    // A late quiet after three failed moves, a cut expected, the evaluation 25 and more above
+    // alpha: a ply back. (Found by FreeMind on another build.) Refused wrongly in 2.4 and
+    // 3.1%, late quiets as a whole in 0.7 and 0.6%; a ply more mends 4,900 and 4,200
+    // [-1,400, 9,900] answers for a million nodes, elsewhere 220.
+    f_k6_lead = 0, 0, 1;
+    // It is paid for here: no cut expected, the evaluation 75 and more below alpha, half a
+    // ply less. Refused wrongly in 0.03 and 0.05%.
+    f_k6_far = 0, 0, 1;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

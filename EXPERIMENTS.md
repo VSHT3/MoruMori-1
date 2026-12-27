@@ -655,6 +655,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Cheaper pairs: book, adjudication, a pool of bases |  | measured |
 | Nodes until a build settles on the right move, as a measure without games | `exp/long-think-count` | rejected |
 | An exam for searches: short ones judged by deep ones | `search/v5b`, `exp/v4-own-A`, `test/plain-evidence-1`, `search/v2a`, `rules/all` | rejected |
+| An exam for search rules: the price of the moves they choose | `experiment/price-exam` | rejected |
 | One board is no test: warm tables, several sets of constants, and the last release beside it (2026-12-26) |  | measured |
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
@@ -13544,6 +13545,45 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Verdict: rejected for choosing and tuning rules; kept as a gate against large
   damage. The planned tuning of 66 constants by it was not started.
 - Code: `scripts/exam.py`.
+
+### An exam for search rules: the price of the moves they choose
+
+- Date: 2026-12-27. Alex's agent.
+- What and why: the exam of 24 December judged scores, from empty tables. This one asked for moves, with the tables
+  kept, and judged every choice: how much winning chance does the move lose against the best one? Summed over a game
+  that is a law and needs no fit (6.95 Elo for a point of a hundred a game).
+- **How it was asked:** stretches of four own moves in a row from our games at 60+0.6, drawn by what is at stake in them
+  and weighed back; every rule on by lot, the opposite draw beside it; 50,000 nodes a move; each move that was
+  ever chosen judged once by 0.3.3 with 1 to 2 million nodes. 1,680 positions, 5,470 judged moves. No other engine.
+- **Two sets with known worth.** 20 whole parts of the search (`bench/deep-parts`, 9,183 games at 100,000 nodes; 50,466
+  searches) and 50 rules of the third round (-14.8 to +5.2, +/- 2.0; 103,488 searches), taken before any reading: all
+  at -3.5 and below, all at +2.3 and above, 26 by lot between. Correlation with the games, 95% by rules drawn anew:
+
+  | Reading | 20 parts | 50 rules | Of 16 losers of 3 Elo and more among its lowest 16 |
+  |---|---|---|---|
+  | **price of the move, no loss above 5 points (sealed as the one that counts)** | 0.36 [0.00, 0.70] | **0.26 [0.04, 0.46]** | 7 |
+  | the same without the cap | 0.31 | 0.28 [0.04, 0.50] | 6 |
+  | drawn on over three sizes | 0.12 | 0.17 | 6 |
+  | squared error of the score | 0.71 [0.42, 0.86] | 0.42 [0.05, 0.65] | 8 |
+  | how early a good move is held | 0.56 | 0.16 | 6 |
+  | depth at equal nodes | -0.50 | -0.14 [-0.49, 0.37] | 8 |
+  | how often it plays the judge's move | 0.33 | 0.27 [0.08, 0.45] | 8 |
+  | by lot | 0 | 0 | 5 |
+
+  Asked for: 0.15 above the better of the last two. It stands level with them. Forecasts 0.85 and 0.55.
+- **It is not noise alone.** By this price a doubling from 50,000 to 100,000 nodes is worth 72 Elo, the right size. But the
+  test of the hash move, +56 +/- 8 in games, reads +1 +/- 20, and three rules of -14.8, -9.7 and -9.6 read -5, 0 and
+  +8 (+/- 14 each).
+- **And its noise cannot be small.** Which move a search picks is largely chance, and the result of a game already adds up
+  what its moves lose. For the same margin the price of moves needs only 1 to 2 times fewer searches than games in
+  which each rule is on for one side and off for the other, and the judge comes on top.
+- On the first night's 168 switches the price of moves, made steadier in five ways, agreed with itself at up to 0.86 (halves)
+  and with the games at 0.21 to 0.28 all the same.
+- What misled us on the way: moves chosen in fewer than 3 of 100 searches had been left without a price at first.
+  Those are the blunders; pricing them moved correlations by up to 0.2.
+- Verdict: rejected. With "An exam for searches" that makes two forms, scores and moves; do not build a third on
+  single positions of our good games.
+- Code: `experiment/price-exam`.
 
 ### One board is no test: warm tables, several sets of constants, and the last release beside it (2026-12-26)
 

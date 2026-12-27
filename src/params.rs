@@ -1153,6 +1153,12 @@ params! {
     // Late in a game the two lie closer in a third of the searches at 60+0.6, and a
     // hard move may take no longer than an easy one; so the clock then settles at some
     // five increments, not at two and a half. (RandomMind)
+    // Why three: 4,682 judged searches from move 31 on, the stop held at 240,000 nodes.
+    // Against a target of a third of it the whole stop loses 13% less expected score, a
+    // half 6% less, a quarter 9% more, a fifth 16% more; they use .74, .51, .38 (a third),
+    // .30 and .25 of the stop. Finished games replayed on paper at 60+0.6: 3, 3.5 and 4 are
+    // level, 2 is worse by one of two prices and level by the other; 5 would act on a full
+    // clock too, whose stop lies at 4.88 targets.
     f_r3_purse = 0, 0, 1;
     // ----- A search that adjusts itself (night four, `tide.rs`) -----
     // Counted in 48 games of our own (200,000 nodes a move, root score below 150;

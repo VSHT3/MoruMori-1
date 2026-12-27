@@ -502,6 +502,16 @@ params! {
     // had its say already, in other words.
     f_pat_no_vote = 0, 0, 1;
 
+    // ----- Where a short search went wrong (EXPERIMENTS.md, 27 December 2026) -----
+    // Late moves are spared less, the more plies the nodes on the path took off
+    // their own depth: this much for each, up to four, and half of it more if none.
+    // Faults of a shorter first look for 1,000 nodes of a full one, by plies lost, 400,000 nodes
+    // a move: 7 to 9 plies left 0.43, 0.50, 0.59, 0.69, 0.77 for 0, 1, 2, 3, 4 and more (+/- 0.05 to
+    // 0.26); 5 to 6 plies 1.13, 1.35, 1.92, 1.78, 2.08. At 100,000 the same order.
+    // (No like idea known to us.)
+    f_dr_lost = 0, 0, 1;
+    path_lost = 200, -500, 1000;
+
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

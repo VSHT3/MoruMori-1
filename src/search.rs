@@ -434,6 +434,9 @@ struct Stack {
     /// The move that gave the last search of this node its beta cutoff, if a move did
     /// (kept for `f_same_reply` only).
     reply: Move,
+    /// Plies that the nodes on the path to this one, and this one, took off
+    /// their own depth, less those they gave back (`f_dr_lost`).
+    lost: i32,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -451,6 +454,7 @@ const EMPTY_STACK: Stack = Stack {
     former_pv: false,
     pawns: 0,
     reply: Move::NONE,
+    lost: 0,
 };
 
 pub struct SearchResult {
@@ -2032,6 +2036,7 @@ impl Worker {
         if f_same_reply() != 0 {
             self.stack[ply + SS].reply = Move::NONE;
         }
+        let asked = depth;
         if depth <= 0 {
             return self.qsearch(pos, alpha, beta, ply);
         }
@@ -2200,6 +2205,10 @@ impl Worker {
             } else if previous.spared >= PLY && depth >= 2 && !former_pv && swing > again_drop() {
                 depth -= 1;
             }
+        }
+        if f_dr_lost() != 0 {
+            // (Told here as well, for the null move and ProbCut.)
+            self.stack[s].lost = if root { 0 } else { previous.lost + asked - depth };
         }
 
         // The hash move will be tested against the others: a deep enough
@@ -2394,6 +2403,10 @@ impl Worker {
         // No hash move at a node expected to matter: search shallower first.
         if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
+        }
+
+        if f_dr_lost() != 0 && !root {
+            self.stack[s].lost = previous.lost + asked - depth;
         }
 
         // ----- The hash move against the others -----
@@ -2747,6 +2760,11 @@ impl Worker {
                 // showed: the reply is known already.
                 if quiet && !threat.is_none() && !next.in_check() && !meets(pos, mv, threat) {
                     spared += eff_threat();
+                }
+                // The more plies the nodes on the way here took off their own
+                // depth, the more a look finds that was reduced again.
+                if f_dr_lost() != 0 {
+                    spared -= path_lost() * (2 * self.stack[s].lost.clamp(0, 4) - 1) / 2;
                 }
                 // No cutoff ever touched it after these last two moves: a zero
                 // there means never seen, not half good. (Not after a null move or
@@ -3584,6 +3602,13 @@ mod thread_tests {
             });
         });
     }
+}
+
+#[cfg(test)]
+mod drift_tests {
+    #[allow(unused_imports)]
+    use super::*;
+
 }
 
 #[cfg(all(test, target_feature = "avx2"))]

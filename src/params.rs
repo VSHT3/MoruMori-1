@@ -545,6 +545,8 @@ params! {
     // table for nothing, and there at the whole depth, so that it answers.
     // 0: every thread. 1: the helpers. 2: every second helper (1, 3, ...). 3: the first thread.
     f_dr_who = 0, 0, 3;
+    // Lab: no second look at nodes of more plies than this (0: no ceiling).
+    looks_to = 0, 0, 64;
     // Helpers prove a little more than was asked: on its main line a helper first asks
     // whether a later move beats a bar so many centipawns under its best score, and at the
     // score itself only if it does. "No better than that" then still answers the first

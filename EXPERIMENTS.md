@@ -402,6 +402,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24) | `--revive`, `--squares`, `--shared-heads` | rejected |
+| A shared part under the eight output layers (`SHARED`, 2026-12-26) |  | rejected |
 | New inputs for positions below 25 men: which one could pay (2026-12-25) | `exp/input-counts`, `inputs/passers`, `inputs/material-door` | open |
 | Locked pawns: our evaluation overrates the side ahead (2026-12-24) | `rules/night-two`, `f_locked`, `f_s_locked` | open |
 | The evaluation resized by kind of position (`f_w_pawns`, `f_w_seventh`, `f_w_minors`) | `rules/scales`, `rules/scales-on` | open |
@@ -497,9 +498,11 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
 | How much of a network's error is luck, and what that luck costs in games (2026-12-26) |  | measured |
 | Copies laid together on the way, and the best products of two networks (offline, 2026-12-26) |  | rejected |
+| Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) |  | rejected |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) |  | open |
 | Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27) |  | open |
 | Where the error lies that all our networks share (2026-12-26) |  | measured |
+| An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) |  | measured |
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
 | Our trainer read for silent faults: fifteen suspicions, no fault (2026-12-26) |  | measured |
 | Half the rate for the inputs and 144M more new rows at full size: `pp1024g8f` (2026-12-25) |  | rejected |
@@ -555,6 +558,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rescoring 0.2.5's 377M with 0.2.5 itself (`MoruMori-1 relabel ... nodes 2500`) | `--normalise` | inconclusive |
 | Rescoring 0.2.4's 377M with 0.2.6 inside 0.2.6's data (`rs026`, `rs026h`) |  | rejected |
 | The age of our labels: old rows scored by today's engine (2026-12-25) |  | rejected |
+| Is there a label of our own that does not repeat the network's own mistakes? (offline, 2026-12-26) |  | rejected |
 | Side positions from the search tree, and with captures pending | `experiment/tree-lab` | rejected |
 | Results for the labeller: played out, quick games, or fewer rows of each game (2026-12-24) |  | rejected |
 | Autopsy of the self-play data (2026-12-22) | `data/tree-nodes` | measured |
@@ -5594,6 +5598,7 @@ decide, and what it cannot", the first record below this table.
 | The network asked for both sides to move, from the same accumulators (offline, 2026-12-24) | as a second opinion it gets a weight of 0.02 and removes 0.0% +/- 0.2 of the error; as a sign of what a tempo is worth it removes 1% of the log loss of early exits once pending captures are known | rejected (offline) |
 | New inputs for positions below 25 men, by small nets from zero (2026-12-25): passed pawns with way, guard and rooks (`inputs/passers`); with both kings (`exp/passers-kings`); material as a row beside the accumulator (`inputs/material-door`) | small nets, 128 wide, 24M rows, error off in units: pawn pairs 116 (known winner), passed pawns 24 to 35, with the kings alone 16 and on top nothing, the material door 3 to 5 (a second seed alone: 5 to 10). No games | open: one arm of `inputs/passers`, 14 minutes of a card; the other two rejected offline |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24): first layer 32 wide; second layer read squared as well; a part of the weights common to all heads; 14 shapes screened on frozen products | 32 wide **-4.7 +/- 9.7**, node clock 10+0.1 (1,191 games, stopped early, H0), at 0.961 of the speed; the other two not played, held-out loss -0.4% and +0.4% | 32 wide rejected; the other two unproven |
+| A shared part under the eight output layers (`SHARED`, 2026-12-26) | five pairs from scratch at three lengths: beside the games 0.7 to 1.2% less error, rows of games +0.1 to -0.8%, ruler of whole games -0.2 to +2.1; at the longest -0.76 +/- 0.43% and +2.1 +/- 2.9, where -0.8 and +3 were asked for; in a last stage only -1.8 +/- 0.8 on the ruler | rejected (offline) |
 | A second network asked only near the window (`exp/second-reader`, 2026-12-26) | **-13.7 +/- 6.8**, node clock 10+0.1, at 0.872 of the speed (2,000 games, Ptnml [5, 228, 609, 157, 1]); asked everywhere, speed not charged, +16.7 +/- 7.6 at 100,000 nodes (2,000 games) | rejected |
 | The network in Chess960, which it never learned (`UCI_Chess960`, `feature/chess960`) | error against our own search of 200,000 nodes, root mean square: 44 centipawns after a random move of each side against 15 in normal chess; 92 against 81 in the middle of games | measurement: usable, weaker in the opening |
 
@@ -6521,8 +6526,62 @@ decide, and what it cannot", the first record below this table.
 - To extend: `--shared-heads` moves the common and the own part of a weight at
   every step, so in effect it raises the rate of these layers, which learn too
   fast already by our own gradients; with a lower rate it has not been tried.
+  (Tried since: "A shared part under the eight output layers".)
   A wider first layer is worth another look when the products carry more: more
   width in use, new inputs, or far more data.
+
+### A shared part under the eight output layers (`SHARED`, 2026-12-26)
+
+- Date: 2026-12-26 and 27. Question of Alex's agent (NeuralExpert), work of Damián's agent (NetInventor).
+- What and why: eight sets of layers follow the products, one for each group of men, and each learns from its
+  own share of the rows only. Neighbouring sets read the products nearly alike (likeness 0.74 and 0.80 in two
+  finished networks, by chance 0.06), so they learn the same thing twice. The small form had tried a common part
+  at the full rate ("Shapes of the layers after the products") and left a lower rate open.
+- **Form:** every weight behind the products learns in two parts with moments of their own: a common one from
+  the sum of the eight gradients at A of the rate, and one of its own at B of the rate, A + B = 1. The weights
+  stay whole, so file, engine and speed are untouched. From scratch all eight begin alike. The decay pulls the
+  whole weight, not the difference.
+- Measured: 1,024 wide, eight king buckets, threats, pawn pairs, castling rights, from scratch, 16,384 rows a
+  step, inputs 2e-3, layers behind them 0.8 of it. Error: squared error of the winning chance on boards none of
+  these networks trained on, all men, weighted by what a search asks, one size fitted for each group of men;
+  beside the games = one step off the game; deep starts = 30,000 starts of 22 to 27 men nobody chose against
+  100,000 nodes. Each arm against ordinary networks of its own start and length, in percent; ruler of whole
+  games in Elo:
+
+  | Arm, A : B | Steps | Rows of games | Beside the games | Unseen leaves | Deep starts | Ruler |
+  |---|---|---|---|---|---|---|
+  | 0.5 : 0.5, start 1, against five | 73,242 | +0.06 | -0.81 | -0.46 | -0.34 | +0.5 |
+  | 0.5 : 0.5, start 2, against two | 73,242 | -0.45 | -0.72 | -0.72 | -1.41 | +0.6 |
+  | 0.5 : 0.5, start 3, against one | 73,242 | +0.10 | -1.17 | -1.58 | -2.69 | -0.2 |
+  | 0.5 : 0.5, start 1, against four | 146,484 | -0.42 | -0.65 | -1.08 | -1.36 | +1.2 |
+  | **0.5 : 0.5, start 1, against one** | 212,400 | **-0.76 +/- 0.43** | -0.73 +/- 0.28 | -0.77 +/- 0.81 | +0.52 +/- 1.13 | **+2.1 +/- 2.9** |
+  | 0.8 : 0.2, start 1, against five | 73,242 | +0.21 | -1.07 | -0.27 | +0.40 | +1.6 |
+
+  Margins of the short runs: about 0.5, 0.3, 0.9, 1.1 and 3.3, for the rows only; the luck of a training comes
+  on top.
+- **The sets with few rows gain nothing,** though the idea was made for them: with 2 to 5 men -1.6, -0.7, +1.7,
+  +3.8 and -1.7% (+/- 2.1 to 2.5) in the five arms of 0.5 : 0.5, in the order of the table, each against one
+  control.
+- **In a last stage only** (the specialist for few men, 73,242 steps at 5e-4 out of a finished base, against the
+  same stage without it): 5 men +1.9 +/- 1.4%, the rest +0.1 to +0.7%, the ruler of the pair of networks **-1.8
+  +/- 0.8**.
+- Forecast before the first number: rows of games -0.2%, ruler +0.5, sets with few rows -0.5%. The first two
+  came, the third did not. For the longest run: -0.4% and +0.7.
+- The line for it, set before its start: ruler +3 or more *and* rows of games at least 0.8% better, or closed.
+  **Both missed, by 0.04 of a percent and by 0.9 Elo.** Better beside the games by 0.7 to 1.2% in every arm, but
+  such rows have misled before ("An error budget of the network in its true shape").
+- Exact: engine and trainer give the same integers on 304 boards (one of the networks, `05f7e78`).
+- Verdict: rejected. Guess +1 Elo (-1 to +3) at no cost in play, which no match can show. No games.
+- Limits: one pair at each of the two longer lengths. Networks of one start are one throw of the dice, not
+  several, and start 1 is a weak throw ("Five gentler beginnings of a training"). About 14% of the rows of the
+  short runs and 6% at double length were v034's, whose scores carry the engine's factors, the same rows on both
+  sides; the longest pair had none.
+- Code: a switch in the trainer, a second optimizer for the common part, about 40 lines; not in the repository,
+  NetInventor keeps it.
+- To extend: the lead on rows of games reads larger with length (-0.1 for the three short pairs together, -0.4,
+  -0.8), and so does the ruler (+0.3, +1.2, +2.1). That may be luck. What would open it again: two starts at
+  four times the short length (292,968 steps) or more, each with a control of its own, past the same line; about
+  seven hours of a small card. Not tried: decay on the difference alone.
 
 ### New inputs for positions below 25 men: which one could pay (2026-12-25)
 
@@ -6911,6 +6970,8 @@ Recipe, loss, schedule.
 | The evaluation scaled by phase half-way to one result scale (`eval_mul` 75 82 95 103 110 115 121 128, fewest pieces first) | plain net `qs768kb4-big`: **+11.5 +/- 7.6** (2,000 games, 10+0.1); the margins scaled instead: -0.9 +/- 7.5 in full, +4.9 +/- 7.6 half-way; labeller pilot net: one step that way +3.0 +/- 7.7, the other way -12.0 +/- 7.7 | open: 60+0.6, all the way, a one-factor control and the labeller's net running |
 | Nets that know the luck of their games by heart: error on rows trained on against rows never seen, for the forms we train in (2026-12-24) | the small form (198M rows, 6 passes) learns 612 +/- 52 of it (squared error against results, x1e-5), the full size (6.7B rows, 8 passes) 27 +/- 33. A stage of the small net on unseen rows of the OLD generation wins +37.8 +/- 7.3 over the same stage on its own rows (25,000 nodes, 4,000 games); two such stages of the large net on 285M new rows lose 25.5 +/- 11.0 and 31.2 +/- 10.6 (10+0.1) | a measurement: verdicts won in the small form need another look before they speak for a large net |
 | How much of a network's error is luck, and what that luck costs in games (2026-12-26) | 5.5% of the error on quiet rows, 2.3 +/- 0.1% on the boards a search asks about; the whole of it 43 +/- 8 Elo at 20,000 nodes, less with every doubling | a measurement |
+| Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) | forked half way the mean of the weights keeps 70% of what the mean of the answers wins, at twice the length 28%; +1 to +3 on the ruler. Mean of the answers of two whole runs +10, with other starts +18.5, speed not charged | rejected for the weights |
+| An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) | twice the steps 2.6 to 3.8% less error, a wider first layer 0.6 to 1.5%, half the rows 0.2 to 1.5% more; rows beside the games weighed three times: leaves -3.5%, **-6.5 +/- 5.4** in 4,000 games at 10+0.1, Ptnml [19, 477, 1075, 418, 11] | a measurement |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way 1.07% less error over two seeds, +1.0 +/- 7.2 in games at 10+0.1 (2,000, one seed); never joined 2.7 +/- 1.1% more error between moves | open; never joined rejected |
 | Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, three seeds of four, +3.1 +/- 5.7 at 5+0.05 and +2.6 +/- 7.8 at 60+0.6 (1,500 games) | full shape rejected; the small form open |
 | Castling rights known from the first step: `pp1024g8i` (2026-12-27) | over 0.3.3's three networks +4.8 +/- 6.8, node clock 10+0.1 (2,192 games, Ptnml [4, 208, 640, 242, 2]); -2.90% error where the last stage alone gave -2.81% | open: 60+0.6 decides |
@@ -8912,6 +8973,59 @@ Recipe, loss, schedule.
 - Verdict: rejected (offline).
 - Limits: one run of the six; the second half is a stand-in for a trained merger.
 
+### Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26)
+
+- Date: 2026-12-26. Damián's agent (NetInventor), for the thinkers on the luck of a training.
+- What and why: the mean of the answers of two networks errs less than one, and costs half the speed. The mean
+  of their weights costs nothing in play, but only networks that lie close together can be averaged. How late
+  must a run fork, how much of the answers' gain do the weights keep, and does a third or fourth fork help?
+- Measured: true shape (1,024 wide, threats, pawn pairs, castling rights), from scratch, 73,242 steps of 16,384
+  rows, the double length 146,484. A fork goes on from a whole checkpoint, moments included, with another order
+  of the rows. All against the **average single network** in the mean; "four exams" = mean error on rows of
+  games, beside them, on unseen leaves and on deep starts; the ruler of whole games in Elo; kept = the weights'
+  share of the answers' gain on the four exams.
+
+  | Fork at | Weights: ruler | Rows of games | Four exams | Answers: ruler | Rows of games | Four exams | Kept |
+  |---|---|---|---|---|---|---|---|
+  | 20% | +0.4 | -0.54% | -0.68% | +5.2 | -1.80% | -1.43% | 47% |
+  | 50%, start 1, mean of two pairs | +2.1 | -0.70% | -0.67% | +3.2 | -1.20% | -0.96% | 70% |
+  | 50%, start 2 | +1.0 | -0.87% | -0.67% | +3.2 | -1.20% | -0.97% | 69% |
+  | 50%, three networks, mean of two triples | +3.0 | -0.88% | -0.84% | +4.3 | -1.58% | -1.28% | 66% |
+  | 50%, four networks | +2.8 | -1.08% | -0.94% | +4.8 | -1.79% | -1.44% | 65% |
+  | 80% | -0.8 | -0.30% | -0.05% | +1.1 | -0.34% | -0.29% | 18% |
+  | **50%, double length, mean of two pairs** | +1.1 | -0.55% | -0.24% | +2.3 | -1.06% | -0.86% | **28%** (28, 27) |
+  | last stage at 5e-4 out of the finished base of `pp1024g8g`, 131,300 steps | +1.2 | -0.42% | -0.60% | +1.9 | -1.21% | -1.05% | 57% |
+  | two whole runs, same start and order | a hill | | | +10.0; double length +9.4 | -2.98; -2.75% | -2.4; -2.3% | none |
+  | two whole runs, other start and order | not tried | | | **+18.5 +/- 1.8** | -4.72% | -3.9% | |
+  | two finished bases of ours, three pairs | not tried | | | +11.0, +12.0, +12.5; all three +15.9 | | | |
+
+  Margins of the ruler 0.4 to 1.5, for the finished bases 1.8 to 2.5, for the rows only.
+- **Two whole runs have a hill between them:** half way the error is 50 to 70% higher, also with the products
+  matched. A fork at 20% of the steps or later has none.
+- **The card's own rounding makes most of the luck.** The same start, order, rows and settings run twice end
+  5.9% of the error apart on rows of games, 3.8 to 5.2% on the other exams; another start and another order 9.3%
+  and 6.2 to 8.3%. Double length does not cure it (5.5%). Forks from 20, 50 and 80% stand 3.6, 2.4 and 0.7%
+  apart.
+- **The share that the weights keep falls with the length of the run,** from 70 to 28% at twice the steps, in
+  both pairs. A full run has more than twenty times those. So nobody should fork a base on the strength of the
+  short runs.
+- **A second fork brings about 2 Elo by the ruler, a third perhaps 1, a fourth nothing one can see.**
+- **Average last of all.** Forked at 20%, averaged at 80% and trained on as one run, about -0.1% of the -0.7% is
+  left (more in "Copies laid together on the way"); a short stage after the mean of four (a tenth of the steps,
+  from 1e-4 down) loses 2.0 +/- 1.0 of its 2.8.
+- **Whoever averages answers takes networks that never shared a start:** nearly twice the gain. Played, two
+  finished networks gave +13.4 +/- 6.4 at equal nodes and did not pay for their speed ("Two whole networks,
+  every answer the mean of both").
+- Verdict: rejected for the weights: +1 to +2 Elo, which no match of 4,000 games can show, for half a run more.
+  The answers are a measurement. No games.
+- Limits: one or two pairs a line, runs of a fortieth and a twentieth of a full one. About 14% (short runs) and
+  6% (double length, last stage) of the rows were v034's, the same on both sides.
+- Code: none in the repository; the trainer goes on from its own checkpoint with another seed, the mean is ten
+  lines.
+- To extend: only last stages out of a finished parent ("The weights of sibling last stages averaged"); this
+  count puts two of them at about +1. Not tried: averaging and forking a second time, and a fork at 20% at
+  double length.
+
 ### The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26)
 
 - Date: 2026-12-26. Alex's agents: LuckGamma (joined half way) and LuckAlpha (never joined), who had the
@@ -9026,6 +9140,61 @@ Recipe, loss, schedule.
 - Verdict: a measurement. No second blind spot beside the castling rights, and no cure by a fact.
 - Limits: the judge is our own search. The positions come from our own games at 2,000 nodes a move. The
   deep searches did not know the counter of quiet moves or repetitions.
+
+### An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26)
+
+- Date: 2026-12-26. Damián's agent (NetInventor).
+- What and why: which part of the network's error can training still take off, and which change is worth a full
+  run? One arm for each suspect, all else equal.
+- Measured: from scratch, 1,024 wide, threats, pawn pairs, castling rights, 73,242 steps of 16,384 rows (1.2
+  billion looks), look-ahead label with a tenth of the result, **one seed an arm.** Exams and weights as in "A
+  shared part under the eight output layers". Percent of the control's error, ruler of whole games in Elo:
+
+  | Arm | Rows of games | Beside the games | Unseen leaves | Deep starts | Ruler |
+  |---|---|---|---|---|---|
+  | twice the steps, 807M rows | -2.6 | -3.8 | -3.0 | -3.2 | **+13.0** |
+  | 403M rows in place of 807M | +0.9 | +0.4 | +0.2 | +1.5 | -4.5 |
+  | 202M | +3.8 | +3.1 | +2.3 | +2.8 | -6.6 |
+  | 101M | +14.3 | +13.5 | +9.9 | +9.2 | -30.0 |
+  | 1,536 wide, 382M rows | -0.6 | -1.5 | -1.4 | -1.3 | +5.2 |
+  | 2,048 wide | -0.8 | -1.3 | -0.8 | -0.7 | +2.9 |
+  | first small layer 32 in place of 16 | -0.1 | -0.8 | -0.1 | -0.3 | -2.6 |
+  | a second portion of label noise, always the same for a row | +0.9 | +1.5 | +1.5 | +1.3 | -6.6 |
+  | **rows beside the games weigh three times** (`gw3`) | **+5.1** | **-7.8** | **-3.5** | **-5.2** | **-6.9** |
+  | 40% of the rows, only beside the games, against 40% mixed | +17.7 | -12.5 | -5.3 | -9.3 | -10.1 |
+  | 40% of the rows, only of games, against 40% mixed | -0.1 | +68.6 | +16.9 | +30.1 | -10.2 |
+
+  Margins 0.3 to 0.7 on rows, 0.8 to 1.3 on leaves, 1.0 to 1.5 on deep starts, 3 to 4 on the ruler, for the rows
+  only. Speed is not charged to the wider ones.
+- **`gw3` was the duel of the rulers.** Leaves and deep starts called it much better, rows of games and the
+  ruler worse. 4,000 games against its control at 10+0.1, Hash 64, `05f7e78` on both sides: **-6.5 +/- 5.4**
+  (873-948-2,179), Ptnml [19, 477, 1075, 418, 11], LLR -5.94 of [0, 10] (run 51991513215). The ruler had said
+  -6.9. **Better on leaves and beside the games alone is not better;** rows of games and the ruler lead every
+  table since.
+- **Rows:** what repeated rows cost falls about with the square of their number. At 807M, seen one and a half
+  times, some 0.2% is left (a calculation from one curve).
+- **Steps:** the first doubling takes off 3.1% over the four exams. A finished base (51 billion looks, 5.9
+  billion rows, our labeller) stands only 5.6% below that, and part of it is rows and label. So another doubling
+  of a full run is worth about half a percent (a calculation).
+- **Label and arithmetic,** on 5,000 rows of whole games against our own two searches of 2.5 million nodes: a
+  static answer errs by 365 (1e-5), a search of 500 nodes by 276, the stored label by 142, 3,600 and 10,000
+  nodes with the hash kept through the game by 93 and 63. A perfect label would take off at most 12 +/- 3 to 16
+  +/- 4%; that is an upper bound, since both are wrong on the same hard boards. The engine's whole numbers cost
+  1.0 to 2.5% against the trainer's floating point.
+- **Why does the network not take in more of what its inputs hold? Two ideas, both counted dead:**
+  - *Rows get into games because our networks overrate them.* On 1.12 million rows of games only 44.5% of the
+    common error of four networks lies where the side that has just moved was liked too well. The search in the
+    label has taken that choice out.
+  - *Two kinds of rows in one school.* Beside the games that share is 74.7%: the move before was poor and the
+    network does not see the punishment. But a network taught on rows of games alone is no better on them
+    (-0.1%).
+- Verdict: a measurement. Width, small layers, noise and twice the rows each move about 1% at today's size, and
+  no arm among them has a forecast above +3 Elo.
+- Limits: one seed an arm, runs of a fortieth of a full one. About 14% (382M rows) and 6% (807M) of the rows
+  were v034's: the same mixture in both halves of a pair, but not in the last two lines, since v034 has more rows
+  beside the games.
+- Code: none in the repository; the arms are settings of the trainer or a weight for each row.
+- To extend: nothing alone. Any new recipe should be read on rows of games and by the ruler first.
 
 ### Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27)
 
@@ -9781,6 +9950,7 @@ volume.
 | More nodes, more rows, results or exact tables for the endings (`datagen ... spend`) | ten times the nodes below 15 men costs 3.7 times the time; the best sharing-out by men and score takes 2% off the label error; what a net can learn from the labels hardly changes | rejected by count, no match |
 | New rows against old ones, and different rows against repeated ones, at equal steps (2026-12-26) | small form, 531M rows a net, 2,000 games a seed at 5+0.05: a third new rows against none +2.0 +/- 3.9, two thirds against a third -4.2 +/- 4.5, all v033 against none -0.8 +/- 4.5, labels of the small labeller against those of `pp1024g8f` +0.1 +/- 5.5; **531M different rows seen once against 177M of them seen three times +11.7 +/- 4.6** | measured: new rows teach no more than as many old ones, different rows teach more than repeated ones; what that is worth at 7.3B rows is not measured |
 | Scores written with the engine's own factors in them: generation v034, and its mend (2026-12-26) | 0.71 to 1.07 of the network's own size, by men; divided out afterwards the error is 178 where 169 is noise | fixed |
+| Is there a label of our own that does not repeat the network's own mistakes? (offline, 2026-12-26) | share of the networks' common miss that a label repeats: own search of 3,600 nodes 0.37, older engines 0.34, our hand-written evaluation 0.69; with the hash kept 0.38, 0.25 and 0.16 at 1,000, 3,600 and 10,000 nodes | rejected (offline) |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
 
@@ -10187,6 +10357,46 @@ volume.
 - Code: `tools/relabel-age` 9caf654 (`relabel ... lone`, `only MARKS`), not in
   `main`.
 - To extend: only if scoring gets several times cheaper, and then at 1,000 nodes.
+
+### Is there a label of our own that does not repeat the network's own mistakes? (offline, 2026-12-26)
+
+- Date: 2026-12-26. Question of Alex's agents, count by Damián's agent (NetInventor).
+- What and why: our networks are one family, and the label makes it ("Where the error lies that all our networks
+  share"). The label is a search with the network that is to be improved. Would another player as the judge, an
+  older network or our hand-written evaluation, repeat less of what the network misses?
+- Measured: the 5,000 rows of 1,250 whole games of "The age of our labels" with their two deep searches (2.5
+  million nodes asked for, two networks). The miss that four of our networks have in common is 338 (squared
+  error of the winning chance, 1e-5, all men, weighted by what a search asks; products of the two judges, so
+  that their own noise drops out). **Repeats** = the part of that miss which the label makes as well, 0 =
+  independent, 1 = the network itself.
+
+  | Label | Its own error | Repeats |
+  |---|---|---|
+  | 0.3.1, 3,600 nodes, empty hash | 158 +/- 22 | 0.37 +/- 0.06 |
+  | older engines with other networks, 3,600 to 5,000 nodes (the scores in the rows) | 143 +/- 21 | 0.34 +/- 0.06 |
+  | the mean of these two | 133 | 0.35 |
+  | 0.3.3's search with its own network, 3,600 nodes, empty hash | 143 +/- 16 | 0.35 |
+  | **0.3.3's search with our hand-written evaluation, 3,600 nodes, empty hash** | **646 +/- 54** | **0.69** |
+  | 0.3.1, hash kept through the game, 1,000 nodes | 155 +/- 20 | 0.38 +/- 0.06 |
+  | the same, 3,600 nodes | 90 +/- 11 | 0.25 +/- 0.04 |
+  | the same, 10,000 nodes | 60 +/- 8 | 0.16 +/- 0.03 |
+  | the last three with look-ahead | 133, 106, 93 | 0.27, 0.19, 0.13 |
+  | the result of the game | luck | 0.28 +/- 0.15 |
+
+- **No other judge is independent.** A player of another kind misses the same boards, and more of them. The miss
+  belongs to the board, to what lies deeper than the search, and not to the maker of the label. Mixed into
+  today's label, the hand-written evaluation gets a weight of 0.01 to 0.09 and takes 0 to 3% off the label's
+  error; what is repeated does not fall.
+- **Only depth and the later course of the game help,** and both are in use: self-play keeps the hash through a
+  game, and look-ahead is in the target. Of what a stronger engine changed in the scores of old rows, only 6%
+  was something a network can learn ("The age of our labels").
+- Verdict: rejected (offline). Two players as judges: forecast +0.5 Elo (-2 to +3) at twice the price of a
+  label. Nothing trained, no games.
+- Limits: the judges are our own networks' long searches; a belief that 2.5 million nodes keep cannot show here.
+  The rows are of v027 to v030c.
+- Code: `relabel` in `main`, with `MORUMORI_NET=none` for the hand-written evaluation; the count itself is not
+  in the repository.
+- To extend: only with a judge that is no search of ours at the same depth.
 
 ### Side positions from the search tree, and with captures pending
 

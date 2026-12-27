@@ -33,7 +33,7 @@ def build_script(flags, target):
 def build(out, target=(), profile=()):
     # As `[profile.release]` in Cargo.toml.
     # For Linux at a fixed address, so that the code names its tables by theirs:
-    # 0.8% less time a node with AVX-512, about 0.5% with AVX2 (EXPERIMENTS.md).
+    # 0.8% less time a node with AVX-512, 1.2% with AVX2, both with a profile (EXPERIMENTS.md).
     # Windows would need another linker for it and showed no gain; Android, whose
     # file is not made here, refuses such programs.
     place = ['-Crelocation-model=static'] if ccrl.LINUX_TARGET in target else []

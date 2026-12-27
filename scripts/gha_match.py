@@ -233,7 +233,8 @@ def report(ptnml, elo0, elo1, cap=0):
     if cap:
         print(f"STOPPED EARLY after {pairs} of {cap} pairs. A test stops on a lucky (or unlucky) stretch, so the Elo "
               f"above leans towards the verdict; without that about {less_bias(ptnml, elo0, elo1, cap):+.1f}. "
-              "For the decision only, not to be published.")
+              "The +/- is one for a fixed length: where a test may stop a match it holds the true value 90 to 94 times "
+              "in 100, not 95. For the decision only, not to be published.")
 
 
 BROKEN = r"disconnects|connection stalls|illegal move"  # with -recover fastchess counts these as lost games

@@ -8,6 +8,8 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
+import random
 import tempfile
 import types
 from pathlib import Path
@@ -181,6 +183,25 @@ def check_few_pairs():
     assert "but" not in combine((1, "1x451", "success", [shard(1, EVEN)]))
     text = combine((1, "1x5", "cancelled", [shard(1, [0] * 5, cut=True, text=log([0] * 5, lone=3), pairs_requested=5)]))
     assert "Wins: 3" in text and text.endswith("refused: no pair of games is complete yet"), text
+
+
+def check_margin_of_a_stopped_match():
+    """The margin of a match that a test may stop is too narrow, and the result says by how much."""
+    rng, sd, n = random.Random(1), match.NELO_SCALE / math.sqrt(2), 2000
+    for true in (0, 5, 10):  # normalised Elo, under [0, 10] and at most n pairs
+        held = 0
+        for _ in range(4000):
+            total = 0.0
+            for pairs in range(400, n + 1, 50):
+                total += rng.gauss(true * (400 if pairs == 400 else 50), sd * math.sqrt(400 if pairs == 400 else 50))
+                if abs(total - 5 * pairs) * 10 / sd ** 2 >= match.LLR_BOUND:
+                    break
+            held += abs(total / pairs - true) <= match.CI95 * sd / math.sqrt(pairs)
+        assert 0.89 < held / 4000 < 0.945, (true, held / 4000)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        match.report([5, 65, 260, 165, 5], 0, 10, 2000)
+    assert "STOPPED EARLY after 500 of 2000 pairs" in out.getvalue() and "holds the true value 90 to 94 times in 100, not 95" in out.getvalue()
 
 
 if __name__ == "__main__":

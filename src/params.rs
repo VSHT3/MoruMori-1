@@ -500,6 +500,10 @@ params! {
     known_depth = 3, 2, 64;
     known_lack = 4, 0, 20;
     known_price = 20, 0, 1000;
+    // A null move that cut when it was last tested here, up to two plies shallower, cuts
+    // without a new test: of 3,435 such nodes at 1,000,000 nodes a move 8 answers became worse
+    // and 3 better, judged four plies deeper.
+    f_y6_known_pass = 0, 0, 1;
 
     // ----- Rules of our records that were only read in short searches, or hardly -----
     // The margin by which the other moves have to fall short of the hash move stops growing at

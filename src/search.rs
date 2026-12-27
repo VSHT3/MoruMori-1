@@ -578,6 +578,12 @@ pub struct Worker {
     borrowed: u64,
     /// The depth that the last search of this game reached.
     slept: i32,
+    /// How deep the hash table knew the root before the search began.
+    known: i32,
+    /// When the first deep iteration has had enough, in milliseconds and in
+    /// nodes, while it runs; and whether it was given up.
+    alarm: Option<(u64, u64)>,
+    overslept: bool,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1327,6 +1333,9 @@ impl Worker {
             check_spent: false,
             borrowed: 0,
             slept: 0,
+            known: 0,
+            alarm: None,
+            overslept: false,
         }
     }
 
@@ -1498,6 +1507,11 @@ impl Worker {
         {
             self.sh.stop.store(true, Relaxed);
             self.stopped = true;
+        } else if let Some((ms, nodes)) = self.alarm
+            && (self.spent_ms() >= ms || self.sh.total_nodes() >= nodes)
+        {
+            // Only this iteration ends, and the helpers go on.
+            (self.stopped, self.overslept) = (true, true);
         }
     }
 
@@ -3092,6 +3106,29 @@ impl Worker {
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
+        // Depth 1 writes over it. (The helpers were told how deep it is.)
+        let before = self.probe(pos, 0);
+        if main {
+            self.known = before.map_or(0, |e| e.depth);
+        }
+        // Where the search goes on after depth 1. The early iterations would write
+        // over what the table still knows from the last search of this game, so
+        // they are left out: it begins five below the depth that one reached, but
+        // no deeper than the table knows the root: so far it has been searched
+        // before, in a part of the time. After a search that ran to depth 100 in a
+        // dead draw, or one of another position, that is not far or not at all.
+        let mut wake = (self.slept - 5).min(self.known);
+        // The first deep iteration must not cost the search its time: at half of
+        // what is planned, or a quarter of what there is, it is given up.
+        let enough = ((soft_ms / 2).min(self.hard_ms / 4), self.node_limit / 4);
+        // A search that nobody ends but the user shows all its iterations, and the
+        // data generation counts them. Where the time is so short that the alarm
+        // could come too late, there is little to leave out.
+        let ends = self.hard_ms != u64::MAX || self.node_limit != u64::MAX;
+        let main_may = ends && enough.0 >= 10 && enough.1 >= 4 * CHECK_NODES;
+        if self.slept < 12 || !self.bound_will_do || !self.barred.is_empty() || main && !main_may {
+            wake = 0;
+        }
         // The depth is the first after those that were left out.
         let mut woken = false;
         let mut depth = 0;
@@ -3103,6 +3140,15 @@ impl Worker {
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
             result.best = self.root_best;
+            self.alarm = None;
+            if std::mem::take(&mut self.overslept) && !self.sh.stop.load(Relaxed) {
+                // Then all iterations have their turn after all.
+                self.stopped = false;
+                self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+                self.null_floor = 0;
+                (depth, wake, woken) = (1, 0, false);
+                continue;
+            }
             if self.stopped {
                 // Then its line is the last one reported, so that the move
                 // played and the score a GUI adjudicates on belong together.
@@ -3187,9 +3233,6 @@ impl Worker {
                 }
                 if let Some(s) = limits.settle {
                     let k = s.iterations.min(15) as usize;
-                    if woken {
-                        recent.fill(score);
-                    }
                     recent[depth as usize & 15] = score;
                     if self.nodes >= s.min_nodes && self.settled >= k as i32 {
                         let window = (depth as usize - k..=depth as usize).map(|d| recent[d & 15]);
@@ -3200,12 +3243,19 @@ impl Worker {
                     }
                 }
             }
-            // The early iterations would write over what the table still knows from
-            // the last search of this game. So after the first, which finds a move
-            // in any case, they begin five below the depth that one reached.
-            woken = depth == 1 && self.slept >= 12;
+            woken = depth == 1 && wake.min(max_depth) > 2;
             if woken {
-                depth = (self.slept - 6).min(max_depth - 1).max(1);
+                depth = wake.min(max_depth) - 1;
+                if main {
+                    self.alarm = Some(enough);
+                    // Depth 1 says too little for its move to do as an answer.
+                    self.target_ms = f64::MAX;
+                    // If the search ends in it all the same, the move stands that was
+                    // best when the root was searched before.
+                    if let Some(e) = before && legal.as_slice().contains(&e.mv) {
+                        result.best = e.mv;
+                    }
+                }
             }
         }
         self.slept = result.depth;
@@ -3307,9 +3357,11 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
         n.store(0, Relaxed);
     }
     let (main, helpers) = workers.split_first_mut().unwrap();
+    let known = main.probe(pos, 0).map_or(0, |e| e.depth);
     sh.crew.settle(0);
     for h in helpers.iter_mut() {
         h.keys.clone_from(&main.keys);
+        h.known = known;
     }
     let sh = &sh;
     let result = std::thread::scope(|scope| {
@@ -4138,6 +4190,33 @@ mod slow_tests {
             w.sh.tt.store(pos.table_key(), Move::NONE, 900, 500, 20, BOUND_EXACT, true, 1);
             assert_eq!(w.search(&pos, 0, 1, 3, 1, false), worth, "counter at {counter}");
         }
+    }
+
+    /// A last search that ran very deep says nothing about the next position, and
+    /// neither does an entry of the table that is deeper than there is time for:
+    /// iterations after the first end all the same.
+    #[test]
+    fn a_search_that_begins_deep_wakes_in_time() {
+        crate::tests::init();
+        let test = || {
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            let pos = Position::from_fen("r1bq1rk1/pp2bppp/2n1pn2/3p4/3P1B2/2NBPN2/PP3PPP/R2Q1RK1 w - - 0 10").unwrap();
+            for known in [0, 8, 100] {
+                w.clear();
+                w.sh.tt.clear();
+                w.sh.tt.new_search();
+                w.sh.stop.store(false, Relaxed);
+                if known > 0 {
+                    let mv = pos.legal_moves().as_slice()[0];
+                    w.sh.tt.store(pos.table_key(), mv, 0, NO_SCORE, known, BOUND_UPPER, false, 0);
+                }
+                w.slept = 105;
+                let r = w.iterate(&pos, &Limits { nodes: Some(40_000), silent: true, ..Limits::default() });
+                assert!((5..40).contains(&r.depth) && r.nodes < 42_000, "known to {known}: {} in {}", r.depth, r.nodes);
+                assert_eq!((w.slept, w.alarm, w.overslept), (r.depth, None, false));
+            }
+        };
+        std::thread::Builder::new().stack_size(32 << 20).spawn(test).unwrap().join().unwrap();
     }
 
     /// Whoever knows a mate still finds the faster one: the mate in one, two

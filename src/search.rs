@@ -14,6 +14,8 @@
 //! first look goes, and how deep a second look goes. The hash move is
 //! measured directly against all other moves instead (`singular`).
 
+#[path = "deep.rs"]
+pub mod deep;
 use crate::attacks::{
     between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks,
 };
@@ -1999,7 +2001,7 @@ impl Worker {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    fn search_in(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -2085,6 +2087,7 @@ impl Worker {
                     let rows = self.cont_rows(ply - 1);
                     self.learn_cont(pt, &rows, -malus);
                 }
+                deep::exit(ply, 1);
                 return e.score;
             }
         }
@@ -2215,6 +2218,7 @@ impl Worker {
                             && beats(most.min(0))
                             && beats(rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32))
                 {
+                    deep::exit(ply, 2);
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
             }
@@ -2265,6 +2269,7 @@ impl Worker {
                     // "move" that spoils nothing. There a move has to beat
                     // beta too, at a share of the depth. If none does, the
                     // node goes on as if passing had failed.
+                    deep::exit(ply, 3);
                     // (Nodes below ask for themselves, so nothing has to be
                     // forbidden there or put back.)
                     if f_null_check() != 0 && Self::squeezed(pos) {
@@ -2341,6 +2346,7 @@ impl Worker {
                         return 0;
                     }
                     if score >= bar {
+                        deep::exit(ply, 4);
                         self.keys.pop();
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, self.honest(d + 1, owed), BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
@@ -2389,6 +2395,7 @@ impl Worker {
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
+                deep::exit(ply, 5);
                 return beta + (score - beta) * se_multi() / 100;
             } else if e.score >= beta {
                 extension = -se_neg_beta();
@@ -2403,6 +2410,8 @@ impl Worker {
             }
         }
 
+        deep::exit(ply, 6);
+        deep::real(ply, depth);
         // ----- The facts of the node, as effort spared to each of its moves -----
         let mut node = 0;
         node += eff_cut() * cut_node as i32;
@@ -2665,6 +2674,7 @@ impl Worker {
             if depth >= 2 && seen > 1 + root as usize {
                 // The evaluation after the move, if it was asked for.
                 let mut stands = -INF;
+                let mut known: Option<TTEntry> = None;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
@@ -2674,6 +2684,7 @@ impl Worker {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }
+                    known = child;
                     if let Some(e) = child {
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
                             spared -= eff_child_good();
@@ -2724,6 +2735,7 @@ impl Worker {
                 {
                     spared += eff_back();
                 }
+                let raw_spared = spared;
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {
@@ -2737,6 +2749,51 @@ impl Worker {
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
+                if deep::on() && quiet && depth >= 6 && !testing && !self.stopped {
+                    let case = deep::Case { pos, next: &next, mv, ply, alpha, depth, full: new_depth, d, score, cut_node, nodes: self.nodes - nodes_before };
+                    if score <= alpha && d < new_depth && depth >= 8 {
+                        let pt64 = pos.piece_on(mv.from()) * 64 + mv.to();
+                        let dark = |x: i32| if in_check { 3000 } else { x.clamp(-3000, 3000) };
+                        let k = known.unwrap_or(TTEntry { mv: Move::NONE, eval: 0, pv: false, lent: false, depth: d - 9, bound: 0, score: 0 });
+                        let far = |x: i32| x.clamp(-3000, 3000);
+                        let two = self.stack[s - 2];
+                        macro_rules! facts {
+                            ($($n:ident: $e:expr),* $(,)?) => { self.again(&case, concat!($(stringify!($n), " "),*), &[$(($e) as i32),*]) };
+                        }
+                        let said = facts! {
+                            depth: depth, full: new_depth, d: d, short: new_depth * PLY - look, raw: raw_spared,
+                            seen: seen, tried: tried, count: count, few: few, n_quiets: n_quiets, hist: hist,
+                            h_main: hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)),
+                            h_pawn: hist_entry(&self.hist.pawn, at.pawns + pt64),
+                            h_one: hist_entry(&self.hist.cont, at.rows[0] + pt64),
+                            h_two: hist_entry(&self.hist.cont, at.rows[1] + pt64),
+                            h_four: hist_entry(&self.hist.cont, at.rows[2] + pt64),
+                            cut: cut_node, pv: pv_node, former: former_pv, root: root, check: in_check, gives: next.in_check(),
+                            improving: improving, trend: dark(trend), swing: dark(swing), doubt: doubt,
+                            se: dark(static_eval - alpha), ev: dark(eval - alpha), best: far(best_score - alpha), s: far(score - alpha),
+                            stands: if stands == -INF { 3000 } else { far(stands - alpha) },
+                            k_d: k.depth - d, k_b: k.bound, k_s: if k.bound == 0 { 3000 } else { far(-k.score - alpha) },
+                            tt: if tt_move.is_none() { 0 } else { 1 + tt_move.is_noisy() as i32 },
+                            e_d: entry.map_or(-30, |e| e.depth - depth), e_b: entry.map_or(0, |e| e.bound),
+                            e_s: entry.map_or(3000, |e| if e.bound == 0 { 3000 } else { far(e.score - alpha) }),
+                            test: test_hash, gap: gap, ext: extension, cutoffs: self.stack[s + 1].cutoffs,
+                            own_cutoffs: self.stack[s].cutoffs,
+                            p_num: previous.number, p_spared: previous.spared, p_noisy: previous.mv.is_noisy(), p_none: previous.mv.is_none(),
+                            pp_num: two.number, pp_spared: two.spared,
+                            ply: ply, rd: self.root_depth, men: pos.occ().count_ones(), half: pos.halfmove, pt: pt,
+                            stake: at.danger.stake(pt, mv.from(), mv.to()), dearer: at.danger.attacks_dearer(pt, mv.to()),
+                            hung: at.danger.threatened.count_ones(), plan: self.plan[pos.stm][mv.from()] >> mv.to() & 1,
+                            back: mv.from() == two.mv.to() && mv.to() == two.mv.from() && !two.mv.is_none(),
+                            threat: !threat.is_none(), meets: !threat.is_none() && meets(pos, mv, threat),
+                            raised: raised, left: if picker.stage == ST_QUIET { picker.end - picker.cur } else { 0 }, bad: picker.bad_end,
+                            noisies: n_noisies, extended: above,
+                        };
+                        if let Some(v) = said {
+                            score = v;
+                        }
+                    }
+                    self.note(&case);
+                }
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
@@ -2785,6 +2842,9 @@ impl Worker {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
             }
 
+            if seen == 1 {
+                deep::first(ply, self.nodes - nodes_before);
+            }
             if score > best_score {
                 best_score = score;
                 if score > alpha {
@@ -3106,6 +3166,7 @@ impl Worker {
         for depth in 1..=max_depth {
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
+            deep::guess(result.score);
             let score = self.aspire(pos, depth, result.score, result.best);
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
@@ -3212,6 +3273,7 @@ impl Worker {
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }
+        deep::finish(&result);
         result
     }
 

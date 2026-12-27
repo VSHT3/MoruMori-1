@@ -1,0 +1,594 @@
+//! Measurement only, never to be merged: late quiets whose short look failed are
+//! looked at again in copies of the process, so that the search itself goes on as it was.
+use super::*;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+unsafe extern "C" {
+    fn fork() -> i32;
+    fn pipe(fds: *mut i32) -> i32;
+    fn read(fd: i32, buf: *mut u8, n: usize) -> isize;
+    fn write(fd: i32, buf: *const u8, n: usize) -> isize;
+    fn close(fd: i32) -> i32;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    fn _exit(code: i32) -> !;
+}
+
+/// A look at a move here, before this one: search, iteration, depth, score, alpha, nodes, passed.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    gen_: u32,
+    iter: i32,
+    d: i32,
+    score: i32,
+    alpha: i32,
+    passed: bool,
+}
+#[derive(Clone, Copy, Default)]
+struct MoveRec {
+    n: i32,
+    last: [Look; 2],
+}
+/// What this position answered before.
+#[derive(Clone, Copy, Default)]
+struct NodeRec {
+    gen_: u32,
+    iter: i32,
+    visits: i32,
+    iters: i32,
+    first: i32,
+    high: bool,
+    score: i32,
+    alpha: i32,
+    turns: i32,
+    refuters: [Move; 4],
+}
+#[derive(Clone, Copy)]
+struct P {
+    pv: bool,
+    cut: bool,
+    start: u64,
+    first: u64,
+    exit: u8,
+    real: i32,
+    rec: NodeRec,
+    sib: i32,
+    sib_best: i32,
+    sib_nodes: u64,
+    replies: [Move; 24],
+}
+const NO_P: P = P {
+    pv: false,
+    cut: false,
+    start: 0,
+    first: 0,
+    exit: 0,
+    real: 0,
+    rec: NodeRec { gen_: 0, iter: 0, visits: 0, iters: 0, first: 0, high: false, score: 0, alpha: 0, turns: 0, refuters: [Move::NONE; 4] },
+    sib: 0,
+    sib_best: -INF,
+    sib_nodes: 0,
+    replies: [Move::NONE; 24],
+};
+struct Open {
+    ply: usize,
+    id: u64,
+    alpha: i32,
+}
+pub struct Lab {
+    on: bool,
+    /// The pipe of a copy that goes on to the end of its search, or -1.
+    copy: i32,
+    seed: u64,
+    rate: [u64; 3],
+    control: u64,
+    others: u64,
+    cap: u64,
+    gen_: u32,
+    id: u64,
+    guess: i32,
+    moves: HashMap<u64, MoveRec>,
+    nodes: HashMap<u64, NodeRec>,
+    p: [P; MAX_PLY + 8],
+    open: Vec<Open>,
+    text: String,
+    names: &'static str,
+    head: bool,
+    where_: String,
+    events: [u64; 3],
+    root_moves: Vec<Move>,
+}
+static mut LAB: Option<Box<Lab>> = None;
+static mut ON: bool = false;
+fn lab() -> &'static mut Lab {
+    unsafe { (*(&raw mut LAB)).as_mut().unwrap() }
+}
+#[inline(always)]
+pub fn on() -> bool {
+    unsafe { ON }
+}
+#[inline(always)]
+pub fn exit(ply: usize, k: u8) {
+    if on() {
+        lab().p[ply].exit = k;
+    }
+}
+#[inline(always)]
+pub fn real(ply: usize, depth: i32) {
+    if on() {
+        lab().p[ply].real = depth;
+    }
+}
+pub fn guess(score: i32) {
+    if on() {
+        lab().guess = score;
+    }
+}
+pub fn first(ply: usize, nodes: u64) {
+    if on() {
+        lab().p[ply].first = nodes;
+    }
+}
+fn draw(one_in: u64) -> bool {
+    let l = lab();
+    l.seed ^= l.seed << 13;
+    l.seed ^= l.seed >> 7;
+    l.seed ^= l.seed << 17;
+    one_in > 0 && (l.seed >> 20) % one_in == 0
+}
+fn tell(fd: i32, v: &[i64]) -> ! {
+    let b: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+    unsafe {
+        write(fd, b.as_ptr(), b.len());
+        _exit(0)
+    }
+}
+/// `Err(pipe)` in the copy, what it told in the original.
+fn split() -> Result<Vec<i64>, i32> {
+    let mut fds = [0i32; 2];
+    unsafe {
+        assert!(pipe(fds.as_mut_ptr()) == 0);
+        let pid = fork();
+        assert!(pid >= 0, "fork");
+        if pid == 0 {
+            close(fds[0]);
+            ON = false;
+            return Err(fds[1]);
+        }
+        close(fds[1]);
+        let mut b = vec![0u8; 1024];
+        let mut have = 0;
+        loop {
+            let n = read(fds[0], b.as_mut_ptr().add(have), 1024 - have);
+            if n <= 0 {
+                break;
+            }
+            have += n as usize;
+        }
+        close(fds[0]);
+        let mut st = 0;
+        waitpid(pid, &mut st, 0);
+        assert!(have > 0 && have % 8 == 0, "a copy died: {st}");
+        Ok(b[..have].chunks(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect())
+    }
+}
+/// The end of a search: a copy that went on says what it would play.
+pub fn finish(r: &SearchResult) {
+    if unsafe { (*(&raw const LAB)).is_some() } && lab().copy >= 0 {
+        tell(lab().copy, &[r.best.0 as i64, r.score as i64, r.depth as i64]);
+    }
+}
+fn far(x: i32) -> i32 {
+    x.clamp(-3000, 3000)
+}
+fn mix(hash: u64, mv: Move) -> u64 {
+    (hash ^ (mv.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).wrapping_mul(0xD6E8_FEB8_6659_FD93)
+}
+
+pub struct Case<'a> {
+    pub pos: &'a Position,
+    pub next: &'a Position,
+    pub mv: Move,
+    pub ply: usize,
+    pub alpha: i32,
+    pub depth: i32,
+    pub full: i32,
+    pub d: i32,
+    pub score: i32,
+    pub cut_node: bool,
+    pub nodes: u64,
+}
+
+impl Worker {
+    pub(super) fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        if !on() || depth <= 0 {
+            return self.search_in(pos, alpha, beta, depth, ply, cut_node);
+        }
+        let s = ply + SS;
+        let inner = !self.stack[s].excluded.is_none() || self.stack[s].must_move;
+        let kept = lab().p[ply];
+        let key = pos.hash;
+        let deep = depth >= 6 && !inner;
+        let rec = if deep { lab().nodes.get(&key).copied().unwrap_or_default() } else { NodeRec::default() };
+        lab().p[ply] = P { pv: beta - alpha > 1, cut: cut_node, start: self.nodes, rec, ..NO_P };
+        let score = self.search_in(pos, alpha, beta, depth, ply, cut_node);
+        let l = lab();
+        while l.open.last().is_some_and(|x| x.ply >= ply) {
+            if inner && l.open.last().unwrap().ply == ply {
+                break;
+            }
+            let x = l.open.pop().unwrap();
+            let _ = writeln!(l.text, "E {} {} {}", x.id, if self.stopped { -9999 } else { far(score - x.alpha) }, self.nodes - l.p[ply].start);
+        }
+        if inner {
+            l.p[ply] = kept;
+            return score;
+        }
+        if deep && !self.stopped {
+            let (g, it) = (l.gen_, self.root_depth);
+            let high = score > alpha;
+            let mut r = rec;
+            if r.gen_ != g {
+                r = NodeRec { gen_: g, iter: 0, visits: 0, iters: 0, first: it, ..r };
+            }
+            r.visits += 1;
+            r.iters += (r.iter != it) as i32;
+            r.iter = it;
+            r.turns += (rec.gen_ != 0 && rec.high != high) as i32;
+            (r.high, r.score, r.alpha) = (high, score, alpha);
+            if high && l.p[ply].exit == 6 {
+                let best = self.probe(pos, ply).map_or(Move::NONE, |e| e.mv);
+                if !best.is_none() && !r.refuters.contains(&best) {
+                    r.refuters.rotate_right(1);
+                    r.refuters[0] = best;
+                }
+            }
+            if l.nodes.len() > 1 << 20 {
+                l.nodes.clear();
+            }
+            l.nodes.insert(key, r);
+        }
+        score
+    }
+
+    /// A short look at a quiet, passed or not, is noted for the next one.
+    pub(super) fn note(&mut self, c: &Case) {
+        let l = lab();
+        if l.moves.len() > 1 << 21 {
+            l.moves.clear();
+        }
+        let r = l.moves.entry(mix(c.pos.hash, c.mv)).or_default();
+        r.n += 1;
+        r.last[1] = r.last[0];
+        r.last[0] = Look { gen_: l.gen_, iter: self.root_depth, d: c.d, score: c.score, alpha: c.alpha, passed: c.score > c.alpha };
+        if c.score <= c.alpha {
+            let reply = self.probe(c.next, c.ply + 1).map_or(Move::NONE, |e| e.mv);
+            let p = &mut l.p[c.ply];
+            p.replies[(p.sib as usize).min(23)] = reply;
+            p.sib += 1;
+            p.sib_best = p.sib_best.max(c.score);
+            p.sib_nodes += c.nodes;
+        }
+    }
+
+    /// The case, by lot, looked at again. In a copy that is to go on with the answer: that answer.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn again(&mut self, c: &Case, names: &'static str, facts: &[i32]) -> Option<i32> {
+        let l = lab();
+        let band = if c.depth >= 13 { 2 } else { (c.depth >= 10) as usize };
+        l.events[band] += 1;
+        if !draw(l.rate[band]) {
+            return None;
+        }
+        l.names = names;
+        l.id += 1;
+        let id = l.id;
+        let s = c.ply + SS;
+        let mut out = format!("S {id} {}", l.rate[band]);
+        for f in facts {
+            let _ = write!(out, " {f}");
+        }
+        // ----- What only the counter's own tables know -----
+        let p = &l.p[c.ply];
+        let after = self.probe(c.next, c.ply + 1);
+        let reply = after.map_or(Move::NONE, |e| e.mv);
+        let child = &l.p[c.ply + 1];
+        let g = l.gen_;
+        let age = |gen_: u32, iter: i32| if gen_ == g { self.root_depth - iter } else { 100 * (g - gen_).min(9) as i32 };
+        let m = l.moves.get(&mix(c.pos.hash, c.mv)).copied().unwrap_or_default();
+        let look = |k: Look| {
+            if k.gen_ == 0 { [-1, 0, 0, 0, 0] } else { [age(k.gen_, k.iter), k.d, far(k.score - c.alpha), far(k.alpha - c.alpha), k.passed as i32] }
+        };
+        let (m0, m1) = (look(m.last[0]), look(m.last[1]));
+        let r = &p.rec;
+        let own = if c.ply % 2 == 0 { l.guess } else { -l.guess };
+        let to_pv = (0..=c.ply).rev().position(|k| l.p[k].pv).unwrap_or(99) as i32;
+        let (mut late_opp, mut late_own, mut sum_spared, mut most_opp, mut most_own) = (0, 0, 0, 0, 0);
+        for k in 0..c.ply {
+            let x = &self.stack[k + SS];
+            sum_spared += x.spared;
+            if (c.ply - k) % 2 == 1 {
+                late_opp += (x.number > 1) as i32;
+                most_opp = most_opp.max(x.number);
+            } else {
+                late_own += (x.number > 1) as i32;
+                most_own = most_own.max(x.number);
+            }
+        }
+        let same = p.replies[..(p.sib as usize).min(24)].iter().filter(|&&x| x == reply && !x.is_none()).count() as i32;
+        let more: Vec<(&str, i32)> = vec![
+            ("a_d", after.map_or(-9, |e| e.depth - c.d)),
+            ("a_b", after.map_or(0, |e| e.bound as i32)),
+            ("a_s", after.map_or(3000, |e| far(-e.score - c.alpha))),
+            ("rep", if reply.is_none() { 0 } else { 1 + reply.is_noisy() as i32 }),
+            ("rep_takes", (!reply.is_none() && reply.to() == c.mv.to()) as i32),
+            ("rep_same", same),
+            ("c_exit", child.exit as i32),
+            ("c_real", child.real - c.d),
+            ("c_num", self.stack[s + 1].number),
+            ("n_look", c.nodes.min(1 << 30) as i32),
+            ("n_node", (self.nodes - p.start).min(1 << 30) as i32),
+            ("n_first", p.first.min(1 << 30) as i32),
+            ("sib", p.sib),
+            ("sib_best", if p.sib == 0 { -3000 } else { far(p.sib_best - c.alpha) }),
+            ("sib_nodes", p.sib_nodes.min(1 << 30) as i32),
+            ("nr_age", if r.gen_ == 0 { -1 } else { age(r.gen_, r.iter) }),
+            ("nr_visits", if r.gen_ == g { r.visits } else { 0 }),
+            ("nr_iters", if r.gen_ == g { r.iters } else { 0 }),
+            ("nr_since", if r.gen_ == g { self.root_depth - r.first } else { -1 }),
+            ("nr_high", if r.gen_ == 0 { -1 } else { r.high as i32 }),
+            ("nr_s", if r.gen_ == 0 { 0 } else { far(r.score - c.alpha) }),
+            ("nr_a", if r.gen_ == 0 { 0 } else { far(r.alpha - c.alpha) }),
+            ("nr_turns", r.turns),
+            ("nr_ref", r.refuters.iter().position(|&x| x == c.mv).map_or(-1, |i| i as i32)),
+            ("nr_refs", r.refuters.iter().filter(|x| !x.is_none()).count() as i32),
+            ("mr_n", m.n),
+            ("m0_age", m0[0]),
+            ("m0_d", m0[1]),
+            ("m0_s", m0[2]),
+            ("m0_a", m0[3]),
+            ("m0_p", m0[4]),
+            ("m1_age", m1[0]),
+            ("m1_d", m1[1]),
+            ("m1_s", m1[2]),
+            ("m1_a", m1[3]),
+            ("m1_p", m1[4]),
+            ("bar", far(c.alpha - own)),
+            ("to_pv", to_pv),
+            ("late_opp", late_opp),
+            ("late_own", late_own),
+            ("most_opp", most_opp),
+            ("most_own", most_own),
+            ("sum_spared", sum_spared),
+            ("rootnum", self.stack[SS].number),
+            ("root_same", (c.ply > 0 && self.stack[SS].mv == self.root_best) as i32),
+            ("settled", self.settled),
+            ("spent", (self.nodes * 1000 / self.node_limit.max(1)) as i32),
+        ];
+        for (_, x) in &more {
+            let _ = write!(out, " {x}");
+        }
+        if !l.head {
+            l.head = true;
+            let _ = write!(l.text, "H {names}");
+            for (n, _) in &more {
+                let _ = write!(l.text, "{n} ");
+            }
+            l.text.push('\n');
+        }
+        // ----- The looks, each in a copy of its own -----
+        let from = self.nodes;
+        let (cap, sign) = (l.cap, if c.cut_node { 1 } else { 0 });
+        let look = |w: &mut Worker, depth: i32| -w.search_in(c.next, -c.alpha - 1, -c.alpha, depth, c.ply + 1, sign == 0);
+        let full = match split() {
+            Err(fd) => {
+                self.node_limit = from + cap;
+                let v = look(self, c.full);
+                tell(fd, &[far(v - c.alpha) as i64, (self.nodes - from) as i64, self.stopped as i64]);
+            }
+            Ok(x) => x,
+        };
+        let found = full[2] == 0 && full[0] > 0;
+        let _ = write!(out, " | {} {} {}", full[0], full[1], full[2]);
+        // Four plies deeper: whether it is true.
+        out += " |";
+        if found && (band > 0 || draw(3)) {
+            match split() {
+                Err(fd) => {
+                    self.node_limit = from + 10 * cap;
+                    let v = look(self, c.full + 4);
+                    tell(fd, &[far(v - c.alpha) as i64, (self.nodes - from) as i64, self.stopped as i64]);
+                }
+                Ok(x) => {
+                    let _ = write!(out, " {} {} {}", x[0], x[1], x[2]);
+                }
+            }
+        }
+        // Step by step instead of at once; and whether another reply than the first refutes too.
+        out += " |";
+        let extra = found && (band > 0 || draw(3)) || !found && draw(l.others);
+        if extra {
+            match split() {
+                Err(fd) => {
+                    self.node_limit = from + cap;
+                    let mut v = Vec::new();
+                    for d in c.d + 1..=c.full {
+                        let x = look(self, d);
+                        if self.stopped {
+                            break;
+                        }
+                        v.extend([far(x - c.alpha) as i64, (self.nodes - from) as i64]);
+                        if x > c.alpha {
+                            break;
+                        }
+                    }
+                    if v.is_empty() {
+                        v.extend([-3000, cap as i64]);
+                    }
+                    tell(fd, &v);
+                }
+                Ok(x) => {
+                    for x in x {
+                        let _ = write!(out, " {x}");
+                    }
+                }
+            }
+        }
+        out += " |";
+        if extra && !reply.is_none() {
+            match split() {
+                Err(fd) => {
+                    self.node_limit = from + cap;
+                    let t = s + 1;
+                    let ply = c.ply + 1;
+                    self.stack[t].static_eval = if c.next.in_check() {
+                        NO_SCORE
+                    } else {
+                        let raw = self.evaluate(c.next, ply);
+                        self.adjusted(c.next, raw, self.correction(c.next, ply))
+                    };
+                    self.stack[t].former_pv = after.is_some_and(|e| e.pv);
+                    self.stack[t].excluded = reply;
+                    let v = look(self, ((c.full - 1) / 2).max(1));
+                    tell(fd, &[far(v - c.alpha) as i64, (self.nodes - from) as i64]);
+                }
+                Ok(x) => {
+                    let _ = write!(out, " {} {}", x[0], x[1]);
+                }
+            }
+        }
+        // The answer used, and the search goes on to its last node.
+        out += " |";
+        if l.control > 0 && band > 0 && (found || draw(l.control)) {
+            match split() {
+                Err(fd) => {
+                    lab().copy = fd;
+                    let v = look(self, c.full);
+                    return Some(v);
+                }
+                Ok(x) => {
+                    let mv = Move(x[0] as _);
+                    let _ = write!(out, " {} {} {}", mv.to_uci(), x[1], x[2]);
+                    if !l.root_moves.contains(&mv) {
+                        l.root_moves.push(mv);
+                    }
+                }
+            }
+        }
+        l.text += &out;
+        l.text.push('\n');
+        l.open.push(Open { ply: c.ply, id, alpha: c.alpha });
+        None
+    }
+}
+
+/// deep FILE FROM TO STEP NODES HASH WARM RATES CONTROL OTHERS JUDGE
+/// FILE: a name and the boards of one side in a row, tab apart. RATES: one case in so many at 8-9, 10-12, 13+ plies.
+/// CONTROL: one empty look in so many goes on to the root (0: none). OTHERS: one empty look in so many gets the other looks.
+/// JUDGE: 0 none, else the board's judge has so many times the nodes.
+pub fn run(a: &[String]) {
+    use crate::uci::Engine;
+    let n = |i: usize| a[i].parse::<u64>().unwrap();
+    let text = std::fs::read_to_string(&a[0]).unwrap();
+    let rates: Vec<u64> = a[7].split(',').map(|x| x.parse().unwrap()).collect();
+    let (nodes, warm, judge) = (n(4), n(6) as usize, n(10));
+    unsafe {
+        LAB = Some(Box::new(Lab {
+            on: false,
+            copy: -1,
+            seed: 0x9E37_79B9_7F4A_7C15 ^ n(1).wrapping_mul(0xD6E8_FEB8_6659_FD93),
+            rate: [rates[0], rates[1], rates[2]],
+            control: n(8),
+            others: n(9),
+            cap: 4 * nodes,
+            gen_: 0,
+            id: 0,
+            guess: 0,
+            moves: HashMap::new(),
+            nodes: HashMap::new(),
+            p: [NO_P; MAX_PLY + 8],
+            open: Vec::new(),
+            text: String::new(),
+            names: "",
+            head: false,
+            where_: String::new(),
+            events: [0; 3],
+            root_moves: Vec::new(),
+        }));
+    }
+    let _ = lab().on;
+    let mut engine = Engine::new(n(5) as usize, 1);
+    for line in text.lines().skip(n(1) as usize).take((n(2) - n(1)) as usize).step_by(n(3) as usize) {
+        let mut parts = line.split('\t');
+        let id = parts.next().unwrap();
+        engine.new_game();
+        let l = lab();
+        l.moves.clear();
+        l.nodes.clear();
+        for (k, fen) in parts.enumerate() {
+            engine.set_position(fen, &[]).unwrap();
+            l.gen_ += 1;
+            l.id = (l.gen_ as u64) * 1_000_000;
+            l.events = [0; 3];
+            l.root_moves.clear();
+            // The tables of the counter are carried through the warm searches too.
+            let rate = l.rate;
+            if k < warm {
+                l.rate = [0; 3];
+            }
+            l.guess = 0;
+            unsafe { ON = true };
+            let r = engine.go_sync(Limits { nodes: Some(nodes), silent: true, ..Limits::default() });
+            unsafe { ON = false };
+            l.rate = rate;
+            l.open.clear();
+            if k < warm {
+                l.text.clear();
+                l.head = false;
+                continue;
+            }
+            print!("G {id} {k} {} {} {} {} {} {} {}\n{}", l.gen_, r.best.to_uci(), r.score, r.depth, l.events[0], l.events[1], l.events[2], l.text);
+            l.text.clear();
+            if judge > 0 {
+                let go = |engine: &mut Engine, after: Option<Move>, nodes: u64| -> Vec<i64> {
+                    match split() {
+                        Err(fd) => {
+                            let m = after.map(|m| m.to_uci());
+                            engine.set_position(fen, &m.iter().map(|x| x.as_str()).collect::<Vec<_>>()).unwrap();
+                            let mut pos = Position::from_fen(fen).unwrap();
+                            if let Some(m) = after {
+                                pos.make(m);
+                            }
+                            if pos.legal_moves().len == 0 {
+                                tell(fd, &[0, if pos.in_check() { -30000 } else { 0 }, 0]);
+                            }
+                            let r = engine.go_sync(Limits { nodes: Some(nodes), silent: true, ..Limits::default() });
+                            tell(fd, &[r.best.0 as i64, r.score as i64, r.depth as i64]);
+                        }
+                        Ok(x) => x,
+                    }
+                };
+                let b = go(&mut engine, None, judge * nodes);
+                let best = Move(b[0] as _);
+                let mut moves = vec![r.best];
+                for m in l.root_moves.iter().copied().chain([best]) {
+                    if !moves.contains(&m) {
+                        moves.push(m);
+                    }
+                }
+                print!("J {} {} {}", best.to_uci(), b[1], b[2]);
+                if moves.len() > 1 {
+                    for m in moves {
+                        let v = go(&mut engine, Some(m), judge * nodes / 2);
+                        print!(" {} {} {}", m.to_uci(), -v[1], v[2]);
+                    }
+                }
+                println!();
+            }
+            use std::io::Write;
+            std::io::stdout().flush().unwrap();
+        }
+    }
+    println!("done");
+}

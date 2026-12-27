@@ -798,8 +798,15 @@ fn cut_half_record(path: &str, data: &std::fs::File) {
     let half = length % RECORD_SIZE as u64;
     if half > 0 {
         println!("datagen: {path} ends in the middle of a record, {half} bytes cut off");
-        data.set_len(length - half).expect("cannot shorten the data file");
+        shorten(path, length - half);
     }
+}
+
+/// Cuts a file to its first `length` bytes, through a handle of its own:
+/// Windows lets none that was opened to append do so.
+fn shorten(path: &str, length: u64) {
+    let file = OpenOptions::new().write(true).open(path);
+    file.and_then(|f| f.set_len(length)).unwrap_or_else(|e| panic!("cannot shorten {path}: {e}"));
 }
 
 /// Opens `<file>.moves` with exactly one entry per record already in
@@ -829,8 +836,8 @@ fn open_moves(path: &str, data: &std::fs::File) -> std::fs::File {
     }
     if length(data) != shared * RECORD_SIZE as u64 || length(&moves) != shared * 2 {
         println!("datagen: {path} and {moves_path} cut back to the {shared} records they share");
-        data.set_len(shared * RECORD_SIZE as u64).expect("cannot shorten the data file");
-        moves.set_len(shared * 2).expect("cannot shorten the moves file");
+        shorten(path, shared * RECORD_SIZE as u64);
+        shorten(&moves_path, shared * 2);
     }
     moves
 }

@@ -487,6 +487,11 @@ params! {
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
+    lab_ghost = 0, 0, 1;
+    lab_count = 0, 0, 1;
+    lab_ask = 0, 0, 2;
+    lab_lean = 0, 0, 1;
+    lab_fits = 0, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
 }

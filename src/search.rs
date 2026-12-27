@@ -962,6 +962,7 @@ struct Picker {
     tt: Move,
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
+    fits: bool,
     skip_quiets: bool,
     /// Our pieces that something cheaper attacks, and all their attackers.
     alarm: u64,
@@ -989,6 +990,7 @@ impl Picker {
             stage: ST_HASH,
             tt,
             noisy_only,
+            fits: false,
             skip_quiets: false,
             alarm: 0,
             taken: 0,
@@ -1311,7 +1313,7 @@ impl Picker {
             match self.stage {
                 ST_HASH => {
                     self.stage = ST_GEN_NOISY;
-                    if pos.is_pseudo_legal(self.tt) {
+                    if self.fits || pos.is_pseudo_legal(self.tt) {
                         return Some(self.tt);
                     }
                     self.tt = Move::NONE;
@@ -1440,6 +1442,13 @@ impl Worker {
     /// evaluation; a lone king that can be mated has a rule of its own.
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
+        crate::lab::enter(12);
+        let v = self.evaluate_in(pos, ply);
+        crate::lab::leave();
+        v
+    }
+    #[inline(always)]
+    fn evaluate_in(&mut self, pos: &Position, ply: usize) -> i32 {
         if self.lot.left != 0 {
             self.lot.visit(pos, self.keys.len());
         }
@@ -1801,7 +1810,14 @@ impl Worker {
         best
     }
 
-    fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
+    #[inline(always)]
+    fn qsearch(&mut self, pos: &Position, alpha: i32, beta: i32, ply: usize) -> i32 {
+        crate::lab::enter(8);
+        let v = self.qsearch_in(pos, alpha, beta, ply);
+        crate::lab::leave();
+        v
+    }
+    fn qsearch_in(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
@@ -1829,6 +1845,7 @@ impl Worker {
             least = alpha;
         }
 
+        crate::lab::at(9);
         let entry = self.probe(pos, ply);
         let mut tt_move = Move::NONE;
         let mut former_pv = pv_node;
@@ -1850,6 +1867,7 @@ impl Worker {
             }
         }
 
+        crate::lab::at(10);
         let (raw_eval, static_eval);
         let mut doubt = 0;
         let mut best;
@@ -1884,6 +1902,7 @@ impl Worker {
             alpha = alpha.max(best);
         }
 
+        crate::lab::at(11);
         if !in_check && !tt_move.is_noisy() {
             tt_move = Move::NONE;
         }
@@ -2125,8 +2144,68 @@ impl Worker {
         (!drawn).then_some((score, e.depth + 1))
     }
 
+    #[inline(always)]
+    fn asked(&mut self, pos: &Position, mv: Move, key: Option<u64>, beta: i32, depth: i32, ply: usize) -> Option<(i32, i32)> {
+        crate::lab::enter(13);
+        let v =         if lab_lean() != 0 { self.known_lean(pos, mv, key?, beta, depth, ply) } else { self.known(pos, mv, depth, ply) };
+        crate::lab::leave();
+        v
+    }
+
+    /// `known`, less work: the entry has to say enough before anything is asked of the board.
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    #[inline(always)]
+    fn known_lean(&mut self, pos: &Position, mv: Move, key: u64, beta: i32, depth: i32, ply: usize) -> Option<(i32, i32)> {
+        let e = self.sh.tt.probe(key, ply + 1)?;
+        let lack = (depth - 1 - e.depth).max(0);
+        let score = -e.score - lack * known_price();
+        // (Depth 0 is quiescence, which has seen captures alone.)
+        if e.bound & BOUND_UPPER == 0
+            || e.depth == 0
+            || lack > known_lack() * f_v_known_near()
+            || score < beta
+            || e.score.abs() >= MATE_IN_MAX
+            || !pos.is_legal(mv)
+            || self.may_be_drawn(pos, mv, score, ply)
+        {
+            return None;
+        }
+        Some((score, e.depth + 1))
+    }
+
+    /// Whether the position after `mv`, for which the table promises `score`, is a draw on this
+    /// road or has one at hand, or is so near fifty moves that the table does not count.
+    fn may_be_drawn(&mut self, pos: &Position, mv: Move, score: i32, ply: usize) -> bool {
+        let resets = mv.is_capture() || pos.pieces[PAWN] & bit(mv.from()) != 0;
+        let halfmove = if resets { 0 } else { pos.halfmove + 1 };
+        if halfmove >= 90 {
+            return true;
+        }
+        // Nothing repeats so soon after a capture or a move of a pawn, and with so many men there is
+        // enough to mate with: most need not be played for the question.
+        if halfmove < 3 && pos.occ().count_ones() > 4 {
+            return false;
+        }
+        let mut next = *pos;
+        next.make(mv);
+        self.keys.push(pos.hash);
+        let drawn = self.is_draw(&next, ply + 1) || score > self.drawn(ply) && self.can_repeat(&next, ply + 1);
+        self.keys.pop();
+        drawn
+    }
+
+    #[inline(always)]
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        if depth <= 0 {
+            return self.qsearch(pos, alpha, beta, ply);
+        }
+        crate::lab::enter(0);
+        let v = self.search_in(pos, alpha, beta, depth, ply, cut_node);
+        crate::lab::leave();
+        v
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn search_in(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -2181,6 +2260,10 @@ impl Worker {
         let must_move = self.stack[s].must_move;
         let partial = root && !self.barred.is_empty();
         let testing = partial || !excluded.is_none();
+        if testing {
+            crate::lab::testing();
+        }
+        crate::lab::at(1);
         let entry = if testing { None } else { self.probe(pos, ply) };
         let tt_move = if partial { self.first } else { entry.map_or(Move::NONE, |e| e.mv) };
         let previous = self.stack[s - 1];
@@ -2215,6 +2298,19 @@ impl Worker {
                 return e.score;
             }
         }
+
+        crate::lab::at(2);
+        // The key of the position after the hash move: its entry is on the way while the node is weighed.
+        let asks = (f_v_known() | f_v_known_near() | lab_ghost()) != 0 && cut_node && !testing && !must_move && beta.abs() < MATE_IN_MAX;
+        let ask = |w: &Worker| {
+            pos.is_pseudo_legal(tt_move).then(|| {
+                crate::lab::count(0);
+                let key = pos.table_key_after(tt_move);
+                w.sh.tt.prefetch(key);
+                key
+            })
+        };
+        let mut child = if lab_ask() == 1 && asks && depth >= known_depth() { ask(self) } else { None };
 
         // ----- Where the node stands -----
         // `own_eval` is the corrected network, `static_eval` leans from there on
@@ -2312,8 +2408,12 @@ impl Worker {
                 e.depth >= depth - se_known()
                     && (e.bound == BOUND_LOWER || e.bound == BOUND_EXACT)
                     && e.score.abs() < MATE_IN_MAX
-                    && pos.is_pseudo_legal(e.mv)
+                    && (lab_fits() != 0 && child.is_some() || pos.is_pseudo_legal(e.mv))
             });
+
+        if lab_ask() == 2 && asks && depth >= known_depth() {
+            child = ask(self);
+        }
 
         // ----- Leaving early -----
         if !pv_node && !testing && !must_move {
@@ -2346,6 +2446,7 @@ impl Worker {
                 }
             }
         }
+        crate::lab::at(3);
         // The hash move's child may hold the answer already: then the test against the others and
         // the longer look are not made again as long as the last ones hold. (Like idea, for all
         // moves of a node: enhanced transposition cutoffs, common knowledge. The histories learn
@@ -2357,12 +2458,17 @@ impl Worker {
             && !tt_move.is_none()
             && depth >= known_depth()
             && beta.abs() < MATE_IN_MAX
-            && let Some((score, known)) = self.known(pos, tt_move, depth, ply)
+            && let Some((score, known)) = self.asked(pos, tt_move, child.or_else(|| if lab_lean() != 0 { ask(self) } else { None }), beta, depth, ply)
             && score >= beta
         {
             self.sh.tt.store(pos.table_key(), tt_move, score, raw_eval, known.min(depth), BOUND_LOWER, former_pv, ply);
             return score;
         }
+        if lab_ghost() != 0 && asks && depth >= known_depth() {
+            let key = child.or_else(|| if lab_lean() != 0 { ask(self) } else { None });
+            std::hint::black_box(self.asked(pos, tt_move, key, beta, depth, ply).filter(|a| a.0 >= beta));
+        }
+        crate::lab::at(4);
         // What the opponent would do if we passed.
         let mut threat = Move::NONE;
         let mut at = None;
@@ -2453,6 +2559,7 @@ impl Worker {
                 }
             }
 
+            crate::lab::at(5);
             // ProbCut: a capture that beats beta by a margin at reduced depth
             // almost always beats beta at full depth.
             let margin = probcut_margin() - probcut_better() * improving as i32 + probcut_doubt() * (doubt - DOUBT) / 64;
@@ -2514,6 +2621,7 @@ impl Worker {
         }
 
         // ----- The hash move against the others -----
+        crate::lab::at(6);
         let mut extension = 0;
         let mut gap = 0;
         if test_hash {
@@ -2547,6 +2655,7 @@ impl Worker {
             }
         }
 
+        crate::lab::at(7);
         // ----- The facts of the node, as effort spared to each of its moves -----
         let mut node = 0;
         node += eff_cut() * cut_node as i32;
@@ -2584,6 +2693,7 @@ impl Worker {
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
         let mut picker = Picker::new(tt_move, false);
+        picker.fits = lab_fits() != 0 && (child.is_some() || test_hash);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut seen = 0usize;
@@ -3172,6 +3282,7 @@ impl Worker {
     /// Iterative deepening from `pos`. `self.keys` must already hold the
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
+        crate::lab::begin();
         let main = self.id == 0;
         self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;

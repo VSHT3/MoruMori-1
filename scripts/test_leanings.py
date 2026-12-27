@@ -5,7 +5,8 @@
 250, and the engine cuts without a word: `run` and `gha_spsa.py dispatch` have to refuse, the reader has to count it.
 With ENGINE, leanings that share constants search the same tree as the constants `asked` works out.
 And a group that a rider leans on is read right in the state in which the rider ends. And a rule pays or gets the price
-of the order, the speed in the games stands beside it, and no rule without a price is judged. Needs numpy.
+of the order, the speed in the games stands beside it, and no rule without a price or from too few pairs is judged. And
+`gha_spsa.py dispatch` refuses what the player would refuse. Needs numpy.
 """
 import argparse
 import contextlib
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from pathlib import Path
 
 import numpy as np
 
@@ -37,8 +39,11 @@ assert not L.was_cut(row("+++", "---"), names, {})
 three, some = ["lean_futility_deep", "lean_captures"], {"futility_deep": 8, "captures": 8}
 assert [L.was_cut(row(*sides), three, some) for sides in (("+-", "00"), ("++", "00"), ("+0", "0+"))] == [True, True, False]
 
+# This tree as a commit, changes and all: dispatch asks the commit it is to send.
+here = Path(__file__).resolve().parent
+now = subprocess.check_output(["git", "-C", here, "stash", "create"], text=True).strip() or "HEAD"
 for script, line in (("leanings.py", ["run", "--engine", *sys.argv[1:2], "--out", "/dev/null", "--sizes", "1000:1", "--widths", "count=8,count_deep=8"]),
-                     ("gha_spsa.py", ["dispatch", "--name", "none", "--flip", "lean", "--switches", "--widths count=8,count_deep=8"])):
+                     ("gha_spsa.py", ["dispatch", "--dry-run", "--ref", now, "--name", "none", "--flip", "lean", "--tc", "1000:1", "--switches", "--widths count=8,count_deep=8"])):
     if script == "leanings.py" and len(sys.argv) < 2:
         continue
     r = subprocess.run([sys.executable, str(L.Path(L.__file__).with_name(script)), *line], capture_output=True, text=True)
@@ -96,7 +101,7 @@ table = {
 names = ["lean_empty_one", *table]
 
 
-def priced_night(seats, timed=True, pairs=3000):
+def priced_night(seats, timed=True, pairs=5000):
     rng = random.Random(2)
     fits = {}
     for at, size in enumerate((400000, 1600000)):
@@ -120,7 +125,7 @@ def lines(text):
 
 
 text = priced_night({f: row[2] for f, row in table.items()})
-assert "from the ORDER" in text and "from the table" not in text and "2,940 of 3,000, 2,940 of 3,000" in text, text
+assert "from the ORDER" in text and "from the table" not in text and "4,900 of 5,000, 4,900 of 5,000" in text and "Pairs at these sizes: 10,000" in text, text
 speed, worth = lines(text.split("SPEED IN THESE GAMES")[1].split("LONG GAMES")[0]), lines(text.split("RIDERS")[1])
 assert abs(float(speed["empty_one"].split()[1])) < 0.01, speed
 for f, (values, time, seat, read, word) in table.items():
@@ -133,6 +138,10 @@ for f, (values, time, seat, read, word) in table.items():
     else:
         # No chance in the games, so the margin is that of the price alone.
         assert abs(float(worth[f].split()[2]) - read) < 0.01 and f"+/-{0.4 * PERCENT:.1f}" in worth[f], worth[f]
+# One pair short of the number the plan names there is no verdict at all; the numbers stand there still.
+text = priced_night({f: row[2] for f, row in table.items()}, pairs=L.LEAST // 2 - 1)
+for f, line in lines(text.split("RIDERS")[1]).items():
+    assert line.endswith("NO PRICE: neither a pass nor a miss" if table[f][3] is None else "TOO FEW PAIRS: no verdict"), line
 assert "too few pairs noted" in priced_night({f: row[2] for f, row in table.items()}, timed=False)
 # Files from before: the table, and the reader says so; Holm's word.
 text = priced_night({}, timed=False)
@@ -161,7 +170,45 @@ with tempfile.TemporaryDirectory() as where:
     pairs.apply(dict(k=0, opening=1, nodes=1000, kind="mirror", letters=("+", "-")), 1, 1, 0, [])
     assert json.loads(out.getvalue().splitlines()[1])[10] == [6e6, 6, 12e6, 12], out.getvalue()
 
+# An order that a chain would refuse is not sent. Checked against the commit it names, with the player's own eyes.
+rules = L.names_in(subprocess.check_output(["git", "-C", here, "show", f"{now}:src/params.rs"], text=True))
+groups, switches = ([n for n in rules if n.startswith(start)] for start in ("lean_", "f_"))
+seat = f"--seats {switches[0]}=new:+0.8:0.4:count"
+rest = ",".join(switches[1:])
+
+
+def refused(orders, ref=now):
+    done = subprocess.run([sys.executable, here / "gha_spsa.py", "dispatch", "--name", "t", "--ref", ref, "--flip", "lean", "--tc", "400000:2,1600000:1",
+                           "--dry-run", "--switches", orders], capture_output=True, text=True)
+    assert ("nothing is sent: gh workflow run" in done.stdout) == (done.returncode == 0), done
+    return done.stderr if done.returncode else ""
+
+
+bare = ",".join(g.removeprefix("lean_") for g in groups if g != "lean_empty_one")
+for form in (bare, ",".join(g for g in groups if g != "lean_empty_one")):
+    assert refused(f"--out-of-play {form},{rest} {seat}") == "", form
+    order = L.options().parse_args(["run", "--engine", "-", "--out", "-", "--sizes", "1:1", "--out-of-play", f"{form},{rest}", *seat.split()])
+    assert L.checked(rules, order)[0] == ["lean_empty_one", switches[0]], form
+for orders, why in ((f"--out-of-play cuont,{rest} {seat}", "not of this engine: ['cuont']"), (f"--out-of-play f_none,{rest} {seat}", "not of this engine: ['f_none']"),
+                    (f"--out-of-play {bare},empty_one,{rest} {seat}", "no group"), (f"--out-of-play {rest}", "in play and not named"),
+                    (f"--out-of-play {rest} {seat} --seats {switches[0]}=new", "--seats is given twice"),
+                    (f"--out-of-play {rest} {seat} --widths plies=2 --widths plies=3", "--widths is given twice"),
+                    (f"--out-of-play {rest} {seat} --out-of-play count", "--out-of-play is given twice"),
+                    (f"--out-of-play {rest} {seat} --width plies=2", "unrecognized"), (f"--out-of-play {bare},{rest} {seat} --widths plies=2", "--widths: a group in play"),
+                    (f"--out-of-play {rest} {seat} --rivals {switches[0]}:{switches[1]}", "--rivals")):
+    assert why in refused(orders), (orders, refused(orders))
+
+# Nor one whose chains would play with another leanings.py, or whose commit is not here.
+first = subprocess.check_output(["git", "-C", here, "log", "--format=%H", "--diff-filter=A", "--", "scripts/leanings.py"], text=True).split()
+if first:  # not in a shallow clone
+    assert "not the one here" in refused("", first[-1]), refused("", first[-1])
+assert "fetch it first" in refused("", "0" * 40)
+
 if len(sys.argv) > 1:
+    # What dispatch reads in the source is what the player hears from the engine built from it.
+    said = [n for n, o in L.spsa.engine_params(sys.argv[1])[0].items() if n.startswith("lean_") or n.startswith("f_") and list(o.values()) == [0, 0, 1]]
+    assert sorted(said) == sorted(L.names_in((here.parent / "src" / "params.rs").read_text())), said
+
     def nodes(options):
         text = "".join(f"setoption name {k} value {v}\n" for k, v in options.items()) + "position startpos moves e2e4 e7e5 g1f3 b8c6\ngo depth 11\n"
         p = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -183,4 +230,4 @@ if len(sys.argv) > 1:
         plain = {name: L.asked(c, by) for name, c in L.shared().items() if any(g in by for g, *_ in c[3])}
         lean = nodes({f"lean_{g}": v for g, v in by.items()})
         assert lean == nodes(plain) != nodes({}), (by, plain, lean)
-print("no step is cut, a cut one is refused and counted, and a group beside a rider that leans on it is read right with it off and on;\nthe price of the order is charged and credited, the speed in the games warns, and no price means no verdict")
+print("no step is cut, a cut one is refused and counted, and a group beside a rider that leans on it is read right with it off and on;\nthe price of the order is charged and credited, the speed in the games warns, no price or too few pairs mean no verdict;\nand an order that a chain would refuse is not sent")

@@ -57,7 +57,7 @@ What is read, set on 27 December 2026 before the first game:
   speed column right?"). The reader warns where the two differ by more than both margins together.
 - Riders: rules f_* that ride along are read at the same sizes, less their price. The order says what each of them is, and its
   line stands from then on (LINES, set on 27 December 2026 for the match of the 28th): a new rule has to be worth +1.5
-  and to be above its price at each size, a deletion 0.0. In the older files a Holm (5%) over the riders alone
+  and to be above its price at each size, a deletion 0.0. Below LEAST pairs there is no verdict. In the older files a Holm (5%) over the riders alone
   decides. One that passes earns a match of its own; none goes into the set of the groups. Two are read beside groups too
   (RULE_AND_GROUP), from the pairs of costs, coarsely. A rider must not move the mean depth of the late looks: every
   group is read with each rider on for half of the sides, and that would look like a wrong place of the group. One
@@ -153,9 +153,9 @@ def rules_of(names):
     return [(names.index(f), names.index(f"lean_{n}")) for f, n in RULE_AND_GROUP if f in names and f"lean_{n}" in names]
 
 
-def shared():
+def shared(text=None):
     """Every constant of src/params.rs that groups move: (today's value, its bounds, [(group, less, more)])."""
-    text = (Path(__file__).resolve().parents[1] / "src" / "params.rs").read_text()
+    text = text or (Path(__file__).resolve().parents[1] / "src" / "params.rs").read_text()
     out = {}
     for group, constants in re.findall(r'^    \("(\w+)", &\[(.*)\]\),$', text, re.M):
         for name, less, more in re.findall(r'\("(\w+)", (-?\d+), (-?\d+)\)', constants):
@@ -171,11 +171,11 @@ def asked(constant, by):
     return now + int(math.copysign(math.floor(abs(quarters) / 4 + 0.5), quarters))
 
 
-def cuts(widths):
+def cuts(widths, text=None):
     """Where groups together ask a constant past its bounds, which the engine would cut without a word:
     (constant, the leanings, the value asked for, the bound). Every company is tried."""
     out = []
-    for name, constant in shared().items():
+    for name, constant in shared(text).items():
         _, low, high, groups = constant
         for ways in itertools.product((1, 0, -1), repeat=len(groups)):
             by = {g: way * widths.get(g, 4) for (g, *_), way in zip(groups, ways)}
@@ -227,8 +227,8 @@ def is_effort(name):
 
 
 def sizes_of(text):
-    sizes = [tuple(map(int, part.split(":"))) for part in text.split(",")]
-    if any(len(s) != 2 or min(s) < 1 for s in sizes) or len({n for n, _ in sizes}) < len(sizes):
+    sizes = [(int(nodes), int(share)) for nodes, share in re.findall(r"(\d+):(\d+)", text)]
+    if not sizes or ",".join(f"{nodes}:{share}" for nodes, share in sizes) != text or min(map(min, sizes)) < 1 or len(dict(sizes)) < len(sizes):
         sys.exit(f"--sizes: nodes:share,nodes:share, not {text}")
     return sizes
 
@@ -302,9 +302,9 @@ class Pairs(factorial.Pairs):
                 print(f"{self.done} pairs", flush=True)
 
 
-def riders():
-    """The switches of src/params.rs that are off today."""
-    return re.findall(r"^    (f_\w+) = 0, 0, 1;", (Path(__file__).resolve().parents[1] / "src" / "params.rs").read_text(), re.M)
+def names_in(text):
+    """The groups and the switches that are off today, as the engine built from this src/params.rs names them."""
+    return re.findall(r"^    (lean_\w+) = 0, ", text, re.M) + re.findall(r"^    (f_\w+) = 0, 0, 1;", text, re.M)
 
 
 def seats_of(text, riders):
@@ -329,6 +329,39 @@ def told_seat(name, kind, percent=None, margin=0, source=""):
                    f" {abs(elo):.1f} Elo are {'taken off' if elo >= 0 else 'ADDED'}") + (" (a deletion that costs time?)" if kind == "deletion" and percent > 0 else "")
 
 
+def checked(names, a, text=None):
+    """What an order puts in play of an engine with these names: (names, widths, rivals, seats). Ends the program if it does not fit the
+    engine. The player and `gha_spsa.py dispatch` both ask here, so no order is sent that every chain would refuse."""
+    # A group may be named with lean_ or without, as in --widths.
+    out_of_play = {f"lean_{n}" if f"lean_{n}" in names else n for n in a.out_of_play.split(",") if n}
+    if not out_of_play <= set(names):
+        sys.exit(f"--out-of-play: not of this engine: {sorted(out_of_play - set(names))}")
+    names = [n for n in names if n not in out_of_play]
+    widths = {k: int(v) for k, v in (part.split("=") for part in a.widths.split(",") if part)}
+    if not {f"lean_{n}" for n in widths} <= set(names) or not all(1 <= w <= MOST.get(n, 8) for n, w in widths.items()):
+        sys.exit(f"--widths: a group in play and its step in quarters, at most {MOST} or 8, not {a.widths}")
+    if found := cuts(widths, text):
+        sys.exit("--widths: the engine would cut a constant at its bound:\n" + "\n".join(map(told, found)))
+    rivals = [part.split(":") for part in a.rivals.split(",") if part]
+    named = [n for some in rivals for n in some]
+    if not set(named) <= {n for n in names if n.startswith("f_")} or len(set(named)) < len(named) or any(len(some) < 2 for some in rivals):
+        sys.exit(f"--rivals: f_a:f_b,f_c:f_d, rules in play, each once, not {a.rivals}")
+    if not any(n.startswith("lean_") for n in names):
+        sys.exit("no group lean_<name> in play")
+    return names, widths, rivals, seats_of(a.seats, [n for n in names if n.startswith("f_")])
+
+
+class Once(argparse.Action):
+    """An option that may be given once: of two, argparse takes the last without a word."""
+
+    def __call__(self, parser, space, value, option=None):
+        given = vars(space).setdefault("given", [])
+        if self.dest in given:
+            parser.error(f"{option} is given twice")
+        given.append(self.dest)
+        setattr(space, self.dest, value)
+
+
 def play_at(host, cpu, args, point, pgn, config, play=spsa.play):
     """spsa.play at the pair's own number of nodes, with a hash to match."""
     own = argparse.Namespace(**vars(args) | {"nodes": point["nodes"], "hash": max(1, round(point["nodes"] / 6250))})
@@ -338,23 +371,8 @@ def play_at(host, cpu, args, point, pgn, config, play=spsa.play):
 def run(a):
     engine = str(Path(a.engine).resolve())
     options = spsa.engine_params(engine)[0]
-    out_of_play = [n for n in a.out_of_play.split(",") if n]
     names = [n for n, o in options.items() if (n.startswith("lean_") or n.startswith("f_") and list(o.values()) == [0, 0, 1])]
-    if not set(out_of_play) <= set(names):
-        sys.exit(f"--out-of-play: not of this engine: {sorted(set(out_of_play) - set(names))}")
-    names = [n for n in names if n not in out_of_play]
-    widths = {k: int(v) for k, v in (part.split("=") for part in a.widths.split(",") if part)}
-    if not {f"lean_{n}" for n in widths} <= set(names) or not all(1 <= w <= MOST.get(n, 8) for n, w in widths.items()):
-        sys.exit(f"--widths: a group of this engine and its step in quarters, at most {MOST} or 8, not {a.widths}")
-    if found := cuts(widths):
-        sys.exit("--widths: the engine would cut a constant at its bound:\n" + "\n".join(map(told, found)))
-    rivals = [part.split(":") for part in a.rivals.split(",") if part]
-    named = [n for some in rivals for n in some]
-    if not set(named) <= {n for n in names if n.startswith("f_")} or len(set(named)) < len(named) or any(len(some) < 2 for some in rivals):
-        sys.exit(f"--rivals: f_a:f_b,f_c:f_d, rules of this engine, each once, not {a.rivals}")
-    if not any(n.startswith("lean_") for n in names):
-        sys.exit(f"{engine}: no groups lean_<name>")
-    seats = seats_of(a.seats, [n for n in names if n.startswith("f_")])
+    names, widths, rivals, seats = checked(names, a)
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
@@ -609,10 +627,15 @@ def moved_values(moves, widths):
 
 # What a rider has to be worth, less its price in time, where the order says its kind (labels of the match of 28 December 2026).
 LINES = {"new": 1.5, "deletion": 0.0}
+# And from how many pairs at the long sizes together it is judged at all. One run of that match is reckoned at 14,600
+# (`power`, 227 hours, 400000:2,1600000:1): this is two thirds of it, where a margin of +/- 1.8 has become 2.2.
+LEAST = 10000
 
 
-def judged(kind, worth, by_size):
+def judged(kind, worth, by_size, pairs):
     """The word of the reader for a rider of this kind. `by_size`: its worth at each long size, less the same price."""
+    if pairs < LEAST:
+        return "TOO FEW PAIRS: no verdict"
     if len(by_size) < 2:
         return "not judged: one long size only"
     if worth < LINES[kind]:
@@ -641,6 +664,7 @@ def long_games(names, effort, fits, widths, ends={}, seats={}):
         return
     riders = np.array([n.startswith("f_") for n in names])
     # The price in time: from the order, or for the older files from the table. Never both.
+    long_pairs = sum(len(fits[n]["y"]) for n in at)
     unit = factorial.SPEED_ELO / 100
     price, price_se = np.zeros(k), np.zeros(k)
     for i in np.flatnonzero(riders):
@@ -738,14 +762,15 @@ def long_games(names, effort, fits, widths, ends={}, seats={}):
             sizes = "".join(f"{f['b'][i]:>+10.1f} +/-{1.96 * math.sqrt(f['cov'][i, i]):>3.1f}" for f in fits.values())
             if seats:
                 kind, *priced = seats[names[i]]
-                print(f"{names[i]:<18}{kind:<10}" + (f"{mean[i]:>+9.2f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{price[i]:>+7.1f}{sizes}  {judged(kind, mean[i], c[:, i])}" if priced
+                print(f"{names[i]:<18}{kind:<10}" + (f"{mean[i]:>+9.2f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{price[i]:>+7.1f}{sizes}  {judged(kind, mean[i], c[:, i], long_pairs)}" if priced
                                                      else f"{'?':>9}{'-':>13}{'-':>6}{'none':>7}{sizes}  NO PRICE: neither a pass nor a miss"))
                 continue
             passes = p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1
             print(f"{names[i]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{f'{price[i]:.1f}' if price[i] else '-':>7}{sizes}"
                   + (f"  PASSES: {'better' if mean[i] > 0 else 'worse'} with it" if passes else ""))
         if seats:
-            print(f"PASSES follows the lines set by the order, on `worth`: a new rule from {LINES['new']:+.1f} on and above its price at each of the sizes, a deletion from {LINES['deletion']:+.1f} on. p decides nothing here.")
+            print(f"PASSES follows the lines set by the order, on `worth`: a new rule from {LINES['new']:+.1f} on and above its price at each of the sizes, a deletion from {LINES['deletion']:+.1f} on. p decides nothing here."
+                  f"\nPairs at these sizes: {long_pairs:,}; a verdict needs {LEAST:,}.")
     print(f"\nspread of the true c between the groups {spread:.1f} Elo; the set of all own bests promises {gain.sum():+.1f} Elo (tunes have kept 0.4 to 1 of theirs)")
     print("its values: " + ", ".join(f"{n} {a} -> {b}" for n, (a, b) in moved_values({names[i][5:]: m for i, m in zip(those, move)}, widths).items() if a != b))
 
@@ -820,15 +845,16 @@ def simulate(a):
     print("margins: direction +/- %.2f, rider +/- %.2f, cost +/- %.1f, sum +/- %.1f, a product +/- %.1f" % last)
 
 
-def main():
+def options():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run")
+    r = sub.add_parser("run", allow_abbrev=False)
+    r.register("action", None, Once)
     r.add_argument("--engine", required=True, help="built with --features tune")
     r.add_argument("--out", required=True, help="new file, one line per pair")
     r.add_argument("--sizes", required=True, metavar="NODES:SHARE,...", help="nodes a move, and how many pairs of each go together")
     r.add_argument("--widths", default="", metavar="GROUP=QUARTERS,...", help="another step than 4 quarters for these groups")
-    r.add_argument("--out-of-play", default="", help="groups or switches that stay as today, by commas")
+    r.add_argument("--out-of-play", default="", help="groups (with lean_ or without) and switches that stay as today, by commas")
     r.add_argument("--rivals", default="", metavar="f_a:f_b,...", help="rules that answer the same question: no side has two of them")
     r.add_argument("--seats", default="", metavar="f_a=new:+0.8:0.4:SOURCE,f_b=deletion:-1.4:0.3:SOURCE,...",
                    help="what each rule in play is, and how much time a node it costs (+) or saves (-) in normal builds: percent, margin, where it was measured")
@@ -857,7 +883,11 @@ def main():
     r.set_defaults(do=run)
     w.set_defaults(do=power)
     m.set_defaults(do=simulate)
-    a = ap.parse_args()
+    return ap
+
+
+def main():
+    a = options().parse_args()
     a.do(a)
 
 

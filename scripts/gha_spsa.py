@@ -54,15 +54,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def dispatch(a):
+    ref = a.ref if a.dry_run else pin(a.ref)
     if a.flip == "lean":
         import leanings
-        asked = re.search(r"--widths (\S+)", a.switches)
-        if found := leanings.cuts({k: int(v) for k, v in (p.split("=") for p in asked[1].split(","))} if asked else {}):
-            sys.exit("the engine would cut a constant at its bound:\n" + "\n".join(map(leanings.told, found)))
-        out, seats = ((re.search(rf"--{option} (\S+)", a.switches) or ["", ""])[1] for option in ("out-of-play", "seats"))
-        seats = leanings.seats_of(seats, [n for n in leanings.riders() if n not in out.split(",")])
-        print("\n".join(leanings.told_seat(n, *seat) for n, seat in seats.items()), file=sys.stderr)
-    fields = {"name": a.name, "ref": a.ref if a.dry_run else pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
+        # The rules of the commit that will play, not of this checkout, and the order as its chains will read it.
+        text, player = (subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{path}"], capture_output=True, text=True).stdout
+                        for path in ("src/params.rs", "scripts/leanings.py"))
+        if not text:
+            sys.exit(f"{ref} is not in this repository, so its rules cannot be checked: fetch it first")
+        if player != Path(leanings.__file__).read_text():
+            sys.exit(f"the chains play with the scripts/leanings.py of {ref}, which is not the one here: dispatch from a checkout of {ref}")
+        order = leanings.options().parse_args(["run", "--engine", "-", "--out", "-", "--sizes", a.tc, *a.switches.split()])
+        leanings.sizes_of(order.sizes)
+        names, *_, seats = leanings.checked(leanings.names_in(text), order, text)
+        print(f"in play at {ref}: {', '.join(names)}", *(leanings.told_seat(n, *seat) for n, seat in seats.items()), sep="\n", file=sys.stderr)
+    fields = {"name": a.name, "ref": ref, "chains": a.chains, "games": a.games, "tc": a.tc,
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     if a.flip:
         fields |= {"flip": a.flip, "switches": a.switches}

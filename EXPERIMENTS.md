@@ -10599,7 +10599,7 @@ Recipe, loss, schedule.
 - What it does not say: strength, either way. This network was one of the cases that led to the rule, so its failing there is no test of the rule. More steps, a
   higher rate and rows from nodes of the search are not measured.
 - Verdict: not adopted, closed by the rule for last steps, not by games; a match was begun and stopped unread for its machine hours.
-- Code: none in the repository. The build is `839ba05` on `net/h-polished`, for the match only.
+- Code: none in the repository. The build is `839ba05` on `net/h-polished` in the fork `damiankovac0-pixel/MoruMori-1`, for the match only.
 
 ### Our trainer read for silent faults: fifteen suspicions, no fault (2026-12-26)
 

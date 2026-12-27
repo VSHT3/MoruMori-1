@@ -181,13 +181,12 @@ fn no_mate_after_the_fifty_moves() {
 #[test]
 fn networks_replace_each_other() {
     let mut bytes = std::fs::read(BUNDLED).unwrap();
+    let size = bytes.len() as i64 >> 20;
     // In many places, as a file may hold several networks.
     for k in 0..12 {
         let at = bytes.len() * (2 * k + 1) / 24;
         bytes[at..at + 100_000].reverse();
     }
-    // Megabytes that come and go; ten networks left behind would be far more.
-    let slack = 6 + 2 * (bytes.len() as i64 >> 20);
     let other = std::env::temp_dir().join(format!("MoruMori-1-test-{}.nnue", std::process::id()));
     std::fs::write(&other, bytes).unwrap();
     let other = other.to_str().unwrap();
@@ -203,22 +202,29 @@ fn networks_replace_each_other() {
     load(&mut app, other);
     let second = bare(&mut app);
     assert_ne!(first, second);
+    // The address space that the engine holds. The part of it in memory (`rss`)
+    // says nothing on a busy machine, where the system moves it out and in.
     let megabytes = |app: &App| {
-        let out = Command::new("ps").args(["-o", "rss=", "-p", &app.child.id().to_string()]).output().ok()?;
+        let out = Command::new("ps").args(["-o", "vsz=", "-p", &app.child.id().to_string()]).output().ok()?;
         String::from_utf8(out.stdout).ok()?.trim().parse::<i64>().ok().map(|kb| kb >> 10)
     };
-    let before = megabytes(&app);
+    let mut held = vec![megabytes(&app)];
     for _ in 0..5 {
         load(&mut app, "<built-in>");
         assert_eq!(bare(&mut app), first);
         load(&mut app, other);
         assert_eq!(bare(&mut app), second);
+        held.push(megabytes(&app));
     }
     load(&mut app, "no such file");
     assert!(app.rest().iter().any(|l| l.contains("cannot read")));
     assert_eq!(bare(&mut app), second);
-    if let (Some(before), Some(after)) = (before, megabytes(&app)) {
-        assert!(after < before + slack, "{before} MB, then {after}");
+    // An allocator takes a little more now and then; a network left behind is
+    // there after every round.
+    if let Some(held) = held.into_iter().collect::<Option<Vec<_>>>() {
+        let mut grown: Vec<_> = held.windows(2).map(|w| w[1] - w[0]).collect();
+        grown.sort();
+        assert!(grown[2] < 3 + size / 2, "networks of {size} MB, and the engine holds {held:?} MB");
     }
     let _ = std::fs::remove_file(other);
 }

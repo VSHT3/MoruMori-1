@@ -95,7 +95,7 @@ params! {
     // Wider by the square of the score over this, and by this share (1/128) of
     // itself after every miss.
     asp_score = 16000, 3000, 100000, 1500.0;
-    asp_grow = 76, 16, 256, 7.0;
+    asp_grow = 76, 16, 256, 7.0 => 79;
     // What a draw costs the side that is better at the root, and gives the
     // other: this share (1/128) of the root score, up to a limit.
     draw_share = 14, 0, 128, 3.0;
@@ -116,10 +116,10 @@ params! {
     hist_w_low = 142, 0, 512, 20.0;
     // Learning from a cutoff: min(mult * depth - sub, max), for the quiet
     // that cut, for the quiets tried before it, and for captures.
-    hist_mult = 358, 100, 900, 25.0;
+    hist_mult = 358, 100, 900, 25.0 => 344;
     hist_sub = 197, -200, 700, 30.0;
     hist_max = 2803, 1000, 5000, 160.0;
-    malus_mult = 433, 100, 900, 25.0;
+    malus_mult = 433, 100, 900, 25.0 => 478;
     malus_sub = 143, -200, 700, 30.0;
     malus_max = 2125, 800, 5000, 160.0;
     // Share (1/128) of it for a quiet that took more nodes than the move that
@@ -141,7 +141,7 @@ params! {
     // Past the caps above each further ply of depth from the eighth adds this.
     learn_deep = 67, 0, 400, 20.0;
     // Percent of the from-to history kept from one search to the next.
-    hist_keep = 88, 40, 100, 3.0;
+    hist_keep = 88, 40, 100, 3.0 => 86;
     // The swing of the evaluation at which a quiet move earns by itself.
     hist_swing = 10, 0, 24, 1.0;
     swing_most = 1192, 200, 5000, 110.0;
@@ -201,19 +201,19 @@ params! {
     // ----- Effort: how much less than a full ply-by-ply search a move gets -----
     // Everything here is in 1/1024 ply. Base: (base + ln(depth) * ln(moves) / div),
     // in hundredths.
-    eff_quiet_base = 31, -120, 250, 9.0;
-    eff_quiet_div = 259, 150, 400, 12.0;
+    eff_quiet_base = 31, -120, 250, 9.0 => 28;
+    eff_quiet_div = 259, 150, 400, 12.0 => 248;
     eff_noisy_base = -10, -150, 120, 9.0;
     eff_noisy_div = 330, 200, 550, 16.0;
     // Facts about the node. Positive terms take depth away.
-    eff_cut = 2261, 0, 4096, 130.0;
-    eff_cut_blind = 483, 0, 3072, 110.0;
+    eff_cut = 2261, 0, 4096, 130.0 => 2342;
+    eff_cut_blind = 483, 0, 3072, 110.0 => 539;
     eff_all = -261, -1024, 2048, 100.0;
     eff_in_check = 382, -1000, 2048, 100.0;
     eff_pv = 994, 0, 6000, 160.0;
-    eff_ttpv = 833, 0, 5000, 140.0;
-    eff_ttpv_score = 462, -500, 4000, 100.0;
-    eff_ttpv_depth = 227, -500, 4000, 100.0;
+    eff_ttpv = 833, 0, 5000, 140.0 => 764;
+    eff_ttpv_score = 462, -500, 4000, 100.0 => 444;
+    eff_ttpv_depth = 227, -500, 4000, 100.0 => 239;
     eff_worse = 1404, 0, 3072, 110.0;
     // A node that fails low takes the mark of its parent once more moves than
     // this were tried.
@@ -224,7 +224,7 @@ params! {
     eff_behind = 186, -500, 1500, 80.0;
     // Facts about the move: its history (divisor), a hash move that is a
     // capture, a direct check, danger and its relief.
-    eff_hist_quiet = 10859, 3000, 20000, 600.0;
+    eff_hist_quiet = 10859, 3000, 20000, 600.0 => 10981;
     eff_hist_noisy = 6478, 2500, 14000, 550.0;
     eff_tt_noisy = 905, 0, 3072, 110.0;
     eff_check = 1020, 0, 3072, 110.0;
@@ -242,8 +242,8 @@ params! {
     // the hash table knows of the position it leads to.
     eff_cutoffs = 364, 0, 900, 40.0;
     eff_after = 676, -300, 1500, 70.0;
-    eff_child_good = 978, -500, 3072, 110.0;
-    eff_child_bad = 771, -500, 3072, 110.0;
+    eff_child_good = 978, -500, 3072, 110.0 => 1068;
+    eff_child_bad = 771, -500, 3072, 110.0 => 689;
     // A quiet that does nothing about the threat a failed null move showed,
     // and what passing must have cost for the reply to be one.
     eff_threat = 512, -500, 2048, 90.0;
@@ -332,8 +332,8 @@ params! {
     promise_most = 8, 0, 40, 0.8;
     promise_spare = 243, 0, 1000, 20.0;
     // History below -(w per ply of effort + spare).
-    hist_prune = 4860, 500, 10000, 350.0;
-    hist_spare = 5930, 0, 20000, 700.0;
+    hist_prune = 4860, 500, 10000, 350.0 => 4612;
+    hist_spare = 5930, 0, 20000, 700.0 => 5668;
     // Exchanges: quiets may lose w * effort^2, captures w * depth.
     see_quiet = 15, 3, 60, 2.2;
     // More for a quiet move of a piece that something cheaper attacks.
@@ -342,19 +342,19 @@ params! {
     see_hist = 16, 0, 64, 3.0;
 
     // ----- The hash move against the others -----
-    se_depth = 7, 3, 10, 0.5;
+    se_depth = 7, 3, 10, 0.5 => 6;
     // How many plies less than the node the hash score may have been searched.
-    se_known = 4, 1, 8, 0.4;
+    se_known = 4, 1, 8, 0.4 => 5;
     // Depth of the test, percent of the depth left.
-    se_share = 45, 30, 75, 2.5;
-    se_margin = 9, 2, 48, 1.5;
+    se_share = 45, 30, 75, 2.5 => 47;
+    se_margin = 9, 2, 48, 1.5 => 7;
     se_former = 8, 0, 48, 2.5;
     // Extension: one ply, and up to two more as the gap grows to these.
-    se_second = 22, 0, 120, 5.0;
-    se_third = 148, 0, 600, 12.0;
+    se_second = 22, 0, 120, 5.0 => 24;
+    se_third = 148, 0, 600, 12.0 => 150;
     // The gap a PV node asks before the second ply, and what doubt takes off it.
-    se_pv = 110, 0, 400, 16.0;
-    se_doubt = 71, 0, 256, 12.0;
+    se_pv = 110, 0, 400, 16.0 => 158;
+    se_doubt = 71, 0, 256, 12.0 => 82;
     // Longer extensions allowed on one path.
     se_most = 10, 4, 40, 2.0;
     // Taken off when the others hold as well.
@@ -366,7 +366,7 @@ params! {
 
     // Without a hash move a node that matters is searched a ply shallower from
     // this depth on.
-    blind_from = 4, 2, 12, 0.4;
+    blind_from = 4, 2, 12, 0.4 => 5;
     // A cutoff's score is drawn towards beta, with this weight (1/128) against
     // one a ply for the score.
     beta_weight = 123, 0, 1024, 14.0;
@@ -381,16 +381,16 @@ params! {
     rfp_quiet = 26, 0, 120, 6.0;
     rfp_keep = 56, 0, 100, 6.0;
     // Null move: base + depth * slope + lead / div plies, in 1/1024 ply.
-    nmp_base = 5094, 2048, 8192, 250.0;
+    nmp_base = 5094, 2048, 8192, 250.0 => 5295;
     nmp_slope = 369, 100, 700, 25.0;
     nmp_eval_div = 183, 80, 500, 16.0;
     // Most that the lead may add.
     nmp_most = 3072, 512, 8192, 250.0;
-    nmp_margin_base = 104, 0, 400, 20.0;
-    nmp_margin_depth = 30, 0, 60, 2.5;
+    nmp_margin_base = 104, 0, 400, 20.0 => 98;
+    nmp_margin_depth = 30, 0, 60, 2.5 => 31;
     // Share (1/128) of the way from the depth of the test to the node's own at
     // which the hash table hears of a cut by the null move.
-    null_told = 64, 0, 128, 7.0;
+    null_told = 64, 0, 128, 7.0 => 65;
     // A node at beta or above with nothing hanging: a ply less from this depth.
     calm_depth = 6, 2, 16, 0.5;
     calm_lead = 13, -100, 300, 4.0;
@@ -405,7 +405,7 @@ params! {
     probcut_depth = 5, 1, 8, 0.5;
     // Plies its search is shallower than the node.
     probcut_less = 5, 1, 8, 0.4;
-    probcut_margin = 182, 40, 400, 14.0;
+    probcut_margin = 182, 40, 400, 14.0 => 178;
     probcut_better = 33, 0, 150, 8.0;
 
     // ----- Quiescence -----
@@ -510,9 +510,9 @@ params! {
     // the hash table a ply less deep, as it was tested, so that the threads
     // cannot talk each other into a depth that none has searched. (Like idea:
     // Coda, Cinder, Ethereal.)
-    lend_from = 8, 4, 40, 1.0;
+    lend_from = 8, 4, 40, 1.0 => 9;
     // Effort spared to every move of the helpers: below zero they search wider.
-    help_effort = 0, -2048, 2048, 90.0;
+    help_effort = 0, -2048, 2048, 90.0 => -1;
     // The hash table keeps a result of this search that is deeper than the new one
     // of the same position by so many plies.
     tt_keep = 4, 1, 16, 0.6;

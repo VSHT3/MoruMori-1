@@ -10396,8 +10396,8 @@ Recipe, loss, schedule.
   `pp1024g8i` on two thirds of the games, read on the last third; no network had trained on any of them. Level, number of men and
   kind of board are known to them beforehand. **Won:** the finished network gets the fact as new rows, weight zero at the start, and
   learns 10 million rows in 600 steps, against the same steps without the rows, both read on unseen games.
-- **Checked on a known answer:** castling rights given to the network for full boards that lacks them win **3.09 +/- 0.22%**;
-  the full trainings had said 2.8%. Rows that say nothing new (each man's square once more) cost 0.15 to 0.2%.
+- **Checked on a known answer:** castling rights given to the network for full boards that lacks them win **3.09 +/- 0.22%**.
+  A full last stage had won 5.1 +/- 0.2% on the games read here (2.8% on those of v034), so the short way finds about 60% of a fact. Rows that say nothing new (each man's square once more) cost 0.15 to 0.2%.
 
   | Fact | Ceiling: full boards / to 21 men with queens / without | Won: full boards / without queens (+ = worse) | In one product of today's inputs? |
   |---|---|---|---|
@@ -10416,12 +10416,13 @@ Recipe, loss, schedule.
 - **All facts of the board together have a ceiling of 3.1 / 3.4 / 3.0%** (+/- 0.2 to 0.4). They overlap, in pieces of 0.1 to 0.7.
 - **Not in the inputs at all, and no facts of the board:** the counter to 50 moves 0.45 / 1.31 / 2.34% (part of it is the label
   repeating the engine's own fade: results ask for a slower one), the last move 1.0 to 1.5% (known to be the window and the capture at
-  hand, "Does the error of the static evaluation follow how the node was reached?").
+  hand, "Does the error of the static evaluation follow how the node was reached?"), and whether the position stood before,
+  0.21 / 0.82 / 0.70%: above the line in two of three, but the search knows repetitions itself, so it was not tried as an input.
 - **Where no single product can say a fact, the network says it about as well as the bare squares of the men do** (one straight line
   from the 1,024 products, held-out games: squares controlled 0.46 against 0.47), and to be told outright wins it nothing.
 - Forecast, before the counts: nothing but the rights reaches 0.5% (right); open files win up to 0.3% (wrong).
 - Limits: boards with queens were not measured in the second way, nor pins on full boards. 600 steps are few: a fact that needs a long
-  training would be missed; the rights did not need one. The ceiling is read on boards of games, not on nodes of the search.
+  training would be missed; even the rights showed only 60% of theirs. The best fact, 0.05 +/- 0.09%, stays below the line after that correction. The ceiling is read on boards of games, not on nodes of the search.
 - Verdict: a measurement. No fact of the list is worth a training.
 - Code: none in the repository.
 

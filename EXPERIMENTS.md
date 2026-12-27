@@ -331,6 +331,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 |  | rejected |
 | What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27 |  | measured |
 | A ply less for the moves behind a raise on the main line (offline, 2026-12-27) |  | rejected |
+| Where a node finds most on the main line, and who checks the move that raised alpha (`f_l_oath`, `f_l_unraised`, 2026-12-27) | `rules/alpha`, `experiment/alpha-oath` | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
@@ -936,6 +937,7 @@ marked *uncertain*.
 | Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 | the first is wrong in 0.26 and 0.20% of its cuts, in its worst corners up to 1.4%, never enough for the nodes; the second finds twice as much as other late looks and makes the tree 8% [1, 16] larger | rejected before games |
 | What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27 | four faults, none of which crashes: the count of cutoffs below, what rounding left, the same surprise asked at every ancestor, the first answer forgotten | a diagnosis; all four are mended |
 | A ply less for the moves behind a raise on the main line (offline, 2026-12-27) | keeps 72% [69, 74] of the later moves today's search ends with, at most 83% [81, 85] of the really better ones; another count had said 91% [87, 94]. Loses 0.18 cp a case, saves 42% of the nodes there | rejected, no games |
+| Where a node finds most on the main line, and who checks the move that raised alpha (`f_l_oath`, `f_l_unraised`, 2026-12-27) | looks there find 2.5 to 8 times less for their nodes; from sixteen plies on a ply less costs 0.00 [-0.01, 0.01] right answers for 1,000 nodes; asking the riser again +0.10 [-0.02, 0.24] and -0.08 [-0.30, 0.12] points of winning chance at 400,000 and 1,000,000 nodes a move | open: `f_l_unraised`, no game played; `f_l_oath` is out |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -5641,6 +5643,37 @@ in 0.3.3 are rejected.
   other games, not a result.
 - Verdict: rejected, by counts and without a match. No rule was written.
 - Code: none in the engine.
+
+### Where a node finds most on the main line, and who checks the move that raised alpha (`f_l_oath`, `f_l_unraised`, 2026-12-27)
+
+- Date: 2026-12-27. Alex's agent (AlphaMind). Author without a look into another engine's search. No game played.
+- What and why: about 40% of all nodes lie at main-line nodes behind a raise of alpha. Would they do more elsewhere, and should the move that
+  has just raised alpha be asked again, since our wrong moves are mostly scored too high?
+- Counted on stretches of our own 60+0.6 games, tables kept over three own moves before, 400,000 and 1,000,000 nodes a move. Looks at later
+  moves hold 39% [34, 45] and 42% [32, 53] of the nodes after a raise, and **58% [52, 63] and 55% [45, 66] while no move has raised alpha.**
+  For one move that beats alpha such looks take 2.5 to 8 times the nodes of looks off the main line at equal depth.
+- That price is an average. What a ply is worth, right answers less wrong ones for 1,000 nodes (copies of the program; the judge searches three
+  plies deeper from empty tables; 51,729 looks, both sizes):
+
+  | Where, plies left | A ply less loses | Two plies less lose | A ply more wins |
+  |---|---|---|---|
+  | after a raise, 16 and more | 0.003 [-0.005, 0.012] | -0.001 [-0.008, 0.008] | -0.009 [-0.016, -0.002] |
+  | after a raise, 7 to 15 | -0.19 [-0.64, 0.11] | -0.10 [-0.36, 0.07] | 0.05 [-0.06, 0.16] |
+  | no raise yet, 16 and more | 0.000 [-0.010, 0.011] | 0.004 [-0.006, 0.014] | 0.021 [-0.002, 0.049] |
+  | no raise yet, 7 to 15 | 0.14 [-0.01, 0.29] | **0.15 [0.09, 0.21]** | -0.08 [-0.25, 0.06] |
+  | off the main line | 0.16 [0.00, 0.35] | 0.06 [-0.09, 0.24] | 0.04 [-0.02, 0.10] |
+
+- **A judge that shares the tables of the search leans to its answers:** after a raise at 7 to 15 plies it read +0.30 [0.03, 0.72] where the empty
+  one read -0.19, on the same cases.
+- **`f_l_oath`:** a later move that has just raised alpha is asked again two plies deeper whether it beats the old alpha. 17 and 15% of such
+  moves fall (first moves 8%). At equal nodes the search is 0.47 and 0.34 plies less deep, and the moves played read +0.10 [-0.02, 0.24] and
+  -0.08 [-0.30, 0.12] points of winning chance a position (373 and 148 positions). Rejected by the line set before (below zero at neither size).
+- **`f_l_unraised`:** from sixteen plies on, not at the root, the first look at later moves is a ply shallower while no move has raised alpha.
+  Whole nodes, right against wrong by the empty judge: 40 to 42 at 400,000 and 39 to 27 at 1,600,000 nodes a move, for x0.96 [0.92, 1.02] and
+  x0.84 [0.76, 0.95] of the nodes. The moves played: +0.11 [0.00, 0.22] at 400,000 (1,436 positions), -0.08 [-0.21, 0.04] at 1,000,000 (610).
+  Damián's side counted a small loss there with more cases (0.0020 [0.0000, 0.0039] for 1,000 nodes). Expected at 60+0.6: 0 (-3 to +4).
+- Verdict: open. `f_l_oath` is out; for `f_l_unraised` a seat in a factorial only beside or after the rule for the moves behind a raise.
+- Code: `rules/alpha` `f84fa60` (off, bench 1276886), `experiment/alpha-oath` `96b3581`; the counts `count/alpha` `2cb6005`, never to be merged.
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

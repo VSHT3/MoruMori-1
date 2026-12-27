@@ -35,6 +35,8 @@ What is read, set on 27 December 2026 before the first game:
   wherever c is below L. The set for a second match therefore moves every group to its own best, c and L
   first pulled towards what the groups have in common as far as their errors ask for it.
 - Second, the slope of c over the doublings, with a Holm of its own.
+- Riders: rules f_* that ride along are read at the same sizes, with a Holm (5%) over the riders alone. One that
+  passes earns a match of its own; none goes into the set of the groups.
 
 A chain deals its pairs over the sizes in the given shares from the first pair on, so a run may be
 broken off at any time. The hash grows with the nodes, 4 MB for each 25,000. All margins 95%.
@@ -75,8 +77,19 @@ def sizes_of(text):
     return sizes
 
 
-def draw(rng, names, cost_share, tilt):
-    """The leanings of both sides, one letter a group."""
+def draw(rng, names, cost_share, tilt, rivals=()):
+    """The leanings of both sides, one letter a group. Of rivals no side has two."""
+    kind, plus, minus = draw_freely(rng, names, cost_share, tilt)
+    plus, minus = list(plus), list(minus)
+    for some in rivals:
+        two = rng.sample([None, *some], 2)
+        for side, has in zip((plus, minus), two):
+            for name in some:
+                side[names.index(name)] = "+" if name == has else "-"
+    return kind, "".join(plus), "".join(minus)
+
+
+def draw_freely(rng, names, cost_share, tilt):
     if rng.random() < cost_share:
         plus, minus = [], []
         for name in names:
@@ -112,7 +125,7 @@ class Pairs(factorial.Pairs):
             at = max(range(len(self.owed)), key=self.owed.__getitem__)
             self.owed[at] -= sum(share for _, share in self.args.sizes)
         rng = random.Random(f"{self.args.seed}:{k}")
-        kind, plus, minus = draw(rng, self.names, self.args.cost_share, self.args.tilt)
+        kind, plus, minus = draw(rng, self.names, self.args.cost_share, self.args.tilt, self.args.rivals)
         return {"k": k, "opening": rng.randrange(self.book_lines) + 1, "nodes": self.args.sizes[at][0], "kind": kind,
                 "letters": (plus, minus), "plus": self.options(plus), "minus": self.options(minus)}
 
@@ -146,17 +159,21 @@ def run(a):
     widths = {k: int(v) for k, v in (part.split("=") for part in a.widths.split(",") if part)}
     if not {f"lean_{n}" for n in widths} <= set(names) or not all(1 <= w <= MOST.get(n, 8) for n, w in widths.items()):
         sys.exit(f"--widths: a group of this engine and its step in quarters, at most {MOST} or 8, not {a.widths}")
+    rivals = [part.split(":") for part in a.rivals.split(",") if part]
+    named = [n for some in rivals for n in some]
+    if not set(named) <= {n for n in names if n.startswith("f_")} or len(set(named)) < len(named) or any(len(some) < 2 for some in rivals):
+        sys.exit(f"--rivals: f_a:f_b,f_c:f_d, rules of this engine, each once, not {a.rivals}")
     if not any(n.startswith("lean_") for n in names):
         sys.exit(f"{engine}: no groups lean_<name>")
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
     args = argparse.Namespace(pairs=1, limit=a.pairs, sizes=sizes_of(a.sizes), nice=a.nice, seed=a.seed, pgn=a.out, fixed={},
-                              cost_share=a.cost_share, tilt=a.tilt, widths=widths)
+                              cost_share=a.cost_share, tilt=a.tilt, widths=widths, rivals=rivals)
     cpus = spsa.parse_cpus(a.cpus) or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
-    out.write(json.dumps(dict(leanings=1, names=names, seed=a.seed, sizes=args.sizes, cost_share=a.cost_share, tilt=a.tilt, widths=widths,
+    out.write(json.dumps(dict(leanings=1, names=names, seed=a.seed, sizes=args.sizes, cost_share=a.cost_share, tilt=a.tilt, widths=widths, rivals=rivals,
                               book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
     out.flush()
     print(f"{len(names)} groups, sizes {a.sizes}, {len(cpus)} workers", flush=True)
@@ -193,9 +210,9 @@ def read(sources, bench):
                 found = int(counted.read_text().split()[0]) if counted.exists() else None
                 if bench and found != bench:
                     sys.exit(f"{path}: bench {found}, not {bench}")
-                same = {k: head[k] for k in ("names", "widths", "book")}
+                same = {k: head.get(k, []) for k in ("names", "widths", "rivals", "book")}
                 if (first := first or same) != same:
-                    sys.exit(f"{path}: other groups, widths or book than the files before")
+                    sys.exit(f"{path}: other groups, widths or book than the files before (or other rivals)")
                 chains += bool(rows)
                 for row in rows:
                     sizes.setdefault(row[2], []).append(row)
@@ -363,6 +380,8 @@ def long_games(names, effort, fits, widths):
     z = mean / se
     p = np.array([two_sided(v) for v in z])
     p[effort] = holm(p[effort])
+    riders = np.array([n.startswith("f_") for n in names])
+    p[riders] = holm(p[riders])
     # What a step costs is taken over all sizes: it is known far worse than c.
     leans = [i for i, n in enumerate(names) if n.startswith("lean_")]
     pairs = [pooled([f["b"][k + j] for f in fits.values()], [math.sqrt(f["cov"][k + j, k + j]) for f in fits.values()]) for j in range(len(leans))]
@@ -376,8 +395,16 @@ def long_games(names, effort, fits, widths):
         passes = p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1
         print(f"{names[i][5:]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{cost[i]:>+9.1f} +/-{1.96 * cost_se[i]:>3.1f}"
               f"{move[j]:>+9.2f}{gain[j]:>+9.2f}" + (f"  WRONG SIDE: {'less' if mean[i] > 0 else 'more'} effort is better" if passes else ""))
-    for i in np.flatnonzero(~effort):
+    for i in np.flatnonzero(~effort & ~riders):
         print(f"{names[i].removeprefix('lean_'):<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}  (p not corrected)")
+    if riders.any():
+        print(f"\nRIDERS, on over off in the company of half the others, the same sizes; p corrected for {riders.sum()} riders"
+              f"\n{'rule':<18}{'worth':>16}{'z':>6}{'p':>6}" + "".join(f"{n:>17,}" for n in fits))
+        for i in sorted(np.flatnonzero(riders), key=lambda i: -z[i]):
+            passes = p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1
+            print(f"{names[i]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}"
+                  + "".join(f"{f['b'][i]:>+10.1f} +/-{1.96 * math.sqrt(f['cov'][i, i]):>3.1f}" for f in fits.values())
+                  + (f"  PASSES: {'better' if mean[i] > 0 else 'worse'} with it" if passes else ""))
     print(f"\nspread of the true c between the groups {spread:.1f} Elo; the set of all own bests promises {gain.sum():+.1f} Elo (tunes have kept 0.4 to 1 of theirs)")
     print("its values: " + ", ".join(f"{n} {a} -> {b}" for n, (a, b) in moved_values({names[i][5:]: m for i, m in zip(those, move)}, widths).items() if a != b))
 
@@ -418,10 +445,11 @@ def power(a):
 def simulate(a):
     """Known worths in, games of chance, the fit: how far off is it, and are its margins honest?"""
     import numpy as np
-    names = [f"lean_g{i}" for i in range(19)] + ["lean_loud_a", "lean_loud_b", "lean_empty_a", "lean_empty_b", "f_rule"]
+    names = [f"lean_g{i}" for i in range(19)] + ["lean_loud_a", "lean_loud_b", "lean_empty_a", "lean_empty_b"] + [f"f_{i}" for i in range(a.riders)]
+    leans = np.array([n.startswith("lean_") for n in names])
     rng, off, sums, kept = random.Random(a.seed), [], [], []
     for _ in range(a.runs):
-        c = np.array([rng.gauss(0, 6) if n.startswith("lean_g") else 5.0 if n == "f_rule" else 0.0 for n in names])
+        c = np.array([rng.gauss(0, 6) if n.startswith("lean_g") else rng.gauss(0, 5) if n.startswith("f_") else 0.0 for n in names])
         cost = np.array([rng.uniform(2, 8) if n.startswith("lean_g") else 0.0 for n in names])
         rows = []
         for k in range(a.pairs):
@@ -432,18 +460,18 @@ def simulate(a):
             rows.append([k, 1, 1, kind, plus, minus, results.count(1), results.count(0), results.count(None), []])
         f, k = fit(rows, names), len(names)
         se = np.sqrt(np.diag(f["cov"]))
-        off.append(np.concatenate([(f["b"][:k] - c) / se[:k], (f["b"][k:] - cost[:-1]) / se[k:]]))
+        off.append(np.concatenate([(f["b"][:k] - c) / se[:k], (f["b"][k:] - cost[leans]) / se[k:]]))
         ones = np.array([is_effort(n) for n in names])
-        move, gain, _ = own_best(f["b"][:k][ones], se[:k][ones], f["b"][k:][ones[:-1]], se[k:][ones[:-1]])
+        move, gain, _ = own_best(f["b"][:k][ones], se[:k][ones], f["b"][k:][ones[leans]], se[k:][ones[leans]])
         true_c, true_cost = c[ones], cost[ones]
         kept.append((gain.sum(), (true_c * move / 2 - true_cost * move ** 2).sum(), (true_c ** 2 / 16 / true_cost).sum()))
         sums.append((ones @ (f["b"][:k] - c)) / math.sqrt(ones @ f["cov"][:k, :k] @ ones))
-        last = (1.96 * se[:19].mean(), 1.96 * se[k:].mean(), 1.96 * math.sqrt(ones @ f["cov"][:k, :k] @ ones))
+        last = (1.96 * se[:19].mean(), 1.96 * se[23:k].mean() if a.riders else 0, 1.96 * se[k:].mean(), 1.96 * math.sqrt(ones @ f["cov"][:k, :k] @ ones))
     off = np.array(off)
     print(f"{a.runs} runs of {a.pairs} pairs: misses in units of their error, mean {off.mean():+.3f}, spread {off.std():.3f} (0 and 1 are right); "
           f"directions {off[:, :len(names)].std():.3f}, costs {off[:, len(names):].std():.3f}, the sum {np.std(sums):.3f}")
     print("the set of all own bests: promised %+.1f, truly worth %+.1f, the most there is %+.1f Elo" % tuple(np.mean(kept, 0)))
-    print("margins: direction +/- %.1f, cost +/- %.1f, sum +/- %.1f" % last)
+    print("margins: direction +/- %.2f, rider +/- %.2f, cost +/- %.1f, sum +/- %.1f" % last)
 
 
 def main():
@@ -455,6 +483,7 @@ def main():
     r.add_argument("--sizes", required=True, metavar="NODES:SHARE,...", help="nodes a move, and how many pairs of each go together")
     r.add_argument("--widths", default="", metavar="GROUP=QUARTERS,...", help="another step than 4 quarters for these groups")
     r.add_argument("--out-of-play", default="", help="groups or switches that stay as today, by commas")
+    r.add_argument("--rivals", default="", metavar="f_a:f_b,...", help="rules that answer the same question: no side has two of them")
     r.add_argument("--seed", default="1")
     r.add_argument("--cpus", help="as 0-3 (default: every CPU)")
     r.add_argument("--nice", type=int, default=10)
@@ -469,6 +498,7 @@ def main():
     w.add_argument("--hours", type=float, required=True, help="machine hours of games")
     m = sub.add_parser("simulate")
     m.add_argument("--pairs", type=int, default=6000)
+    m.add_argument("--riders", type=int, default=1, help="rules that ride along")
     m.add_argument("--runs", type=int, default=20)
     m.add_argument("--seed", type=int, default=1)
     for s in (r, w, m):

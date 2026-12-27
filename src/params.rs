@@ -478,6 +478,51 @@ params! {
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
 
+    // ----- Rules on trial, round six: what a long search knows and a short one does not -----
+    // Counted on positions of our own games at 60+0.6, tables warm from the moves before, one
+    // thread: 134 searches of 100,000 nodes and 75 of 1,000,000. At cases drawn by lot the
+    // process was copied: once as it is, once the other way, once a search four plies deeper as
+    // the judge. "Harm": answers spoiled less answers mended for a million nodes saved; at
+    // other nodes with six plies left and more a ply less costs 223 and 160, by size.
+    //
+    // The table remembers how often in a row deeper searches of a node gave the same answer.
+    // From six plies on an answer given three times that lacks one ply is taken, and asked
+    // again when it lacks two. Harm 58 [22, 129] and 22 [3, 56]; a tenth of the nodes.
+    // (Like idea: Coda, Cinder, Ethereal, PlentyChess.)
+    f_k6_steady = 0, 0, 1;
+    // Of two results of one position the one two plies deeper and more stays in the table,
+    // whatever each of them says, but at most fifteen times running: what cannot answer
+    // must not keep the answers out for ever. The newer best move goes to it all the same.
+    // What is asked of a position and what is found there was written down in stretches of
+    // our games (218 at 100,000 nodes a move, 100 at 1,000,000), and the rules played side by
+    // side on it, by the nodes that a search as deep takes on average. Of what the askers
+    // would cost the newest result alone spares 12.7 and 12.5%, today's rule 13.4 and 13.5,
+    // the deeper by one or two plies 13.5 and 13.7, by three or six less; staying three
+    // times costs 0.05 of that, fifteen times nothing. Without an end to it locked endings
+    // took five times the nodes and more in 12 of 645 cases, with it in none, today in 2.
+    // (Moves, evaluations and what the test of the hash move asks were not counted.)
+    f_k6_deeper = 0, 0, 1;
+    // The same, and results of the two searches before stay as well (acts whether the switch
+    // above is on or not): 15.2 and 16.6%. From three searches ago nothing is won. In a game
+    // 8 and 16% of all nodes ask what the last search knew and the first, shallow iterations
+    // of this one have written over.
+    f_k6_last_search = 0, 0, 1;
+    // From twelve plies on late moves of a node that has failed low four times running lose
+    // half a ply. A ply less changes 46 and 28 answers for a million nodes there, 344 and
+    // 183 where it has failed low once or twice.
+    // (Like idea: Reckless, Coda, Gaia, Clover.)
+    f_k6_low = 0, 0, 1;
+    // A late quiet after three failed moves, a cut expected, the evaluation 25 and more above
+    // alpha: a ply back. (Found by FreeMind on another build.) Refused wrongly in 2.0 and
+    // 3.1%, late quiets as a whole in 0.7 and 0.6%; a ply more mends 6,200 and 4,200 answers
+    // for a million nodes, elsewhere 220 (few cases: both margins reach below zero).
+    // (Like idea: Stockfish, Reckless, Triumviratus.)
+    f_k6_lead = 0, 0, 1;
+    // It is paid for here: no cut expected, the evaluation 75 and more below alpha, half a
+    // ply less. Refused wrongly in 0.03 and 0.05%.
+    // (Like idea: Clover, Stockfish, Reckless, Triumviratus, Koivisto.)
+    f_k6_far = 0, 0, 1;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.

@@ -3686,9 +3686,12 @@ entry.map_or(Move::NONE, |e| e.mv)
             // whatever it finds with it is told to the table a ply less deep: so
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
+            // A steady answer, given three times and each time from deeper, lacks one ply: it is
+            // asked again when it lacks two.
+            let steady = f_k6_steady() != 0 && depth >= 6 && e.depth == depth - 1 && e.times >= 2 && !must_move;
             let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move;
-            if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
-                if borrows {
+            if !pv_node && (e.depth >= depth || borrows || steady) && pos.halfmove < 90 && e.settles(alpha, beta) {
+                if borrows && !steady {
                     self.borrowed += 1;
                 }
                 // The opponent's quiet move that allowed the cut was a poor
@@ -4551,6 +4554,10 @@ entry.map_or(Move::NONE, |e| e.mv)
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * weak_terms() * behind / 256;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        let low_again = depth >= 12
+            && !pv_node
+            && !testing
+            && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.score <= alpha && e.times == 3);
         // What was borrowed before the moves, and before the last of them.
         let owed_before = self.borrowed;
         let mut owed_last = owed_before;
@@ -5108,6 +5115,17 @@ entry.map_or(Move::NONE, |e| e.mv)
                 }
                 if f_v4_foreseen() | f_v4_riser() | f_v4_better() != 0 {
                     spared += late;
+                }
+                if quiet && !in_check && tried > 3 && alpha.abs() < MATE_IN_MAX {
+                    if f_k6_lead() != 0 && cut_node && static_eval >= alpha + 25 {
+                        spared -= PLY;
+                    }
+                    if f_k6_far() != 0 && !cut_node && !pv_node && static_eval <= alpha - 75 {
+                        spared += PLY / 2;
+                    }
+                }
+                if f_k6_low() != 0 && low_again {
+                    spared += PLY / 2;
                 }
                 // A reply that refutes the move we are about to play is worth
                 // more than any other; the wrong ones stood early in the list.
@@ -7274,7 +7292,7 @@ mod slow_tests {
         let mut w = Worker::new(0, Shared::new(1, 1));
         let pos = Position::startpos();
         let mv = pos.parse_move("e2e4").unwrap();
-        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, lent: false };
+        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, lent: false, times: 0 };
         let s = 2 + SS;
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
             (w.stack[slot].cutoffs, w.stack[slot].static_eval) = (70 + n as i32, 20);

@@ -50,6 +50,9 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ### 0.3.4 (a draft, not released)
 
+**Download:** Assets, below, on the page of this version among the
+[releases of MoruMori-1](https://github.com/VSHT3/MoruMori-1/releases).
+
 What the next version has so far, and what still waits for its numbers. Nothing here is out
 yet, and it has not played 0.3.3. The networks are those of 0.3.3.
 
@@ -64,6 +67,25 @@ yet, and it has not played 0.3.3. The networks are those of 0.3.3.
   the slow cores of a 13900K. The files for Windows, for Android and for ARM Linux are built
   as before.
 
+And one that is for few people so far, because Windows gives nobody the right by itself:
+
+- **Large pages on Windows** (written by Damián's side, timed by Alexander's). If your account
+  has the right "Lock pages in memory", the hash table, the networks and what the threads
+  remember now lie on pages of 2 MB, as they do on Linux. On three hosted machines that brought
+  4.6, 7.7 and 17.3% more positions a second with one thread and Hash 64, 256 and 1024, and
+  5.6, 6.9 and 10.3% with four threads. The engine then says `info string N MB in large
+  pages`. Without the right nothing changes: 0.17 +/- 0.48% less time for a position. How to
+  switch the right on: [docs/using.md](docs/using.md#large-pages-on-windows).
+
+A repair for large hash tables on Linux (Alexander's side):
+
+- Where the free memory lies in small pieces, as after days of work, Linux clears the room for
+  every page of 2 MB that a program asks for. On a machine of ours a hash of 4 GB took 12 to 26
+  seconds that way and one of 8 GB 12 to 31, and 16 GB with one thread was not ready after two
+  minutes, so an app may have given up on the engine. Now it waits 2 seconds for such pages and a
+  quarter of a second more for each gigabyte, and takes the rest as it comes: about 4 seconds
+  for 4 GB and 4 to 8 for 8 GB. What is played is the same.
+
 And two repairs of what a search answers when its time is up. No match was played for them; we
 expect no Elo:
 
@@ -76,10 +98,6 @@ expect no Elo:
 
 **Waiting for its numbers:**
 
-- Large pages on Windows, for users who already hold the right to lock pages in memory. One
-  reading on one machine: 9.1 +/- 2.4% more speed with one thread and Hash 256. Nearly
-  nobody has that right, so it goes in only if nothing changes without it: 0 +/- 0.5% on
-  the clock.
 - A second network for half of the threads: +9.4 +/- 3.1 Elo with four threads at 10+0.1,
   +4.3 +/- 6.1 at 60+0.6 (2,000 games). One more match decides. This version does not wait
   for it.

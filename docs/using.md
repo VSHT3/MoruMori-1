@@ -45,6 +45,40 @@ the computer has cores to spare, and a quarter to half of the free memory.
   about 6 MB for each thread more.
 - `Move Overhead` can stay at 30. If it still loses on time, please open an
   issue with the time control and the app.
+- On Windows it uses large memory pages if the account has the right to them (see
+  below). Nobody has it by default, and without it nothing changes.
+
+## Large pages on Windows
+
+Windows can hand out memory in pages of 2 MB instead of 4 KB. The processor then
+finds its way in the hash table faster. On three processors, two from AMD and one
+from Intel, that gave 5 to 6% more positions a second with `Hash` at 64, 7 to 8%
+at 256 and 10 to 17% at 1024. Nothing but the speed changes.
+
+The engine uses such pages by itself if your account has the right "Lock pages in
+memory". Nobody has it by default, so an administrator has to give it:
+
+1. Press Windows+R, type `secpol.msc` and press Enter. Windows Home does not have
+   this window.
+2. Open "Local Policies", then "User Rights Assignment", and double-click "Lock
+   pages in memory".
+3. Choose "Add User or Group", type the name of your account and confirm.
+4. Sign out of Windows and in again. No restart is needed.
+5. If your account is itself an administrator, as the first one on a PC usually is,
+   also start the chess app with a right click and "Run as administrator". Windows
+   gives this right to no program that such an account starts the usual way. Any
+   other account does not need this step.
+
+When it worked, the engine says so before the first move, in the app's engine log:
+`info string 336 MB in large pages`, for example, with `Hash` at 256. That is the
+hash table and about 80 MB of networks and other tables. If the number is smaller
+than `Hash`, Windows did not have enough memory in one piece, and the hash table lies
+on ordinary pages as before; soon after the PC was started that is least likely. If
+it says nothing, the right is not there: look at steps 4 and 5 again.
+
+No other program can use this memory until the engine ends, so the engine always
+leaves an eighth of the PC's memory alone. The right counts for every program of
+that account. To take it back, remove the account from the same list.
 
 ## Commands
 

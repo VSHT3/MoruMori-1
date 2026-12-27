@@ -48,7 +48,7 @@ for c in $(ls -d /sys/devices/system/cpu/cpu[0-9]* | sed 's/.*cpu//' | sort -n);
   for i in 1 2; do echo "cpu$c $kind: $(nps taskset $mask ./engine 2>&1)"; done
 done
 
-echo; echo "== one thread, the system chooses the core; expected 1493920 nodes"
+echo; echo "== one thread, the system chooses the core; expected 1276886 nodes from 0.3.3"
 state
 nps ./engine
 

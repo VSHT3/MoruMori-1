@@ -13,11 +13,13 @@ error of its games counted by pairs of games on one opening. The list gives
 that opponent a rating r_i with a margin of its own. And an engine does better
 against some opponents than against others, whatever the ratings say. So
 
-    d_i + (rating on the list) = R + style_i + (error of the list) + (error of the games)
+    d_i / k + (rating on the list) = R + style_i + (error of the list) + (error of the games)
 
 with R our rating, the errors as published and as counted, and the spread of
-the styles estimated from the same games (half-normal prior, 10 Elo). R has a
-flat prior. The 95% range of R holds all three. 40,000 draws from the
+the styles estimated from the same games (half-normal prior, 10 Elo). k is how
+much longer a distance looks in our games than on the list, whose games are
+longer and more often drawn (prior: 1, give or take a factor of 1.4). R has a
+flat prior. The 95% range of R holds all of it. 40,000 draws from the
 posterior, each with the ratings of all other engines drawn too, give the
 place and the chance of being ahead of each of them: an engine we played is
 drawn with what our games say about it, any other from its margin alone.
@@ -77,6 +79,7 @@ ENTRIES = {
 }
 DRAWS = 40_000
 STYLE = 10.0  # Elo, scale of the prior of the styles' spread
+STRETCH = math.log(1.4)  # scale of the prior of log k
 
 
 # The lists.
@@ -187,23 +190,25 @@ def distance(pairs):
 # The fit.
 
 def fit(d, d_sd, r, r_sd, rng):
-    """Draws of our rating, of the opponents' ratings, and of the styles' spread."""
-    y, known = d + r, d_sd ** 2 + r_sd ** 2
-    grid = np.linspace(0, 40, 401)
-    var = known[None, :] + grid[:, None] ** 2
-    w = 1 / var
+    """Draws of our rating, of the opponents' ratings, of the styles' spread
+    and of the stretch k."""
+    styles, logs = np.linspace(0, 40, 161), np.linspace(-1, 1, 81)
+    style, stretch = (x.ravel() for x in np.meshgrid(styles, np.exp(logs)))
+    y = d / stretch[:, None] + r
+    w = 1 / ((d_sd / stretch[:, None]) ** 2 + r_sd ** 2 + style[:, None] ** 2)
     mean = (w * y).sum(1) / w.sum(1)
-    log = (-0.5 * (np.log(var) + (y - mean[:, None]) ** 2 * w).sum(1) - 0.5 * np.log(w.sum(1))
-           - 0.5 * (grid / STYLE) ** 2)
+    log = (-0.5 * ((y - mean[:, None]) ** 2 * w - np.log(w)).sum(1) - 0.5 * np.log(w.sum(1))
+           - len(d) * np.log(stretch) - 0.5 * (style / STYLE) ** 2 - 0.5 * (np.log(stretch) / STRETCH) ** 2)
     p = np.exp(log - log.max())
-    at = rng.choice(len(grid), DRAWS, p=p / p.sum())
+    at = rng.choice(len(p), DRAWS, p=p / p.sum())
     ours = rng.normal(mean[at], 1 / np.sqrt(w.sum(1)[at]))
     # What our games say of an opponent, beside what its list says.
-    seen_var = d_sd ** 2 + grid[at][:, None] ** 2
-    seen = ours[:, None] - d
+    k = stretch[at][:, None]
+    seen_var = (d_sd / k) ** 2 + style[at][:, None] ** 2
+    seen = ours[:, None] - d / k
     weight = r_sd ** 2 / (r_sd ** 2 + seen_var)
     theirs = rng.normal(r + weight * (seen - r), np.sqrt(weight * seen_var))
-    return ours, theirs, grid[at]
+    return ours, theirs, style[at], stretch[at]
 
 
 def interval(x):
@@ -221,7 +226,7 @@ def reading(pairs, which, rng, full=True):
     r = np.array([by_name[entry(o, which)]["rating"] for o in played], float)
     r_sd = np.array([by_name[entry(o, which)]["sd"] for o in played])
     d, d_sd, score, drawn, n = map(np.array, zip(*(distance(pairs[o]) for o in played)))
-    ours, theirs, style = fit(d, d_sd, r, r_sd, rng)
+    ours, theirs, style, stretch = fit(d, d_sd, r, r_sd, rng)
     if not full:
         print(f"  {TITLES[which]:14s} {interval(ours)}, {n.sum()} games, score {100 * (score * n).sum() / n.sum():.1f}%, "
               f"draws {100 * (drawn * n).sum() / n.sum():.1f}%")
@@ -234,11 +239,9 @@ def reading(pairs, which, rng, full=True):
               f"{100 * drawn[i]:5.1f}%   {r[i] + d[i]:4.0f} +/- {alone:.0f}")
     print(f"  all: {n.sum()} games, score {100 * (score * n).sum() / n.sum():.1f}%, "
           f"draws {100 * (drawn * n).sum() / n.sum():.1f}%")
-    w = 1 / (d_sd ** 2 + r_sd ** 2)
-    line = np.polyfit(r, -d, 1, w=np.sqrt(w))[0]
-    line_sd = 1 / math.sqrt((w * (r - np.average(r, weights=w)) ** 2).sum())
     print(f"  rating {interval(ours)}; styles spread by {np.median(style):.0f} Elo; "
-          f"a point of the list's distance is {line:.2f} +/- {1.96 * line_sd:.2f} of ours")
+          f"distances look {np.median(stretch):.2f} times as long as on the list "
+          f"({np.percentile(stretch, 2.5):.2f} to {np.percentile(stretch, 97.5):.2f})")
     for one_core in ((True,) if which == "frc" else (False, True)):
         others = best_of_each(rows, one_core, which)
         if which == "cegt" and not one_core:

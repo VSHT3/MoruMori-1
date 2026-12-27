@@ -730,6 +730,8 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
             "bench" => {
                 engine.halt();
                 crate::bench::run(tokens.get(1).and_then(|s| s.parse().ok()));
+                // It had an engine of its own, with one thread: this session's count holds again.
+                search::expect(engine.threads);
             }
             "wait" => engine.wait(),
             _ => println!("info string unknown command: {cmd}"),

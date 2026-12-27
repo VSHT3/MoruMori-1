@@ -614,3 +614,39 @@ fn castling_in_chess960() {
     app.send("setoption name UCI_Chess960 value false");
     assert_eq!(castle(&mut app, "1rk3r1/pppppppp/8/8/8/8/PPPPPPPP/1RK3R1 w GBgb - 0 1", "c1b1"), "c1b1");
 }
+
+/// `bench` searches with an engine of its own, which has one thread. The session goes on with
+/// the values for several threads all the same. (Seen by its nodes: here those values are set to
+/// leave out so much that the ones for one thread take two to four times as many.)
+#[cfg(all(feature = "tune", not(single)))]
+#[test]
+fn bench_leaves_the_session_as_it_was() {
+    let mut app = App::start();
+    app.send("setoption name Threads value 2");
+    for (name, value) in [
+        ("eff_quiet_base", 250),
+        ("eff_quiet_div", 150),
+        ("eff_cut", 4096),
+        ("eff_cut_blind", 3072),
+        ("eff_ttpv", 0),
+        ("eff_ttpv_score", -500),
+        ("eff_ttpv_depth", -500),
+        ("eff_hist_quiet", 3000),
+        ("hist_prune", 500),
+    ] {
+        app.send(&format!("setoption name {name}_several value {value}"));
+    }
+    let nodes = |app: &mut App| -> i64 {
+        ["e2e4 e7e5 g1f3", "d2d4 g8f6 c2c4 e7e6", "c2c4 e7e5 b1c3", "e2e4 c7c5 g1f3 d7d6"]
+            .iter()
+            .map(|line| {
+                let heard = app.ask(&format!("ucinewgame\nposition startpos moves {line}\ngo depth 15"), "bestmove");
+                number(&heard[heard.len() - 2], "nodes")
+            })
+            .sum()
+    };
+    let before = nodes(&mut app);
+    app.send("bench 2");
+    let after = nodes(&mut app);
+    assert!(after < before * 3 / 2, "{before} nodes before the bench, {after} after it");
+}

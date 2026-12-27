@@ -205,6 +205,8 @@ pub struct Shared {
     /// that no answer is ever half one thread's and half another's. Empty for
     /// one thread.
     told: Vec<AtomicU64>,
+    /// What the first thread leaves out of the network.
+    cut: Mutex<nnue::Choice>,
 }
 
 impl Shared {
@@ -219,6 +221,7 @@ impl Shared {
             hit: Mutex::new(None),
             networks: (0..crew.places()).map(|_| Mutex::default()).collect(),
             told: (0..if crew.threads() > 1 { TOLD } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
+            cut: Mutex::default(),
             crew,
         })
     }
@@ -1335,11 +1338,14 @@ impl Worker {
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
         self.plan = [[0; 64]; 2];
+        self.nnue.forget_cut();
+        *self.sh.cut.lock().unwrap() = Default::default();
     }
 
     pub fn forget_network(&mut self) {
         self.net = None;
         self.nnue.forget_network();
+        *self.sh.cut.lock().unwrap() = Default::default();
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -3029,6 +3035,7 @@ impl Worker {
         self.net = self.sh.network(self.id);
         if let Some(net) = self.net {
             self.nnue.reset(net, pos);
+            self.nnue.cut(net, main, true, &self.sh.cut);
         }
         let game_len = self.keys.len();
 
@@ -3089,6 +3096,9 @@ impl Worker {
         let mut printed = Move::NONE;
 
         for depth in 1..=max_depth {
+            if let Some(net) = self.net {
+                self.nnue.cut(net, main, false, &self.sh.cut);
+            }
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
             let score = self.aspire(pos, depth, result.score, result.best);

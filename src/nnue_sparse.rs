@@ -34,6 +34,10 @@ use super::THREAT_HIDDEN;
 use super::OUTPUT_BUCKETS;
 use std::mem::MaybeUninit;
 
+#[cfg(threats)]
+#[path = "nnue_cut.rs"]
+pub mod cut;
+
 pub const L2: usize = 32;
 /// One unit of the network's output: 127 (an activation of 1) times 1024 (a
 /// last-layer weight of 1).

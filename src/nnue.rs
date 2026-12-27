@@ -80,6 +80,13 @@ pub use threat_acc::print_stats;
 #[cfg(threats)]
 use threat_acc::refresh;
 
+/// What a search leaves out of the network (src/nnue_cut.rs), for its threads
+/// to share.
+#[cfg(threats)]
+pub use sparse::cut::Choice;
+#[cfg(not(threats))]
+pub type Choice = ();
+
 /// Whether rooks have a say in which network answers where there is no queen,
 /// and whether queens have one, or the men alone.
 const ROOKS_ASK: bool = differ(0, 1);
@@ -920,6 +927,8 @@ pub struct Accumulators {
     /// Its maps, for `push`, which does not see it.
     #[cfg(not(threats))]
     maps: Maps,
+    #[cfg(threats)]
+    cut: sparse::cut::Cut,
 }
 
 // The raw pointer is only compared, never dereferenced.
@@ -1230,6 +1239,31 @@ impl Accumulators {
             cache_net: std::ptr::null(),
             #[cfg(not(threats))]
             maps: Maps::read(&[0; HEADER]),
+            #[cfg(threats)]
+            cut: sparse::cut::Cut::new(),
+        }
+    }
+
+    /// Between two iterations, and with `begin` before the first: choose what
+    /// to leave out of the network, or take over what the `first` thread chose.
+    #[cfg_attr(not(threats), allow(unused_variables))]
+    pub fn cut(&mut self, net: &Network, first: bool, begin: bool, shared: &std::sync::Mutex<Choice>) {
+        #[cfg(threats)]
+        if sparse::cut::on() {
+            let heads = |part: usize| &net.parts[part].heads[..];
+            if begin {
+                self.cut.begin(first, heads, shared);
+            } else {
+                self.cut.renew(first, heads, shared);
+            }
+        }
+    }
+
+    /// Answer with the whole network again, and forget what was counted.
+    pub fn forget_cut(&mut self) {
+        #[cfg(threats)]
+        {
+            self.cut = sparse::cut::Cut::new();
         }
     }
 
@@ -1237,6 +1271,7 @@ impl Accumulators {
     /// the one the cache was filled from.
     pub fn forget_network(&mut self) {
         self.cache_net = std::ptr::null();
+        self.forget_cut();
     }
 
     /// Start a search: compute both views of the root position.

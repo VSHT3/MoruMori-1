@@ -468,6 +468,18 @@ params! {
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
 
+    // The network cut to the tree (src/nnue_cut.rs): how many of the first layer's
+    // products a search uses; with 1,024 all of them, and nothing is counted.
+    cut_width = 1024, 512, 1024;
+    // One evaluation in so many is looked at: while a network answers whole, and
+    // once it is cut. (A build that keeps the sums cut pays for the second.)
+    cut_every = 8, 1, 1024;
+    cut_rare = 128, 1, 65536;
+    // The first choice of a search comes after so many evaluations, and so many
+    // percent of the counts go on to the next search.
+    cut_first = 4096, 256, 1048576;
+    cut_carry = 90, 0, 100;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.

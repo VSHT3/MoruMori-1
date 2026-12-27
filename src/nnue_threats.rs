@@ -771,7 +771,8 @@ impl Accumulators {
                 self.evaluate_view(net, pos, ply, persp, from[persp], &mut l1);
             }
         }
-        let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
+        let head = self.cut.head(self.part, &net.heads, bucket, pos.stm, &l1, net.out_scale);
+        let cp = sparse::output(head, &l1) * net.out_scale / (sparse::UNIT << 10);
         // Never a score the search could mistake for a forced mate.
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
     }

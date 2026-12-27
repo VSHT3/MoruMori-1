@@ -450,6 +450,9 @@ struct Stack {
     /// The move that gave the last search of this node its beta cutoff, if a move did
     /// (kept for `f_same_reply` only).
     reply: Move,
+    /// Number of the move that gave the last search of this node its beta cutoff, 0 if none
+    /// did (kept for `f_d3_hard_won` only).
+    refuted_at: i32,
     /// Hash of the pawns of this node (`f_dr_new`).
     pawn_hash: u64,
     /// Plies that the nodes on the path to this one, and this one, took off
@@ -474,6 +477,7 @@ const EMPTY_STACK: Stack = Stack {
     former_pv: false,
     pawns: 0,
     reply: Move::NONE,
+    refuted_at: 0,
     pawn_hash: 0,
     lost: 0,
 };
@@ -2667,6 +2671,8 @@ impl Worker {
         let mut replies = [Move::NONE; 8];
         let mut n_replies = 0;
         let mut same = Move::NONE;
+        // A late move was refuted by the third reply or a later one (`f_d3_hard_won`).
+        let mut hard_won = false;
         let cutoffs_below = self.stack[s + 1].cutoffs;
         let mut first_again = false;
 
@@ -2821,6 +2827,9 @@ impl Worker {
             self.stack[s].number = seen as i32;
             owed_last = self.borrowed;
             let nodes_before = self.nodes;
+            if f_d3_hard_won() != 0 {
+                self.stack[s + 1].refuted_at = 0;
+            }
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             // What is left beyond whole plies (`f_v_carry`).
@@ -2904,6 +2913,9 @@ impl Worker {
                 if f_pat_no_vote() != 0 {
                     spared += (90 - 9 * new_depth).max(11);
                 }
+                if f_d3_hard_won() != 0 {
+                    spared += (16 * new_depth).min(140 - 8 * new_depth).max(16) - PLY * (hard_won && !cut_node) as i32;
+                }
                 if f_p4_after() != 0 && depth >= 10 && stands != -INF {
                     let middle = 24 * new_depth - 66;
                     spared -= (eff_after() * 2 * (stands - alpha + middle).clamp(-384, 384) / 128).clamp(-PLY, PLY);
@@ -2985,6 +2997,9 @@ impl Worker {
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
+                if f_d3_hard_won() != 0 && score <= alpha {
+                    hard_won |= self.stack[s + 1].refuted_at > 2;
+                }
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
@@ -3059,6 +3074,9 @@ impl Worker {
                         self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
                     }
                     if score >= beta {
+                        if f_d3_hard_won() != 0 {
+                            self.stack[s].refuted_at = seen as i32;
+                        }
                         cut_cost = self.nodes - nodes_before;
                         break;
                     }

@@ -478,6 +478,12 @@ params! {
     // it and is still possible after it, and half a ply more if two replies were
     // needed or it makes that one impossible.
     f_same_reply = 0, 0, 1;
+    // Where no cut is expected and an earlier late move was refuted only by the third reply or a
+    // later one, the late moves that follow get a ply back: the opponent's answers are hard to
+    // find here. Counted at 300,000 nodes a move in an older build: there more depth turns 2.4 times (to
+    // the full depth) and 1.6 to 2.6 times (one ply) as many answers for its nodes as at other late
+    // looks. Never played.
+    f_d3_hard_won = 0, 0, 1;
     // Where a cut is expected and the table has a move, that move's own child is looked up before
     // the null move, ProbCut and the test against the others: if it stands there as deep as a
     // full look and gives beta, that is the answer. Nodes to depth 18 x0.87 [0.82, 0.92] on 151

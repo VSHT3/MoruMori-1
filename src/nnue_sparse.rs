@@ -58,6 +58,36 @@ pub struct Head {
     l2_b: [i32; L2],
     l3_w: [i32; L2],
     l3_b: i32,
+    /// What `sums_in_16_bits` says of the two layers.
+    #[cfg(target_feature = "avx2")]
+    narrow: [bool; 2],
+}
+
+#[cfg(target_feature = "avx2")]
+impl Head {
+    /// Whether the products of four blocks fit into 16 bits when they are added up,
+    /// whatever the inputs (0..=127): in the first layer those of any four, in the
+    /// second those of its first four and of its last four. Then `avx2` widens four
+    /// blocks together (`dot_four`). A sum takes two products from each block, and
+    /// it is largest with all weights of one sign at 127 and the others at 0.
+    fn sums_in_16_bits(&self) -> [bool; 2] {
+        fn fit<const N: usize>(blocks: &[[i8; N]], most_of_four: impl Fn(&mut [i32]) -> i32) -> bool {
+            (0..N).step_by(2).all(|at| {
+                [1, -1].into_iter().all(|sign| {
+                    let pair = |b: &[i8; N]| b[at..at + 2].iter().map(|&w| (sign * w as i32).max(0)).sum();
+                    let mut pairs: Vec<i32> = blocks.iter().map(pair).collect();
+                    127 * most_of_four(&mut pairs) <= i16::MAX as i32
+                })
+            })
+        }
+        let any = |pairs: &mut [i32]| {
+            let from = pairs.len() - 4;
+            pairs.select_nth_unstable(from);
+            pairs[from..].iter().sum()
+        };
+        let in_order = |pairs: &mut [i32]| pairs.chunks(4).map(|four| four.iter().sum()).max().unwrap_or(0);
+        [fit(&self.l1_w, any), fit(&self.l2_w, in_order)]
+    }
 }
 
 /// The first layer's input, and which of its blocks of four bytes are not
@@ -66,9 +96,9 @@ pub struct Head {
 #[repr(C, align(64))]
 pub struct Input {
     bytes: MaybeUninit<[u8; HIDDEN]>,
-    /// One more block, always zero: what `avx2::layer1` fills its last group
+    /// One more block, always zero: what `avx512::output` fills its last group
     /// of blocks with.
-    #[cfg(target_feature = "avx2")]
+    #[cfg(avx512)]
     zero: [u8; 4],
     /// Bit b of the set: block b (bytes 4b..4b+4) is not zero.
     bits: [u8; WORDS * 8],
@@ -113,7 +143,7 @@ impl Input {
         const { assert!(HIDDEN % 64 == 0) };
         Input {
             bytes: MaybeUninit::uninit(),
-            #[cfg(target_feature = "avx2")]
+            #[cfg(avx512)]
             zero: [0; 4],
             bits: [0; WORDS * 8],
         }
@@ -168,6 +198,10 @@ pub fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
     head.l2_b.iter_mut().zip(take(4 * L2).chunks_exact(4)).for_each(|(d, b)| *d = int(b));
     head.l3_w.iter_mut().zip(take(2 * L2).chunks_exact(2)).for_each(|(d, b)| *d = i16::from_le_bytes([b[0], b[1]]) as i32);
     head.l3_b = int(take(4));
+    #[cfg(target_feature = "avx2")]
+    {
+        head.narrow = head.sums_in_16_bits();
+    }
 }
 
 /// The weights of a format 3 file: input weights (8 bits), their biases (16
@@ -1076,6 +1110,17 @@ mod avx2 {
         }
     }
 
+    /// `dot` of four `x` without VNNI, for weights whose products can be added up in
+    /// 16 bits (`Head::narrow`): four instructions less than four times `dot`.
+    #[inline(always)]
+    unsafe fn dot_four(sum: __m256i, x: [__m256i; 4], w: [*const i8; 4]) -> __m256i {
+        unsafe {
+            let of = |k: usize| _mm256_maddubs_epi16(x[k], _mm256_loadu_si256(w[k].cast()));
+            let four = _mm256_add_epi16(_mm256_add_epi16(of(0), of(1)), _mm256_add_epi16(of(2), of(3)));
+            _mm256_add_epi32(sum, _mm256_madd_epi16(four, _mm256_set1_epi16(1)))
+        }
+    }
+
     /// The positions of the set bits of each byte, lowest first.
     static SET_BITS: [[u8; 8]; 256] = {
         let mut t = [[0; 8]; 256];
@@ -1094,22 +1139,29 @@ mod avx2 {
         t
     };
 
-    /// The blocks of `l1` that are not zero to `list`, and their number.
-    /// Every byte of the bit set costs the same steps, whatever its bits, so
-    /// there is no branch to mispredict. Up to eight entries past the last
-    /// one are overwritten.
+    /// Blocks that one list can name: their numbers are bytes.
+    const PAGE: usize = 256;
+
+    /// The numbers of the set bits of `bits`, the blocks that are not zero, to `list`,
+    /// and how many they are. After them the list goes on with four times a block
+    /// that is zero, for the last group of `layer1` (without one the list is full, and
+    /// so is its last group). Every byte of the bit set costs the same steps, whatever
+    /// its bits, so there is no branch to mispredict.
     #[inline(always)]
-    unsafe fn list_blocks(l1: &Input, list: *mut u16) -> usize {
-        unsafe {
-            let mut n = 0;
-            for (i, &m) in l1.bits[..HIDDEN / 32].iter().enumerate() {
-                let set = _mm_loadl_epi64(SET_BITS.as_ptr().add(m as usize).cast());
-                let blocks = _mm_add_epi16(_mm_cvtepu8_epi16(set), _mm_set1_epi16(8 * i as i16));
-                _mm_storeu_si128(list.add(n).cast(), blocks);
-                n += m.count_ones() as usize;
-            }
-            n
+    unsafe fn list_blocks(bits: &[u8], list: &mut MaybeUninit<[u8; PAGE + 8]>) -> usize {
+        debug_assert!(bits.len() <= PAGE / 8);
+        let list = list.as_mut_ptr().cast::<u8>();
+        let (mut n, mut first) = (0, 0u64);
+        for &m in bits {
+            let set = u64::from_le_bytes(SET_BITS[m as usize]);
+            // SAFETY: `n` is at most `PAGE` - 8 here, and at most `PAGE` below.
+            unsafe { list.add(n).cast::<u64>().write_unaligned(set.wrapping_add(first)) };
+            first = first.wrapping_add(0x0808_0808_0808_0808);
+            n += m.count_ones() as usize;
         }
+        let zero = bits.iter().position(|&m| m != 255).map_or(0, |i| 8 * i + bits[i].trailing_ones() as usize);
+        unsafe { list.add(n).cast::<[u8; 4]>().write([zero as u8; 4]) };
+        n
     }
 
     #[inline(always)]
@@ -1122,28 +1174,35 @@ mod avx2 {
         const U: usize = 8 / V;
         const { assert!(L1 == 16 || L1 == 32) };
         unsafe {
-            let mut list = MaybeUninit::<[u16; HIDDEN / 4 + 8]>::uninit();
-            let list = list.as_mut_ptr().cast::<u16>();
-            let n = list_blocks(l1, list);
-            // The last group is filled with the block of zeros after the
-            // input. It meets the bytes after the weights (the bias), which
-            // it multiplies by zero.
-            _mm_storel_epi64(list.add(n).cast(), _mm_set1_epi16((HIDDEN / 4) as i16));
-            let w = (head as *const Head).cast::<i8>();
-            const { assert!(std::mem::offset_of!(Head, l1_w) == 0 && std::mem::offset_of!(Input, bytes) == 0) };
-            const { assert!(std::mem::offset_of!(Input, zero) == HIDDEN) };
-            let x = (l1 as *const Input).cast::<i32>();
+            let mut list = MaybeUninit::uninit();
             let mut s = [_mm256_setzero_si256(); U * V];
-            let mut at = 0;
-            while at < n {
-                for k in 0..U {
-                    let i = *list.add(at + k) as usize;
-                    let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
-                    for v in 0..V {
-                        s[V * k + v] = dot::<VNNI>(s[V * k + v], xi, w.add(i * 4 * L1 + 32 * v));
+            for page in 0..(HIDDEN / 4).div_ceil(PAGE) {
+                let bits = &l1.bits[page * PAGE / 8..(HIDDEN / 32).min((page + 1) * PAGE / 8)];
+                let n = list_blocks(bits, &mut list);
+                let list = list.as_ptr().cast::<u8>();
+                let w = head.l1_w.as_ptr().add(page * PAGE).cast::<i8>();
+                let x = l1.bytes.as_ptr().cast::<i32>().add(page * PAGE);
+                let mut at = 0;
+                if !VNNI && U == 4 && head.narrow[0] {
+                    while at < n {
+                        let i: [usize; 4] = std::array::from_fn(|k| *list.add(at + k) as usize);
+                        let x = i.map(|i| _mm256_set1_epi32(x.add(i).read_unaligned()));
+                        for v in 0..V {
+                            s[v] = dot_four(s[v], x, i.map(|i| w.add(i * 4 * L1 + 32 * v)));
+                        }
+                        at += 4;
                     }
                 }
-                at += U;
+                while at < n {
+                    for k in 0..U {
+                        let i = *list.add(at + k) as usize;
+                        let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
+                        for v in 0..V {
+                            s[V * k + v] = dot::<VNNI>(s[V * k + v], xi, w.add(i * 4 * L1 + 32 * v));
+                        }
+                    }
+                    at += U;
+                }
             }
             let b = head.l1_b.as_ptr().cast::<__m256i>();
             let mut y = [0i32; L1];
@@ -1166,10 +1225,19 @@ mod avx2 {
             let x = x.as_ptr().cast::<i32>();
             let b = head.l2_b.as_ptr().cast::<__m256i>();
             let mut s = [_mm256_loadu_si256(b), _mm256_loadu_si256(b.add(1)), _mm256_loadu_si256(b.add(2)), _mm256_loadu_si256(b.add(3))];
-            for j in 0..2 * L1 / 4 {
-                let xj = _mm256_set1_epi32(x.add(j).read_unaligned());
-                for r in 0..4 {
-                    s[r] = dot::<VNNI>(s[r], xj, w.add(j * 4 * L2 + 32 * r));
+            if !VNNI && head.narrow[1] {
+                for j in (0..2 * L1 / 4).step_by(4) {
+                    let x = std::array::from_fn(|k| _mm256_set1_epi32(x.add(j + k).read_unaligned()));
+                    for r in 0..4 {
+                        s[r] = dot_four(s[r], x, std::array::from_fn(|k| w.add((j + k) * 4 * L2 + 32 * r)));
+                    }
+                }
+            } else {
+                for j in 0..2 * L1 / 4 {
+                    let xj = _mm256_set1_epi32(x.add(j).read_unaligned());
+                    for r in 0..4 {
+                        s[r] = dot::<VNNI>(s[r], xj, w.add(j * 4 * L2 + 32 * r));
+                    }
                 }
             }
             let mut y = [0i32; L2];
@@ -1912,6 +1980,54 @@ mod tests {
             assert_eq!(output(head, &l1), output_by_layers::<false>(head, &l1));
             let x: [u8; 2 * L1] = std::array::from_fn(|_| (next() % 128) as u8);
             assert_eq!(layer2::<false>(head, &x), scalar::layer2(head, &x));
+        }
+    }
+
+    /// Weights as large as sums of 16 bits allow give the integers of the plain
+    /// loops too, with every input at its largest; one more, and they are not taken
+    /// for such.
+    #[cfg(target_feature = "avx2")]
+    #[test]
+    fn sums_in_16_bits_hold_the_largest() {
+        let mut net = random_network(0x16B1);
+        let mut next = rng(7);
+        let head = &mut net.parts[0].heads[0];
+        // Two weights of each of four blocks: 127 * 8 * 32 = 32512.
+        for round in 0..60 {
+            let reach = 32;
+            let mut weight = || match round % 3 {
+                0 => reach,
+                1 => -reach,
+                _ => (next() % (2 * reach as u64 + 1)) as i8 - reach,
+            };
+            head.l1_w.iter_mut().flatten().for_each(|w| *w = weight());
+            head.l2_w.iter_mut().flatten().for_each(|w| *w = weight());
+            head.narrow = head.sums_in_16_bits();
+            assert_eq!(head.narrow, [true; 2]);
+            let mut l1 = Input::new();
+            // From no block that is not zero to all of them.
+            let full = [0, 1, 50, 99, 100][round / 3 % 5];
+            for byte in (0..HIDDEN).step_by(32) {
+                let v: [u32; 8] = std::array::from_fn(|_| if next() % 100 < full { 0x7F7F_7F7F } else { 0 });
+                unsafe { l1.bytes().add(byte).cast::<[u32; 8]>().write_unaligned(v) };
+                l1.mark((0..8).map(|k| ((v[k] != 0) as u8) << k).sum(), byte);
+            }
+            assert_eq!(layer1::<false>(head, &l1), scalar::layer1(head, &l1));
+            let x = [127; 2 * L1];
+            assert_eq!(layer2::<false>(head, &x), scalar::layer2(head, &x));
+        }
+        // Four blocks far apart whose products leave the 16 bits, up or down.
+        for sign in [1, -1] {
+            head.l1_w = [[0; 4 * L1]; HIDDEN / 4];
+            head.l2_w = [[0; 4 * L2]; 2 * L1 / 4];
+            for b in [3, 40, 41, HIDDEN / 4 - 1] {
+                head.l1_w[b][6..8].fill(33 * sign);
+            }
+            head.l2_w[4..8].iter_mut().for_each(|b| b[10..12].fill(33 * sign));
+            assert_eq!(head.sums_in_16_bits(), [false; 2]);
+            head.l1_w[40][6] = 0;
+            head.l2_w[5][11] = 0;
+            assert_eq!(head.sums_in_16_bits(), [true; 2]);
         }
     }
 }

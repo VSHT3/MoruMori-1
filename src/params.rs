@@ -494,13 +494,14 @@ params! {
     doubt_most = 28, 0, 128;
     // A late quiet that never had a lesson under these very pawns is spared more, any
     // other one less. The pawn history cannot tell: its 512 rows are shared.
-    // Of the late quiets known from elsewhere three in ten are new under their pawns. At equal history
+    // Of the late quiets known from elsewhere 38 to 49% are new under their pawns as the rule plays, so
+    // these two leave the depth of late quiets as it was on average. At equal history
     // they pass 0.7 times as often as the others at 7 to 13 plies, and a full look at them
     // finds 0.6 times as many faults for its nodes (100,000 and 400,000 nodes a move).
     // (No like idea known to us.)
     f_dr_new = 0, 0, 1;
     new_more = 300, -500, 2048;
-    new_less = 130, -500, 2048;
+    new_less = 250, -500, 2048;
     // The pawn history gets 8,192 rows for 512: fewer structures share one.
     // With 512 rows and tables carried through a game, 11% of the nodes find their row last taught
     // by other pawns (400,000 nodes a move), and one late quiet in six looks known here though it never

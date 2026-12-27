@@ -41,16 +41,17 @@ const SETS: [Set; N] = [
     set("common, double steps", [1; 6], 2, 1, 16),
     set("pawns common", [1, 0, 0, 0, 0, 0], 1, 1, 16),
     set("pieces common", [0, 1, 1, 0, 0, 0], 1, 1, 16),
-    set("minor common", [0, 0, 0, 1, 0, 0], 1, 1, 16),
+    set("(joint, own part)", [0; 6], 1, 1, 16),
     set("two moves common", [0, 0, 0, 0, 1, 0], 1, 1, 16),
-    set("four moves common", [0, 0, 0, 0, 0, 1], 1, 1, 16),
+    set("(joint, common part)", [1; 6], 1, 1, 16),
     set("boards common", [1, 1, 1, 1, 0, 0], 1, 1, 16),
     set("moves common", [0, 0, 0, 0, 1, 1], 1, 1, 16),
 ];
 /// Readings that nobody learns for: nothing, the mean of the four threads' own,
 /// that of those which know the cell, own or else the common one, the mean of
 /// own and common.
-const MORE: [&str; 5] = ["none", "mean of four", "mean of who knows", "own, else common", "own and common"];
+const MORE: [&str; 6] = ["none", "mean of four", "mean of who knows", "own, else common", "own and common", "own and common, taught together"];
+const JOINT: [usize; 2] = [9, 11];
 const ALL: usize = N + MORE.len();
 
 static CELLS: LazyLock<Vec<Vec<AtomicI16>>> =
@@ -123,6 +124,7 @@ pub fn look(id: usize, keys: [u64; TABLES], stm: usize, sample: bool, known: boo
     let (own, common) = (cells(0, &keys, stm, id), cells(4, &keys, stm, id));
     all[N + 3] = cp(sum(&std::array::from_fn(|t| if own[t] != 0 { own[t] } else { common[t] })) as f32);
     all[N + 4] = (all[0] + all[4]) / 2.0;
+    all[N + 5] = (all[JOINT[0]] + all[JOINT[1]]) / 2.0;
     let mut tally = TALLY[id].lock().unwrap();
     tally.wrong += (stale[0] != actual) as u64;
     for other in (0..THREADS).filter(|&k| k != id) {
@@ -163,7 +165,8 @@ pub fn teach(id: usize, seen: &Seen, error: i32, bound: u8, depth: i32) {
     let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
     let limit = corr_limit() * GRAIN;
     for s in 0..N {
-        let left = error - seen.stale[s];
+        let p = if JOINT.contains(&s) { (seen.stale[JOINT[0]] + seen.stale[JOINT[1]]) / 2 } else { seen.stale[s] };
+        let left = error - p;
         if !holds(left as f32) {
             continue;
         }

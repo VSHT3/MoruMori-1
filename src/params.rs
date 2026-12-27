@@ -481,7 +481,7 @@ params! {
     f_k6_steady = 0, 0, 1;
     // What the search one move earlier found four plies deeper and more is not written over
     // by the first, shallow iterations of this one, as within one search. 8 and 16% of all
-    // nodes ask what was lost so. Harm of words up to a ply too deep 115 and 34; of the
+    // nodes ask what was lost so. Harm of words up to a ply too deep 113 and 34; of the
     // others the judge says little, for it is no deeper than they are.
     f_k6_last_search = 0, 0, 1;
     // A root move that took under a 256th of the last iteration rests every second one from
@@ -493,9 +493,9 @@ params! {
     // 183 where it has failed low once or twice.
     f_k6_low = 0, 0, 1;
     // A late quiet after three failed moves, a cut expected, the evaluation 25 and more above
-    // alpha: a ply back. (Found by FreeMind on another build.) Refused wrongly in 2.4 and
-    // 3.1%, late quiets as a whole in 0.7 and 0.6%; a ply more mends 4,900 and 4,200
-    // [-1,400, 9,900] answers for a million nodes, elsewhere 220.
+    // alpha: a ply back. (Found by FreeMind on another build.) Refused wrongly in 2.0 and
+    // 3.1%, late quiets as a whole in 0.7 and 0.6%; a ply more mends 6,200 and 4,200 answers
+    // for a million nodes, elsewhere 220 (few cases: both margins reach below zero).
     f_k6_lead = 0, 0, 1;
     // It is paid for here: no cut expected, the evaluation 75 and more below alpha, half a
     // ply less. Refused wrongly in 0.03 and 0.05%.

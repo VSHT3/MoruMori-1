@@ -509,6 +509,10 @@ params! {
     // nodes a move, 0.29, 0.62, 0.25% at 1,000,000: there an old mark says nothing any more, and
     // buys three times the nodes a look. (CarryMind. At 50,000 nodes -5.2 +/- 4.4.)
     f_c6_marks = 0, 0, 1;
+    f_s7_loud = 0, 0, 1;
+    s7_mid = -3000, -20000, 20000;
+    s7_times = 256, 0, 1024;
+
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

@@ -324,6 +324,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rules for what a long search has and a short one has not (`f_k6_*`, `rules/six-long`, 2026-12-27) | `rules/six-plain` | rejected |
 | Deep results of the last search spared from shallow bounds of the new one (`f_spare_older`), 2026-12-27 |  | rejected |
 | Whose bound, whose move, whose checks: three suspects of the hash table, 2026-12-27 |  | rejected |
+| Three places where our own rules might judge a late move or a capture twice (`f_pat_no_vote`), 2026-12-27 |  | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
@@ -913,6 +914,7 @@ marked *uncertain*.
 | Rules for what a long search has and a short one has not (`f_k6_*`, `rules/six-long`, 2026-12-27) | three of them reach a depth with 0.73 [0.63, 0.84] of the nodes at a million nodes a move and read **-4.5 +/- 6.1**, real clock 60+0.6 (2,000 games, Ptnml [0, 175, 676, 149, 0]) | rejected; `f_k6_low` goes into the sixth round |
 | Deep results of the last search spared from shallow bounds of the new one (`f_spare_older`), 2026-12-27 | nodes to a depth x0.94 [0.91, 0.98] at 100,000 and x0.86 [0.81, 0.91] at 400,000 a move; the moves are no better (+0.02 +/- 0.04 points of 100 a move, a sham's margin 0.05) | rejected before games |
 | Whose bound, whose move, whose checks: three suspects of the hash table, 2026-12-27 | an entry whose bound and move come from different searches 0.25 to 0.46% of the singular tests, a wrong node 0.009%; a pass's bound beside an older move 5 to 8%, no fault; quiescence bounds without quiet checks 1.65% of its cuts | closed |
+| Three places where our own rules might judge a late move or a capture twice (`f_pat_no_vote`), 2026-12-27 | a bound of standing pat costs a late move its depth in 6 cases for 1,000 nodes; without it 0.5% of the looks turn, 240 of 316 rightly; the history of a capture is right the second time as well, an early lesson turns nothing | open: `f_pat_no_vote` is to ride in the long match, the two others rejected before games |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -5324,6 +5326,47 @@ in 0.3.3 are rejected.
 - Beside them "an evaluation alone pushes a result out of a full bucket": closed by "Hash table under pressure" and the counts of our own store.
 - Verdict: closed, no rule.
 - Code: none in the repository.
+
+### Three places where our own rules might judge a late move or a capture twice (`f_pat_no_vote`), 2026-12-27
+
+- Date: 2026-12-27. Damián's agent, after a second reading of the search that named the places. `5157459`
+  (bench 1276886), one thread, the bundled network. No games between two forms.
+- What and why: three times one fact seemed to be held against the same move twice.
+  1. A late move loses 771/1024 of a ply when the hash table holds a lower bound of the position after it that says the
+     move fails. If quiescence got that bound by standing pat, it is the evaluation after the move once more, which has
+     had its say already.
+  2. A capture that its history has put back behind the quiets meets the same history again in its hope and in its exchange.
+  3. A first look that fails low in the child teaches the parent's late quiet at once, before a deeper look has confirmed it.
+- How: own games walked along with the tables kept, 100 games and 300 searches of 100,000 nodes (hash 32 MB), 31 games and
+  62 searches of 1,600,000 (128 MB). At cases drawn by lot the process was copied: one copy went on as today, one the
+  other way until the node returned, and where the two differed a third searched the node two plies deeper. In a control run
+  3,743 copies that went on as today were compared with the search itself: none differed.
+- Result, first number at 100,000 nodes, second at 1,600,000. "Turned": the look ends on the other side of alpha. "Right":
+  the deeper search says so too, of those turned.
+
+  | The other way | cases in 1,000 nodes | nodes below | turned | right |
+  |---|---|---|---|---|
+  | **1. a bound of standing pat has no vote** | 5.9 / 6.1 | 1.9 / 2.3% | 0.51 / 0.49% | **117 of 152 / 123 of 164** |
+  | .. for comparison: a bound of a capture or a search has none | 32 / 43 | 18 / 31% | 0.26 / 0.18% | 56 of 85 / 45 of 79 |
+  | .. for comparison: a late move without such a bound gets as much more | 92 / 110 | 30 / 44% | 0.25 / 0.21% | 56 of 75 / 51 of 75 |
+  | 2. a capture that only history refuses is let in | 8.9 / 11.8 | none today | 1.54 / 1.94% | 94 of 345 / 160 of 569 |
+  | 2. a capture that only history lets in is refused | 5.5 / 6.7 | 1.1 / 1.4% | 1.04 / 1.10% | 12 of 171 / 11 of 225 |
+  | 3. the lesson waits for the second look | 2.8 / 3.0 | 4.6 / 7.5% | 0.05 / 0.02% | 2 of 4 / 0 of 2 |
+
+- The first, matched for depth and for the distance from alpha, both sizes together (62,986 cases): right less wrong turns for
+  1,000 cases +2.0 +/- 0.7 more than where the bound came from a search, +1.5 +/- 0.9 more than where there was none.
+  The margins treat every case as drawn by itself, so they are somewhat narrow.
+- Price of the first: instructions a node -0.41% at 100,000 nodes and +0.11% at 400,000 (32 boards). Bench 1085648 with it on.
+- Learned: the history of a capture is right at the second gate too, in both directions. The early lesson is confirmed by 85 and 84% of
+  the second looks, and waiting for them turns next to nothing. After 78 of the 300 smaller searches the first was not
+  clear of its comparisons; whole, it is.
+- What it does not say: strength. Six cases in 1,000 nodes are few. Forecast, a guess written before any game: +0.4 (-1.5 to +2.5)
+  Elo at 100,000 nodes, +0.6 (-1.5 to +3) at 1,600,000.
+- `f_v_graded` weighs the same bound by distance and depth. As both stand today, `f_pat_no_vote` does nothing with it on (the same
+  tree), so in one draw the two are rivals.
+- Verdict: open for the first, which is to ride behind its switch in the long match on `bench/tilts`. The second and
+  the third are rejected before games; they were played by the counting build only and never became switches.
+- Code: `f_pat_no_vote` (off) on `riders/packages` and `bench/tilts`, with the test `standing_pat_is_told_from_a_search`.
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

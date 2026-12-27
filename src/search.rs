@@ -2683,6 +2683,17 @@ impl Worker {
                 if root {
                     spared += eff_settled() * (self.settled.min(16) - 8) / 8;
                 }
+                // Three moves have failed. Where a cut is expected and the evaluation stands
+                // above alpha a late quiet gets a ply back: such looks refuse a good move 3 to
+                // 5 times as often as others. Where none is expected and the evaluation stands
+                // far below it loses half a ply: there next to none is refused wrongly.
+                if quiet && !in_check && tried > 3 && alpha.abs() < MATE_IN_MAX {
+                    if cut_node && static_eval >= alpha + 25 {
+                        spared -= PLY;
+                    } else if !cut_node && !pv_node && static_eval <= alpha - 75 {
+                        spared += PLY / 2;
+                    }
+                }
                 // A reply that refutes the move we are about to play is worth
                 // more than any other; the wrong ones stood early in the list.
                 if pv_node && ply == 1 && seen as i32 <= refute_moves() {

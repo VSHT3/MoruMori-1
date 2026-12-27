@@ -450,12 +450,14 @@ impl TT {
                 if mv.is_none() {
                     mv = old.mv;
                 }
-                // Keep a deeper result for the same position from this search,
-                // but still remember the newer best move.
-                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth
-                {
-                    if mv != old.mv {
-                        let patched = (data & !0xFFFF) | mv.0 as u64;
+                // Keep a deeper result for the same position from this search or the one before,
+                // but still remember the newer best move. (In a game a sixth of all nodes of a
+                // long search asks what the last one knew and the first, shallow iterations of
+                // this one would have written over.)
+                let kept = age.wrapping_sub(old_age) & AGE_MASK <= 1;
+                if bound != BOUND_EXACT && kept && depth + 4 + 2 * pv as i32 <= old.depth {
+                    if mv != old.mv || old_age != age {
+                        let patched = (data & !0xFFFF & !((AGE_MASK as u64) << 59)) | mv.0 as u64 | (age as u64) << 59;
                         e[0].store(hash ^ patched, Relaxed);
                         e[1].store(patched, Relaxed);
                     }

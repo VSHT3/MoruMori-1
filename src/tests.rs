@@ -419,6 +419,30 @@ fn hash_table_keeps_what_matters() {
     assert!(there().is_empty());
 }
 
+/// A deep result of the last search is not written over by a shallow one of this search,
+/// one of the search before that is.
+#[test]
+fn hash_table_keeps_what_the_last_search_knew() {
+    let tt = TT::new(1);
+    let hash = 0x1234_5678_9ABC_DEF0;
+    let put = |depth: i32| tt.store(hash, Move::NONE, depth, 20, depth, BOUND_LOWER, false, 0);
+    let depth = || tt.probe(hash, 0).unwrap().depth;
+    put(12);
+    tt.new_search();
+    put(8);
+    assert_eq!(depth(), 12);
+    // Kept, it belongs to this search, so the next one keeps it too.
+    tt.new_search();
+    put(3);
+    assert_eq!(depth(), 12);
+    put(9);
+    assert_eq!(depth(), 9);
+    tt.new_search();
+    tt.new_search();
+    put(1);
+    assert_eq!(depth(), 1);
+}
+
 /// A new hash size or thread count never needs room for two tables.
 #[test]
 fn old_table_goes_before_the_new_one() {

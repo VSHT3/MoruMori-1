@@ -563,6 +563,16 @@ params! {
     // move grow with the search, 6.5, 10, 14, 19% at 20,000 to 2,000,000, what it is worth does
     // not: +7, +16, +11 Elo. (Read before at 20+0.2 for the most part: -1.4 +/- 2.0.)
     f_t3_null_raw = 0, 0, 1;
+    // The history of a late quiet speaks twice as loud where it is asked how far the move is from
+    // being left out, and the depth of its look keeps today's weight. Louder alone is stricter
+    // too, for the mean history there is about -4,500: 424 / 1024 of a ply is put back, so that
+    // the evaluation leaves out as many as today (x1.01 at 400,000 nodes a move) but others:
+    // with 10 plies and more to go 1.4 times as many, with one or two 0.93.
+    // Counted on 1,500,000 late quiets of 116 of our games, each searched at every depth: with
+    // the history 1.75 to 2.5 times as loud, in one size for both uses, 5.7 [4.0, 7.5]% and 6.0
+    // [4.2, 7.7]% fewer good moves are missed at the same work. (`prune_hist` 256
+    // and `prune_quiet` -424 of `exp/hist-weights`, never played.)
+    f_s7_loud_out = 0, 0, 1;
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

@@ -3,7 +3,7 @@
 use crate::eval;
 use crate::nnue;
 use crate::position::{Position, START_FEN};
-use crate::search::{self, Instant, Limits, SearchResult, Shared, TRAIL, Worker};
+use crate::search::{self, Instant, Limits, SearchResult, Shared, Worker};
 use crate::types::*;
 use std::collections::VecDeque;
 use std::io::BufRead;
@@ -39,8 +39,6 @@ pub struct Engine {
     pub pos: Position,
     /// Hashes of the game positions before `pos`, for repetition detection.
     pub history: Vec<u64>,
-    /// The last moves before `pos`, for `Worker::trail`.
-    trail: Vec<(Position, Move)>,
     pub shared: Arc<Shared>,
     workers: Arc<Mutex<Vec<Box<Worker>>>>,
     pub hash_mb: usize,
@@ -79,7 +77,6 @@ impl Engine {
         Engine {
             pos: Position::startpos(),
             history: Vec::new(),
-            trail: Vec::new(),
             shared,
             workers: Arc::new(Mutex::new(workers)),
             hash_mb,
@@ -200,28 +197,19 @@ impl Engine {
         self.halt();
         let mut pos = Position::read_fen(fen, self.chess960)?;
         let mut history = Vec::with_capacity(moves.len() + 64);
-        let mut trail = Vec::with_capacity(TRAIL);
-        for (i, m) in moves.iter().enumerate() {
+        for m in moves {
             let mv = pos.parse_move(m).ok_or_else(|| format!("illegal move '{m}'"))?;
-            if i + TRAIL >= moves.len() {
-                trail.push((pos, mv));
-            }
             history.push(pos.hash);
             pos.make(mv);
         }
         self.pos = pos;
         self.history = history;
-        self.trail = trail;
         Ok(())
     }
 
     /// Play a move on the board (used by the terminal and data modes).
     pub fn push_move(&mut self, mv: Move) {
         self.history.push(self.pos.hash);
-        if self.trail.len() == TRAIL {
-            self.trail.remove(0);
-        }
-        self.trail.push((self.pos, mv));
         self.pos.make(mv);
     }
 
@@ -259,13 +247,12 @@ impl Engine {
             self.gui.go(&self.pos, &mut limits);
         }
         let start = limits.start.unwrap_or_else(Instant::now);
-        let (pos, history, trail, workers) = (self.pos, self.history.clone(), self.trail.clone(), self.workers.clone());
+        let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
         let handle = std::thread::Builder::new()
             .stack_size(SEARCH_STACK)
             .spawn(move || {
                 let mut workers = workers.lock().unwrap();
                 workers[0].keys = history;
-                workers[0].trail = trail;
                 let mut answer = (Move::NONE, 0);
                 // This thread ends only when all helpers have, and whatever
                 // could disturb them waits for it (`halt`).
@@ -328,7 +315,6 @@ impl Engine {
         self.shared.stop.store(false, Relaxed);
         let mut workers = self.workers.lock().unwrap();
         workers[0].keys.clone_from(&self.history);
-        workers[0].trail.clone_from(&self.trail);
         search::go(&mut workers, &self.pos, &limits, |_| ())
     }
 
@@ -337,13 +323,12 @@ impl Engine {
     pub fn go_sync(&mut self, limits: Limits) -> SearchResult {
         self.halt();
         self.shared.stop.store(false, Relaxed);
-        let (pos, history, trail, workers) = (self.pos, self.history.clone(), self.trail.clone(), self.workers.clone());
+        let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
         std::thread::Builder::new()
             .stack_size(SEARCH_STACK)
             .spawn(move || {
                 let mut workers = workers.lock().unwrap();
                 workers[0].keys = history;
-                workers[0].trail = trail;
                 search::go(&mut workers, &pos, &limits, |_| ())
             })
             .expect("failed to start the search thread")
@@ -915,26 +900,6 @@ mod tests {
         assert!(l.infinite && l.ponder && l.time == [Some(0), None]);
         let l = parse_go(&["wtime", "1000.9", "btime", "99999999999999999999", "depth", "12.0"], 0);
         assert_eq!((l.time, l.depth), ([Some(1000), Some(1 << 40)], Some(12)));
-    }
-
-    /// The engine keeps the last moves of the game that it was told, after moves
-    /// taken back too.
-    #[test]
-    fn the_last_moves_are_those_of_the_position() {
-        crate::tests::init();
-        let mut engine = Engine::new(1, 1);
-        let moves = ["g1f3", "g8f6", "f3g1", "f6g8", "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6"];
-        for n in [10, 7, 9, 0, 1] {
-            engine.set_position(START_FEN, &moves[..n]).unwrap();
-            let kept: Vec<String> = engine.trail.iter().map(|(_, mv)| mv.to_uci()).collect();
-            assert_eq!(kept, moves[n.saturating_sub(TRAIL)..n]);
-        }
-        for m in &moves[1..] {
-            engine.push_move(engine.pos.parse_move(m).unwrap());
-        }
-        let (mut at, mv) = engine.trail[TRAIL - 1];
-        at.make(mv);
-        assert!(engine.trail.len() == TRAIL && at.hash == engine.pos.hash);
     }
 
     /// Under a node clock a move costs its nodes and earns the increment,

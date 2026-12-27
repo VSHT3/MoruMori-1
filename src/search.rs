@@ -59,8 +59,6 @@ const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
-/// So many moves of the game before the root do the first plies ask for.
-pub const TRAIL: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
 /// Least depth at which the first thread borrows a ply: it takes a helper's
@@ -578,9 +576,6 @@ pub struct Worker {
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
-    /// The last moves of the game before the root, each with the position it was
-    /// played in, the oldest first. Whoever has none leaves it empty.
-    pub trail: Vec<(Position, Move)>,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1329,7 +1324,6 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             borrowed: 0,
-            trail: Vec::with_capacity(TRAIL),
         }
     }
 
@@ -2929,24 +2923,6 @@ impl Worker {
         best_score
     }
 
-    /// Put the last moves of the game that led here before the root, as if the search
-    /// had made them. Then the first plies ask the histories and corrections by moves
-    /// where the last search taught them. (The evaluations of those positions stay
-    /// unknown: with them a search needed no fewer nodes.)
-    #[cold]
-    fn lead_in(&mut self, pos: &Position) {
-        let mut hash = pos.hash;
-        for ((at, mv), s) in self.trail.iter().rev().zip(self.stack[..SS].iter_mut().rev()) {
-            let mut after = *at;
-            after.make(*mv);
-            if after.hash != hash {
-                break;
-            }
-            (s.mv, s.cont) = (*mv, cont_row(at, *mv));
-            hash = at.hash;
-        }
-    }
-
     /// One iteration at the root, in a window around `guess` that widens until
     /// the score is inside. `first` is the best move so far.
     fn aspire(&mut self, pos: &Position, depth: i32, guess: i32, first: Move) -> i32 {
@@ -3051,9 +3027,6 @@ impl Worker {
             }
         }
         self.net = self.sh.network(self.id);
-        if f_c6_before() != 0 {
-            self.lead_in(pos);
-        }
         if let Some(net) = self.net {
             self.nnue.reset(net, pos);
         }
@@ -3318,7 +3291,6 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
     sh.crew.settle(0);
     for h in helpers.iter_mut() {
         h.keys.clone_from(&main.keys);
-        h.trail.clone_from(&main.trail);
     }
     let sh = &sh;
     let result = std::thread::scope(|scope| {
@@ -3646,35 +3618,6 @@ mod count_tests {
                 );
             }
         }
-    }
-
-    /// Before the root stand the last moves of the game that led to it, and none of
-    /// another game or from before a gap.
-    #[test]
-    fn the_game_stands_before_the_root() {
-        crate::tests::init();
-        let mut pos = Position::startpos();
-        let mut trail = Vec::new();
-        for m in ["e2e4", "e7e5", "g1f3", "b8c6"] {
-            let mv = pos.parse_move(m).unwrap();
-            trail.push((pos, mv));
-            pos.make(mv);
-        }
-        let mut w = Worker::new(0, Shared::new(1, 1));
-        let mut stands = |trail: &[(Position, Move)], root: &Position| {
-            w.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-            w.trail = trail.to_vec();
-            w.lead_in(root);
-            let known = w.stack.iter().filter(|s| !s.mv.is_none()).count();
-            for (s, (at, mv)) in w.stack[..SS].iter().rev().zip(trail.iter().rev()).take(known) {
-                assert!(s.mv == *mv && s.cont == cont_row(at, *mv));
-            }
-            known
-        };
-        assert_eq!(stands(&trail, &pos), 4);
-        assert_eq!(stands(&trail[..2], &trail[2].0), 2);
-        assert_eq!(stands(&trail, &Position::startpos()), 0);
-        assert_eq!(stands(&[trail[0], trail[2], trail[3]], &pos), 2);
     }
 
     /// A side that can go back to an earlier position never scores below the

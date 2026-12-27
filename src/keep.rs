@@ -16,14 +16,14 @@ impl Word {
 struct Case { old: Word, new: Word, facts: [i32; 6], has: [Word; 2], open: [bool; 2], spared: [f64; 2], asked: i32, search: u32, men: i32 }
 /// What one position's place in the table holds under each rule, over all searches.
 const RULES: usize = 12;
-const NAMES: [&str; RULES] = ["newest", "deeper4", "deeper1", "deeper2", "once1", "once2", "twice2", "deeper2last", "once1last", "once2last", "twice2last", "once2last1"];
+const NAMES: [&str; RULES] = ["newest", "deeper4", "deeper2", "stay3", "stay7", "deeper2last", "stay2last", "stay3last", "stay5last", "stay7last", "stay15last", "stay31last"];
 #[derive(Clone, Copy)]
 struct Slot { word: Word, search: u32, open: bool, stayed: i32 }
 const NONE: Slot = Slot { word: Word { depth: -1, score: 0, bound: 0 }, search: 0, open: false, stayed: 0 };
 fn put(rule: usize, s: &mut Slot, n: Word, now: u32) {
     let o = s.word;
     let ago = now - s.search;
-    let (margin, yields, far) = [(99, 9, 0), (4, 99, 0), (1, 99, 0), (2, 99, 0), (1, 1, 0), (2, 1, 0), (2, 2, 0), (2, 99, 2), (1, 1, 2), (2, 1, 2), (2, 2, 2), (2, 1, 1)][rule];
+    let (margin, yields, far) = [(99, 9, 0), (4, 9999, 0), (2, 9999, 0), (2, 3, 0), (2, 7, 0), (2, 9999, 2), (2, 2, 2), (2, 3, 2), (2, 5, 2), (2, 7, 2), (2, 15, 2), (2, 31, 2)][rule];
     if o.depth >= 0 && ago <= far && n.depth + margin <= o.depth && s.stayed < yields {
         // It stays, but it could not answer.
         s.stayed += 1;

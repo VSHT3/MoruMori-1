@@ -34,11 +34,17 @@ What is read, set on 27 December 2026 before the first game:
   these sizes. The best value lies c / 4 L steps away and is worth c^2 / 16 L, so a fixed half step would lose
   wherever c is below L. The set for a second match therefore moves every group to its own best, c and L
   first pulled towards what the groups have in common as far as their errors ask for it.
-- Two groups that belong together (PAIRS: the level of the reduction of late quiets and its growth with depth) may win
+- Two groups that belong together (SUMS: the level of the reduction of late quiets and its growth with depth) may win
   only when both move, each alone at a loss. So in the same Holm stand two sums set before the games: both to less
-  effort, and one to less and the other to more. A step's own cost cancels in them as in every c. What cancels too is
-  how much better the two go together than one by one, V(++) + V(--) - V(+-) - V(-+) over 4; the pairs of costs in
-  which both lean on one side show that, coarsely, and the best values of the two are looked for together with it.
+  effort, and one to less and the other to more. A step's own cost cancels in them as in every c.
+- What cancels too is how much better two groups go the same way than opposite ways, V(++) + V(--) - V(+-) - V(-+)
+  over 4, their product. It decides how far the set may go: where two rules stand in for each other and both
+  want to act more, each at its own best is too much. The pairs of costs in which both lean on one side show it,
+  but only to about +/- 3.4 Elo, more than what is looked for. So seven products named before the games (PRODUCTS)
+  are read, pulled hard towards what older games let expect of them (the games keep a quarter of the weight), and all
+  best values are looked for together. In made-up matches that gives the set 0.05 to 0.2 Elo where
+  there are such products and costs it less than 0.1 where there are none; the products as read cost it 0.2 in both.
+  A product decides nothing by itself.
 - Second, the slope of c over the doublings, with a Holm of its own.
 - Riders: rules f_* that ride along are read at the same sizes, with a Holm (5%) over the riders alone. One that
   passes earns a match of its own; none goes into the set of the groups.
@@ -69,13 +75,22 @@ PAIR_ELO = 400 / math.log(10)
 LEVEL = {"+": 1, "0": 0, "-": -1}
 # The widest step in quarters where 8 would meet a constant's bounds, or the floor of the test's margin.
 MOST = {"history": 6, "exchange": 6, "reverse_deep": 6, "late_quiet_deep": 5, "margin": 4, "plies": 5}
-# Groups that are also read together.
-PAIRS = [("late_quiet", "late_quiet_deep")]
+# Groups whose sum and difference are tested beside the groups.
+SUMS = [("late_quiet", "late_quiet_deep")]
+# Groups whose product is read, and what is expected of it before the games: Elo at a step of 4 quarters each, and how
+# far off that may be. Below zero: the two had better not go the same way. From 20,237 games in which each side went
+# without any of 20 parts by lot, Elo lost beyond the two single losses: count and history 35 +/- 10, null move and
+# test 30 +/- 11, test and count -19 +/- 11. A part taken away is less effort for the test and more for the others,
+# which turns the sign for the test. Brought to steps that cost 4 Elo by the root of the costs (7, 4.7 and 1.7), of
+# which a quarter is believed: a part is worth more than its last step. The others leave out the same moves or
+# nodes, but there are no games of them.
+PRODUCTS = {("count", "history"): (-1.8, 1), ("null", "test"): (1.2, 1), ("count", "test"): (-0.4, 1), ("count", "futility"): (0, 1),
+            ("history", "futility"): (0, 1), ("null", "reverse"): (0, 1), ("late_quiet", "late_quiet_deep"): (0, 1)}
 
 
-def pairs_of(names):
-    """The places of PAIRS among the names."""
-    return [tuple(names.index(f"lean_{n}") for n in two) for two in PAIRS if all(f"lean_{n}" in names for n in two)]
+def pairs_of(names, pairs=tuple(PRODUCTS)):
+    """The places of these pairs among the names."""
+    return [tuple(names.index(f"lean_{n}") for n in two) for two in pairs if all(f"lean_{n}" in names for n in two)]
 
 
 def is_effort(name):
@@ -361,24 +376,27 @@ def shrink(x, se):
     return m + (x - m) * t * t / (t * t + se * se), t
 
 
-def own_best(c, c_se, cost, cost_se, together=()):
-    """For every group: how far to move, in steps (above zero: less effort), and what that promises in Elo.
-    Of two groups with an interplay (i, j, worth, its error) the best is looked for together."""
+def believed(worth, se, mean, off):
+    """A product as read, pulled towards what was expected of it as far as its error asks."""
+    return (worth / se ** 2 + mean / off ** 2) / (1 / se ** 2 + 1 / off ** 2)
+
+
+def own_best(c, c_se, cost, cost_se, products=()):
+    """For every group: how far to move, in steps (above zero: less effort), what that promises in Elo, and how far it
+    would go by itself. `products` (i, j, worth): the best values are looked for together with them."""
     import numpy as np
     c, spread = shrink(c, c_se)
     cost = np.maximum(shrink(cost, cost_se)[0], 1)
-    move = np.clip(c / (4 * cost), -1, 1)
-    gain = c * move / 2 - cost * move ** 2
-    grid = np.linspace(-1, 1, 81)
-    x, y = grid[:, None], grid[None, :]
-    for i, j, worth, se in together:
-        # Pulled towards none as far as its error asks for it.
-        worth *= max(0, 1 - se * se / max(worth * worth, 1e-9))
-        both = c[i] * x / 2 - cost[i] * x ** 2 + c[j] * y / 2 - cost[j] * y ** 2 + worth * x * y
-        at = np.unravel_index(both.argmax(), both.shape)
-        if worth:
-            move[i], move[j], gain[i], gain[j] = grid[at[0]], grid[at[1]], both[at] / 2, both[at] / 2
-    return move, gain, spread
+    alone = np.clip(c / (4 * cost), -1, 1)
+    link = np.zeros((len(c), len(c)))
+    for i, j, worth in products:
+        # Two steps never lose or win more by their company than three quarters of what makes the hill a ridge.
+        link[i, j] = link[j, i] = np.clip(worth, *(1.5 * math.sqrt(cost[i] * cost[j]) * np.array([-1, 1])))
+    move = alone.copy()
+    for _ in range(500):
+        for i in range(len(c)):
+            move[i] = np.clip((c[i] / 2 + link[i] @ move) / (2 * cost[i]), -1, 1)
+    return move, c * move / 2 - cost * move ** 2 + move * (link @ move) / 2, spread, alone
 
 
 def moved_values(moves, widths):
@@ -407,7 +425,7 @@ def long_games(names, effort, fits, widths):
     p = np.array([two_sided(v) for v in z])
     # Sums set before the games: both of a pair to less effort, and one to less and the other to more.
     sums = []
-    for i, j in pairs_of(names):
+    for i, j in pairs_of(names, SUMS):
         for sign in (1, -1):
             v = c[:, i] + sign * c[:, j]
             e = math.sqrt(sum(fits[n]["cov"][i, i] + fits[n]["cov"][j, j] + 2 * sign * fits[n]["cov"][i, j] for n in at)) / len(at)
@@ -422,23 +440,31 @@ def long_games(names, effort, fits, widths):
     cost, cost_se = (dict(zip(leans, v)) for v in zip(*pairs))
     those = np.flatnonzero(effort)
     where = {i: j for j, i in enumerate(those)}
-    linked = [(where[i], where[j], *pooled(*zip(*(f["together"][n] for f in fits.values())))) for n, (i, j) in enumerate(pairs_of(names))]
-    move, gain, spread = own_best(mean[those], se[those], *(np.array([d[i] for i in those]) for d in (cost, cost_se)), linked)
+    linked = []
+    for n, (i, j) in enumerate(pairs_of(names)):
+        worth, e = pooled(*zip(*(f["together"][n] for f in fits.values())))
+        steps = widths.get(names[i][5:], 4) * widths.get(names[j][5:], 4) / 16
+        expected = [v * steps for v in PRODUCTS[names[i][5:], names[j][5:]]]
+        linked.append((where[i], where[j], worth, e, *expected, believed(worth, e, *expected)))
+    move, gain, spread, alone = own_best(mean[those], se[those], *(np.array([d[i] for i in those]) for d in (cost, cost_se)),
+                                         [(i, j, v) for i, j, *_, v in linked])
     print(f"\nLONG GAMES, the plain mean of {' and '.join(f'{n:,}' for n in at)} nodes: less effort over more, and each group's own best"
-          f" (in steps, above zero: less effort)\n{'group':<18}{'c':>16}{'z':>6}{'p':>6}{'cost':>16}{'best at':>9}{'promise':>9}")
+          f" (in steps, above zero: less effort; 'alone': without the products)\n{'group':<18}{'c':>16}{'z':>6}{'p':>6}{'cost':>16}{'alone':>9}{'best at':>9}{'promise':>9}")
     for j in np.argsort(-np.abs(z[those])):
         i = those[j]
         passes = p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1
         print(f"{names[i][5:]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{cost[i]:>+9.1f} +/-{1.96 * cost_se[i]:>3.1f}"
-              f"{move[j]:>+9.2f}{gain[j]:>+9.2f}" + (f"  WRONG SIDE: {'less' if mean[i] > 0 else 'more'} effort is better" if passes else ""))
+              f"{alone[j]:>+9.2f}{move[j]:>+9.2f}{gain[j]:>+9.2f}" + (f"  WRONG SIDE: {'less' if mean[i] > 0 else 'more'} effort is better" if passes else ""))
     for i in np.flatnonzero(~effort & ~riders):
         print(f"{names[i].removeprefix('lean_'):<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}  (p not corrected)")
     for (what, v, e), q in zip(sums, family[effort.sum():]):
         passes = q < 0.05 and len({x > 0 for x in v}) == 1
         print(f"TOGETHER, {what}: {v.mean():+.1f} +/- {1.96 * e:.1f} over the opposite, z {v.mean() / e:+.1f}, p {q:.2f}" + ("  PASSES" if passes else ""))
-    for i, j, worth, e in linked:
-        print(f"TOGETHER, how much better {names[those[i]][5:]} and {names[those[j]][5:]} go the same way than opposite ways: "
-              f"{worth:+.1f} +/- {1.96 * e:.1f} a step each (all sizes)")
+    if linked:
+        print(f"\nPRODUCTS, how much better two groups go the same way than opposite ways, Elo at a step each, all sizes"
+              f"\n{'groups':<34}{'read':>16}{'expected':>16}{'taken':>8}")
+        for i, j, worth, e, was, off, v in linked:
+            print(f"{names[those[i]][5:] + ' x ' + names[those[j]][5:]:<34}{worth:>+9.1f} +/-{1.96 * e:>3.1f}{was:>+9.1f} +/-{1.96 * off:>3.1f}{v:>+8.1f}")
     if riders.any():
         print(f"\nRIDERS, on over off in the company of half the others, the same sizes; p corrected for {riders.sum()} riders"
               f"\n{'rule':<18}{'worth':>16}{'z':>6}{'p':>6}" + "".join(f"{n:>17,}" for n in fits))
@@ -487,17 +513,18 @@ def power(a):
 def simulate(a):
     """Known worths in, games of chance, the fit: how far off is it, and are its margins honest?"""
     import numpy as np
-    names = [f"lean_{n}" for n in PAIRS[0]] + [f"lean_g{i}" for i in range(17)] + ["lean_loud_a", "lean_loud_b", "lean_empty_a", "lean_empty_b"] + [f"f_{i}" for i in range(a.riders)]
+    paired = list(dict.fromkeys(n for two in PRODUCTS for n in two))
+    names = [f"lean_{n}" for n in paired] + [f"lean_g{i}" for i in range(19 - len(paired))] + ["lean_loud_a", "lean_loud_b", "lean_empty_a", "lean_empty_b"] + [f"f_{i}" for i in range(a.riders)]
     leans = np.array([n.startswith("lean_") for n in names])
     rng, off, sums, kept, links = random.Random(a.seed), [], [], [], []
     for _ in range(a.runs):
         c = np.array([rng.gauss(0, 6) if is_effort(n) else rng.gauss(0, 5) if n.startswith("f_") else 0.0 for n in names])
         cost = np.array([rng.uniform(2, 8) if is_effort(n) else 0.0 for n in names])
-        link = rng.gauss(0, 4)
+        link = [(i, j, rng.gauss(*PRODUCTS[names[i][5:], names[j][5:]])) for i, j in pairs_of(names)]
         rows = []
         for k in range(a.pairs):
             kind, plus, minus = draw(rng, names, a.cost_share, a.tilt)
-            worth = [sum(LEVEL[s] * v / 2 - abs(LEVEL[s]) * w for s, v, w in zip(side, c, cost)) + link * LEVEL[side[0]] * LEVEL[side[1]]
+            worth = [sum(LEVEL[s] * v / 2 - abs(LEVEL[s]) * w for s, v, w in zip(side, c, cost)) + sum(v * LEVEL[side[i]] * LEVEL[side[j]] for i, j, v in link)
                      for side in (plus, minus)]
             chance = 1 / (1 + 10 ** ((worth[1] - worth[0]) / 400))
             results = [1 if (u := rng.random()) < chance - 0.3 else 0 if u > chance + 0.3 else None for _ in range(2)]
@@ -505,19 +532,19 @@ def simulate(a):
         f, k = fit(rows, names), len(names)
         se = np.sqrt(np.diag(f["cov"]))
         off.append(np.concatenate([(f["b"][:k] - c) / se[:k], (f["b"][k:] - cost[leans]) / se[k:]]))
-        links.append((f["together"][0][0] - link) / f["together"][0][1])
+        links.append([(v - true) / e for (v, e), (*_, true) in zip(f["together"], link)])
         ones = np.array([is_effort(n) for n in names])
-        move, gain, _ = own_best(f["b"][:k][ones], se[:k][ones], f["b"][k:][ones[leans]], se[k:][ones[leans]], [(0, 1, *f["together"][0])])
-        true_c, true_cost = c[ones], cost[ones]
-        kept.append((gain.sum(), (true_c * move / 2 - true_cost * move ** 2).sum() + link * move[0] * move[1], (true_c ** 2 / 16 / true_cost).sum()))
+        products = [(i, j, believed(*read, *PRODUCTS[names[i][5:], names[j][5:]])) for (i, j, _), read in zip(link, f["together"])]
+        move, gain, _, alone = own_best(f["b"][:k][ones], se[:k][ones], f["b"][k:][ones[leans]], se[k:][ones[leans]], products)
+        kept.append((gain.sum(), *((c[ones] * at / 2 - cost[ones] * at ** 2).sum() + sum(v * at[i] * at[j] for i, j, v in link) for at in (move, alone))))
         sums.append((ones @ (f["b"][:k] - c)) / math.sqrt(ones @ f["cov"][:k, :k] @ ones))
         last = (1.96 * se[:19].mean(), 1.96 * se[23:k].mean() if a.riders else 0, 1.96 * se[k:].mean(), 1.96 * math.sqrt(ones @ f["cov"][:k, :k] @ ones),
                 1.96 * f["together"][0][1])
     off = np.array(off)
     print(f"{a.runs} runs of {a.pairs} pairs: misses in units of their error, mean {off.mean():+.3f}, spread {off.std():.3f} (0 and 1 are right); "
-          f"directions {off[:, :len(names)].std():.3f}, costs {off[:, len(names):].std():.3f}, the sum {np.std(sums):.3f}, the two together {np.std(links):.3f}")
-    print("the set of all own bests: promised %+.1f, truly worth %+.1f, the most there is %+.1f Elo" % tuple(np.mean(kept, 0)))
-    print("margins: direction +/- %.2f, rider +/- %.2f, cost +/- %.1f, sum +/- %.1f, the two together +/- %.1f" % last)
+          f"directions {off[:, :len(names)].std():.3f}, costs {off[:, len(names):].std():.3f}, the sum {np.std(sums):.3f}, the products {np.std(links):.3f}")
+    print("the set of all best values: promised %+.1f, truly worth %+.1f; without the products it would be worth %+.1f Elo" % tuple(np.mean(kept, 0)))
+    print("margins: direction +/- %.2f, rider +/- %.2f, cost +/- %.1f, sum +/- %.1f, a product +/- %.1f" % last)
 
 
 def main():

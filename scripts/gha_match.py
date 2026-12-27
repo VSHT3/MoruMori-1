@@ -3,6 +3,7 @@
 
   scripts/gha_match.py dispatch --name NAME --new REF --base REF \
       --new-bench N --base-bench N [--new-net URL|FILE|-] [--base-net ...] \
+      [--new-helper URL] [--base-helper URL] \
       [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S] [--equal-nodes] \
       [--threads 1] [--real-clock] [--rate games|bench] [--variant fischerandom] [--book MoruMori-v5]
   scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
@@ -25,7 +26,9 @@ that many search threads (games at a time = CPUs / threads, under the real
 clock physical cores / threads). --real-clock
 plays on the wall clock, without NodeTime and with nothing else running
 beside the games: for changes of the time management, and for several threads, because the node clock adds up the
-nodes of all threads and cannot see how they shared the processor. --rate
+nodes of all threads and cannot see how they shared the processor. --new-helper
+and --base-helper name a second network for a side's helper threads 1, 3, ...
+(option HelperFile), under the real clock with several threads. --rate
 says how the new side's node rate is measured: `games` (the default) by
 speed-ratio, `bench` by its own bench, as before 2026-12-24. --variant
 fischerandom plays Chess960, on books/MoruMori-frc-v1.epd. --book names another file of books/ (without
@@ -271,9 +274,9 @@ def setup(a):
         "pairs_requested": a.pairs, "opening_start": a.start, "seed": a.seed, "tc": a.tc, "hash": a.hash,
         "threads": a.threads, "clock": a.clock, "rate": a.rate, "variant": a.variant,
         "book": a.book, "book_sha256": a.book_sha256,
-        "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "bench": a.new_bench,
+        "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "helper": a.new_helper, "bench": a.new_bench,
                 "nps": a.new_nps, "node_time": a.new_rate},
-        "base": {"ref": a.base_ref, "sha": a.base_sha, "net": a.base_net, "bench": a.base_bench,
+        "base": {"ref": a.base_ref, "sha": a.base_sha, "net": a.base_net, "helper": a.base_helper, "bench": a.base_bench,
                  "nps": a.base_nps, "node_time": a.base_rate},
         "cpu": a.cpu, "nproc": a.nproc, "concurrency": a.concurrency,
     }
@@ -594,6 +597,14 @@ def dispatch(a):
         "shards": a.shards, "pairs": a.pairs, "seed": a.seed, "equal_nodes": str(a.equal_nodes).lower(),
     }
     # Named only when asked for, so that --ref may point at an older workflow.
+    for side in ("new", "base"):
+        helper = getattr(a, f"{side}_helper")
+        if helper != "-":
+            if not helper.startswith("https://"):
+                sys.exit(f"--{side}-helper: {helper} is no https URL")
+            if a.threads == 1 or not a.real_clock:
+                sys.exit("a helper network needs --real-clock and several --threads")
+            fields[f"{side}_helper"] = helper
     if a.threads != 1:
         fields["threads"] = a.threads
     if a.real_clock:
@@ -674,6 +685,7 @@ def watch(a):
 def match_of(s):
     """What must agree before two shards may be added up."""
     return {"builds": (s["new"]["sha"], s["base"]["sha"]), "networks": (s["new"]["net"], s["base"]["net"]),
+            "helpers' networks": (s["new"].get("helper", "-"), s["base"].get("helper", "-")),
             "clock": s["tc"], "hash": s["hash"], "rate": s.get("rate", "bench"),
             "variant": s.get("variant", "standard")}
 
@@ -727,11 +739,13 @@ def combine(a):
                      f"and run {known[0]['run_id']} shard {known[0]['shard']}")
     if known:
         first = known[0]
+        helped = "".join(f"; {side}'s helpers 1, 3, ... ask {os.path.basename(first[side]['helper'])}"
+                         for side in ("new", "base") if first[side].get("helper", "-") != "-")
         print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "
               f"base {first['base']['ref']} ({first['base']['sha'][:10]}, net {first['base']['net']}), "
               f"{clock} clock {first['tc']}, Hash {first['hash']}" + (f", {threads} threads" if threads > 1 else "")
               + (f", {first['variant']}" if first.get("variant", "standard") != "standard" else "")
-              + (f", book {book_played(first)}" if book_played(first) not in BOOKS.values() else ""))
+              + (f", book {book_played(first)}" if book_played(first) not in BOOKS.values() else "") + helped)
     else:
         print(info["displayTitle"])
     ptnml = [sum(s["ptnml"][i] for s in shards) for i in range(5)]
@@ -766,6 +780,8 @@ def main():
     d.add_argument("--base", required=True, help="git ref of the baseline")
     d.add_argument("--new-net", default="-", help="https URL, local .nnue file, or - for the bundled net")
     d.add_argument("--base-net", default="-")
+    d.add_argument("--new-helper", default="-", help="https URL of a second network for the candidate's helper threads 1, 3, ...")
+    d.add_argument("--base-helper", default="-")
     d.add_argument("--new-bench", required=True, type=int)
     d.add_argument("--base-bench", required=True, type=int)
     d.add_argument("--tc", default="60+0.6")
@@ -837,6 +853,8 @@ def main():
     for k in ("shard", "shards", "pairs", "start", "hash", "nproc", "concurrency",
               "new-bench", "new-nps", "new-rate", "base-bench", "base-nps", "base-rate"):
         b.add_argument(f"--{k}", required=True, type=int)
+    b.add_argument("--new-helper", default="-")
+    b.add_argument("--base-helper", default="-")
     b.add_argument("--threads", type=int, default=1)
     b.add_argument("--clock", choices=("node", "real"), default="node")
     b.add_argument("--rate", choices=("games", "bench", "equal", "none"), default="bench")

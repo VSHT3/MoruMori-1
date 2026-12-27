@@ -499,6 +499,9 @@ params! {
     f_six = 0, 0, 1;
     // The last of the six alone. From endings at 60,000 nodes a move +2.1 +/- 2.3 Elo (EXPERIMENTS.md).
     f_z_idle = 0, 0, 1;
+    // Deep expected cut nodes: the first move loses depth faster with the evaluation's
+    // lead over beta.
+    f_y6_lead_bold = 0, 0, 1;
     // A late move gets half a ply less for its first look if one reply has refuted two moves before
     // it and is still possible after it, and half a ply more if two replies were
     // needed or it makes that one impossible.

@@ -3168,7 +3168,10 @@ impl Worker {
                 // (Like idea: Feldmann's chess program Zugzwang, Stockfish, Viridithas.)
                 if cut_node && !pv_node && !testing && depth >= lead_depth() {
                     let high = if in_check { 0 } else { (static_eval - beta).clamp(0, 384) };
-                    let less = lead_high() * high / 128;
+                    // From ten plies on five times as much changed no more answers
+                    // for the worse than for the better (EXPERIMENTS.md).
+                    let bold = if f_y6_lead_bold() != 0 && depth >= 10 { 5 } else { 1 };
+                    let less = lead_high() * bold * high / 128;
                     if f_v_carry() != 0 {
                         let exact = d * PLY - less + rest;
                         d = plies(exact).max(d.min(1));

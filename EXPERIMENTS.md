@@ -658,6 +658,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | One board is no test: warm tables, several sets of constants, and the last release beside it (2026-12-26) |  | measured |
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
+| Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27) |  | measured |
 | Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25) |  | measured |
 | The game ruler on 36 matches it had not seen (2026-12-26) |  | measured |
 | The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25) |  | measured |
@@ -11995,6 +11996,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Can the same games tell more? The factorial's games read in other ways | scores, length, node use, early ends and openings: 1.0 to 1.1 times as many games, or misled by style; two spreads instead of one: right about the size of the promise, no better choice | a measurement: no new witness; a second reading beside the first (`tools/factorial-two`) |
 | Generated rules for late moves: 213 pairs of facts, a third of a ply more against less | random mixes cost 9 +/- 15 Elo; rules that mild give one night 0.6 standard deviations of signal | rejected before a night was spent |
 | Is the factorial's speed column right? The tune build against the plain one, on the same trees | right to 0.2% for most switches, 0.7% at most, 1.8% for the 25 terms; the second night's six rules run 2.4 to 4.0% faster in clean code | a measurement: the column stays, `scripts/plain_speed.py` mends it |
+| Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27) | 16 men and fewer: -7.2 +/- 4.1, now -2.5 +/- 2.1; games let go after move 40 on a short clock, lost and won: 13 and 3 of 1,080, now 5 and 18 of 2,520 | a diagnosis: no rule for the clock after move 40 |
 
 ### Is a bench rate fair to a wider or slower build?
 
@@ -13627,6 +13629,64 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   follows the outside judge from 30,000 nodes to four times the budget, but
   sees only 5 of 13 mistakes of the last kind.
 - Verdict: a diagnosis.
+
+### Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27)
+
+- Date: 2026-12-27. Damián's agent (GapFinder). Measurement only: the games, the outside engines and their scores
+  touch nothing of the engine, its data, its tuning or our openings.
+- What and why: 0.3.2 lost ground at 16 men and fewer, and its clock ran short from move 41 on. Does 0.3.3
+  (`66f965c`) still lose there, and does a short clock cost us more than it costs the others?
+- Games: 60+0.6, Hash 64, one thread, no loss on time, against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas
+  20.0.0, Obsidian 16.0 and Stormphrax 8.0.0. 0.3.2: 1,080 games from 108 openings (run 51904577769). 0.3.3: 2,520
+  from 252 (run 52073522607), 13 openings in common. Beside them all 3,076 games of 0.3.2 against twelve engines (also
+  runs 51904589125 and 51920510242).
+- Method: each engine's score is turned into expected points by its own games' results, with the number of men. The
+  mean of both sides' expectations moves from the first scores to the result; what it moves while a phase or kind of board
+  stands is that row's Elo over all games of the build, so the rows of one split add up. Margins 95%, by openings.
+  "p" is corrected for the largest of the 41 rows beside the whole. "Our score wrong" is a stretch in which ours stands
+  0.40 pawns or more above theirs until less than 0.20 is left. "Short" is under 3 s when the move begins, from the times
+  in the games.
+- **Named before a game of 0.3.3 was opened,** with the forecast, each read at its own margin:
+
+  | Elo | 0.3.2, twelve | 0.3.2, top five | 0.3.3, top five | Forecast for 0.3.3 | Difference, top five |
+  |---|---|---|---|---|---|
+  | the whole | -5.5 +/- 4.7 | -5.5 +/- 8.2 | +3.7 +/- 4.6 | +5.5 | +9.2 +/- 9.5, not to be told |
+  | 16 men and fewer | -7.3 +/- 2.4 | -7.2 +/- 4.1 | -2.5 +/- 2.1 | -3 | **+4.7 +/- 4.5**, just outside |
+  | our score wrong for 5 moves or more | -1.8 +/- 2.4 | -2.1 +/- 4.6 | -0.7 +/- 2.2 | +1 | +1.4 +/- 5.1, not to be told |
+  | from move 41, only our clock short | -3.2 +/- 1.3 | -2.5 +/- 1.6 | **-1.2 +/- 0.7** | -2.6 | +1.3 +/- 1.7, not to be told |
+
+- The other rows had forecasts but were not named as questions; a difference counts only with p under 0.05:
+
+  | Elo | 0.3.2, twelve | 0.3.2, top five | 0.3.3, top five | Difference | p |
+  |---|---|---|---|---|---|
+  | decided after move 40 on the loser's short clock | -2.6 +/- 1.6 | -3.2 +/- 2.6 | +1.8 +/- 1.3 | **+5.0 +/- 2.9** | 0.03 |
+  | our score wrong for 3 or 4 moves | +0.1 +/- 1.5 | -1.0 +/- 2.2 | +3.4 +/- 1.4 | +4.3 +/- 2.5 | 0.04 (0.05 with other seeds) |
+  | our score wrong for 2 moves or less | +0.2 +/- 1.8 | -1.3 +/- 2.9 | +2.3 +/- 1.8 | +3.6 +/- 3.5 | 0.69 |
+  | 17 men and more | +1.8 +/- 4.1 | +2.2 +/- 6.9 | +5.4 +/- 3.8 | +3.2 +/- 7.9 | 1.00 |
+  | 16 and fewer, unequal pieces | -5.1 +/- 1.7 | -5.4 +/- 2.9 | -2.1 +/- 1.4 | +3.3 +/- 3.2 | 0.71 |
+  | 16 and fewer, equal pieces | -2.2 +/- 1.7 | -1.8 +/- 2.9 | -0.4 +/- 1.7 | +1.4 +/- 3.3 | 1.00 |
+  | the exchange down for 3 moves or longer | -2.2 +/- 1.2 | -4.1 +/- 2.6 | -0.4 +/- 1.1 | +3.7 +/- 2.8 | 0.26 |
+  | from move 41, neither clock short | -2.1 +/- 1.3 | -1.5 +/- 1.7 | -1.9 +/- 1.0 | -0.4 +/- 2.0 | 1.00 |
+  | from move 41, only their clock short | +0.6 +/- 1.1 | +0.5 +/- 1.9 | +0.8 +/- 1.4 | +0.4 +/- 2.3 | 1.00 |
+
+  Fourteen other kinds of board (king in danger, closed centre, opposite wings, passed pawns, fortress-like, shuffling,
+  rook, minor-piece and queen endings, opposite bishops, bishop pair and so on) differ by nothing that can be told.
+- **The clock.** Decided games that the loser still held after move 40 and let go with less than 3 s: 0.3.2 lost 13 and
+  won 3 of them in 1,080 games (39 and 16 in 3,076), 0.3.3 lost 5 and won 18 in 2,520. **The forecast was about 30 and 7:
+  wrong, in our favour.** Our fall is firm (Fisher p = 0.0003), their rise may be luck (p = 0.15). Of our moves from 41
+  on 16.6% begin with less than 3 s, before 23.2% (theirs 51.2% and 50.5%); at our move 40 the median left is 15.0 s,
+  before 11.1 s.
+  The cause is not proven: the only change of the clock known to us is the stop at a risen score (`5c5310f`), never played
+  alone, and a stronger engine has fewer hard games.
+- Counts: both sides level (within 0.04 of a half) on the first board with 16 men: 0.3.2 won 2 and lost 4 of 503
+  (twelve engines: 2 and 18 of 1,442), 0.3.3 won 0 and lost 2 of 1,162. Lost only because a side had to move (Stockfish
+  19: lost to move, held with the move passed, 12 men and fewer): 0.3.2 2 and its opponents 0 in 3,076 games, 0.3.3 1 and 0
+  in 2,520. That says nothing about the mended null-move check.
+- Limits: two builds against five engines, from different openings. A row says where the points went, not
+  why. A short clock is no proof of a cause, since hard games use it up. Four questions were read without a correction for
+  their number, and the one that passes does so by 0.2. The other random seeds and the Fisher tests came after the result.
+- Verdict: a diagnosis. No clock rule for the moves after 40 at 60+0.6 on these numbers: about 1 Elo is left there.
+- Code: none in the repository; the count only reads finished games.
 
 ### Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25)
 

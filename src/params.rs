@@ -484,16 +484,16 @@ params! {
     // whatever each of them says, but at most fifteen times running: what cannot answer
     // must not keep the answers out for ever. The newer best move goes to it all the same.
     // What is asked of a position and what is found there was written down in stretches of
-    // our games (218 at 100,000 nodes a move, 74 at 1,000,000), and the rules played side by
+    // our games (218 at 100,000 nodes a move, 100 at 1,000,000), and the rules played side by
     // side on it, by the nodes that a search as deep takes on average. Of what the askers
-    // would cost the newest result alone spares 12.7 and 12.6%, today's rule 13.4 and 13.7,
-    // the deeper by one or two plies 13.5 and 13.9, by three or six less; staying three
+    // would cost the newest result alone spares 12.7 and 12.5%, today's rule 13.4 and 13.5,
+    // the deeper by one or two plies 13.5 and 13.7, by three or six less; staying three
     // times costs 0.05 of that, fifteen times nothing. Without an end to it locked endings
     // took five times the nodes and more in 12 of 645 cases, with it in none, today in 2.
     // (Moves, evaluations and what the test of the hash move asks were not counted.)
     f_k6_deeper = 0, 0, 1;
     // The same, and results of the two searches before stay as well (acts whether the switch
-    // above is on or not): 15.2 and 16.7%. From three searches ago nothing is won. In a game
+    // above is on or not): 15.2 and 16.6%. From three searches ago nothing is won. In a game
     // 8 and 16% of all nodes ask what the last search knew and the first, shallow iterations
     // of this one have written over.
     f_k6_last_search = 0, 0, 1;

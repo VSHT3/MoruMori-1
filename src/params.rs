@@ -481,7 +481,7 @@ params! {
     // searched deeper once more. (Found by undoing one act at a time in our own wrong moves: the
     // table often knows already what a node is about to ask. Like idea, for all moves of a node:
     // enhanced transposition cutoffs, common knowledge since the 1990s.)
-    f_v_known = 0, 0, 1;
+    f_v_known = 1, 0, 1;
     // The same, and a child up to `known_lack` plies shallower will do, for `known_price`
     // centipawns a missing ply: x0.80 [0.75, 0.85], at 1,000,000 nodes x0.78. Of 2,000 such
     // cuts the search without the rule says the same in 99%, and one four plies deeper finds 3%

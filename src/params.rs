@@ -475,6 +475,14 @@ params! {
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
 
+    // ----- Who checks the move that has just raised alpha (AlphaMind) -----
+    // So many plies deeper a later move of a main-line node is asked again whether it beats the
+    // old alpha, before the new one counts (0: never).
+    f_l_oath = 0, 0, 4;
+    // More effort spared, in 1/1024 ply, on the first look at later moves of a main-line node
+    // (not the root) with sixteen plies and more while no move has raised alpha; what passes it gets its full look as before.
+    f_l_unraised = 0, 0, 3072;
+
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

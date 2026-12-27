@@ -2732,7 +2732,11 @@ impl Worker {
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
-                    + eff_pv_first() * (pv_node && seen <= 5) as i32;
+                    + eff_pv_first() * (pv_node && seen <= 5) as i32
+                    // No move has raised alpha yet, so the window is about to fail here and what is
+                    // proved against it now is asked again in the next one. From sixteen plies on a
+                    // ply less loses next to nothing for its nodes, nearer the leaves it does.
+                    - f_l_unraised() * (pv_node && raised == 0 && depth >= 16 && !root) as i32;
                 let d = plies(look).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
@@ -2771,6 +2775,32 @@ impl Worker {
             }
             if pv_node && (seen == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
+            }
+            // On the main line a later move that has just raised alpha is asked once more, some
+            // plies deeper, whether it really beats the old one: it was the best of many looks, so
+            // the luck of a look is on its side, and all moves after it are measured by it. By our
+            // counts (400,000 and 1,000,000 nodes a move) 17% and 15% of such rises fall two plies
+            // deeper; not where the evaluation after the move had promised as much, nor
+            // from sixteen plies on, where the check costs most and finds least.
+            if f_l_oath() != 0
+                && pv_node
+                && seen > 1
+                && score > alpha
+                && !testing
+                && !self.stopped
+                && (4..=15).contains(&depth)
+                && score.abs() < MATE_IN_MAX
+                && alpha.abs() < MATE_IN_MAX
+                && (ply as i32) < self.root_depth * 2
+                && (next.in_check() || self.evaluate_after(&next, ply).0 < alpha + 20)
+            {
+                let line = self.pv_len[ply + 1];
+                self.stack[s + 2].cutoffs = 0;
+                let sure = -self.search(&next, -alpha - 1, -alpha, new_depth + f_l_oath(), ply + 1, false);
+                self.pv_len[ply + 1] = line;
+                if sure <= alpha {
+                    score = sure;
+                }
             }
             if self.stopped {
                 self.keys.pop();

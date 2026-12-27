@@ -3149,6 +3149,28 @@ impl Worker {
         let game_len = self.keys.len();
 
         let legal = pos.legal_moves();
+        if main && !pos.in_check() {
+            for with in [false, true] {
+                self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+                if with {
+                    self.lead_in(pos);
+                    if let Some(net) = self.net {
+                        self.nnue.reset(net, pos);
+                    }
+                }
+                let raw = self.evaluate(pos, 0);
+                let own = self.adjusted(pos, raw, self.correction(pos, 0));
+                let at = self.lookup(pos, 0);
+                let mut quiets: Vec<(i32, Move)> =
+                    legal.as_slice().iter().filter(|m| !m.is_noisy()).map(|&m| (-self.quiet_history(pos, m, &at), m)).collect();
+                quiets.sort_by_key(|q| q.0);
+                let names: Vec<String> = quiets.iter().map(|q| q.1.to_uci()).collect();
+                println!("info string lead {} {raw} {own} {}", with as i32, names.join(","));
+            }
+            if f_c6_before() == 0 {
+                self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+            }
+        }
         // Only the root moves' entries are ever written or read.
         for &mv in legal.as_slice() {
             self.root_nodes[mv.from_to()] = 0;

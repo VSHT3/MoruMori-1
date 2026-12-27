@@ -163,10 +163,19 @@ def level_book():
 
 def games(runs, book=None):
     """{opponent: [(points, draws) of each pair of games]}, time losses."""
-    level, pairs, late = level_book(), {}, [0, 0]
+    level, pairs, late, seen, played = level_book(), {}, [0, 0], set(), set()
     for run in runs:
         for s in shards(run):
+            played.add((s["cand"]["sha"], s["cand"]["net"], s.get("release", "-"), s["tc"], s.get("threads", 1)))
             for opp, r in s["results"]["cand"].items():
+                # Two runs may share a seed (--first parts them), never an
+                # opening: the same games twice would look like more games.
+                again = {(opp, fen) for fen in r["openings"]} & seen
+                if again:
+                    sys.exit(f"{run}: {len(again)} openings against {opp} were already played in these runs")
+                seen.update((opp, fen) for fen in r["openings"])
+                if r["w"] + r["l"] + r["d"] != 2 * len(r["openings"]):
+                    sys.exit(f"{run}, shard {s['shard']}, {opp}: not two games on every opening")
                 late[0] += r["time_losses"]
                 late[1] += r["opp_time_losses"]
                 for fen, points in r["openings"].items():
@@ -175,6 +184,8 @@ def games(runs, book=None):
                         # A run from before the draws were kept counts them by opponent only.
                         drawn = r["drawn"].get(fen, 0) if "drawn" in r else 2 * r["d"] / (r["w"] + r["l"] + r["d"])
                         pairs.setdefault(opp, []).append((points, drawn))
+    if len(played) > 1:
+        sys.exit("runs of different builds, clocks or threads are not read together")
     return pairs, late
 
 
@@ -182,6 +193,8 @@ def distance(pairs):
     """Our distance to an opponent in Elo, its error, score, draws, games."""
     x = np.array([p for p, _ in pairs]) / 2
     n, score = len(x), x.mean()
+    if n < 2 or score in (0, 1) or not x.std():
+        sys.exit("an opponent with one result only: no distance and no error can be read from it")
     slope = 400 / math.log(10) / (score * (1 - score))
     return (-400 * math.log10(1 / score - 1), slope * x.std(ddof=1) / math.sqrt(n), score,
             sum(d for _, d in pairs) / (2 * n), 2 * n)
@@ -220,6 +233,9 @@ def reading(pairs, which, rng, full=True):
     rows, date = read_list(which)
     by_name = {r["name"]: r for r in rows}
     played = [o for o in names("exact") if o in pairs and entry(o, which) in by_name]
+    left_out = [o for o in pairs if o not in played]
+    if left_out and full:
+        print(f"\nnot on the list in this version, left out with all their games: {', '.join(left_out)}")
     if len(played) < 2:
         print(f"{TITLES[which]}: fewer than two of the opponents are on it")
         return None

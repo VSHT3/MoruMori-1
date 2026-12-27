@@ -2888,8 +2888,25 @@ impl Worker {
                 // dozen the number says little more.
                 spared -= eff_many() * (seen as i32 - 12).clamp(0, 32);
                 spared += eff_short() * ((alpha - best_score).clamp(0, 256) - SHORT) / 128;
+                // What each of these rules takes from the late looks or gives them on average, at
+                // each number of plies left, goes back to all of them: so a rule says which
+                // looks are deeper, and how deep they are as a whole stays with
+                // `eff_quiet_base` and `eff_quiet_div`. (Counted at 100,000 and 400,000 nodes a move.)
+                if f_dr_cap() != 0 {
+                    spared -= (15 * new_depth - 45).max(60);
+                }
+                if f_dr_lost() != 0 {
+                    spared += (135 - 15 * new_depth).min(60);
+                }
+                if f_v_graded() != 0 {
+                    spared += (13 * new_depth - 27).max(70);
+                }
+                if f_pat_no_vote() != 0 {
+                    spared += (90 - 9 * new_depth).max(11);
+                }
                 if f_p4_after() != 0 && depth >= 10 && stands != -INF {
-                    spared -= (eff_after() * 2 * (stands - alpha + 200).clamp(-384, 384) / 128).clamp(-PLY, PLY);
+                    let middle = 24 * new_depth - 66;
+                    spared -= (eff_after() * 2 * (stands - alpha + middle).clamp(-384, 384) / 128).clamp(-PLY, PLY);
                 }
                 if root {
                     spared += eff_settled() * (self.settled.min(16) - 8) / 8;

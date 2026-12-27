@@ -419,6 +419,8 @@ struct Stack {
     cutoffs: i32,
     /// Effort the move at this ply was spared, while its reduced search runs.
     spared: i32,
+    /// What the rounding above left for the node at this ply, in 1/1024 ply (`f_v_carry`).
+    carried: i32,
     /// Number of the move at this ply in its node (0 when ProbCut made it).
     number: i32,
     /// The node is or was on a principal variation. (Like idea: Stockfish.)
@@ -437,6 +439,7 @@ const EMPTY_STACK: Stack = Stack {
     threats: 0,
     cutoffs: 0,
     spared: 0,
+    carried: 0,
     number: 0,
     former_pv: false,
     pawns: 0,
@@ -1647,6 +1650,14 @@ impl Worker {
         (-self.adjusted(next, raw, self.correction(next, ply + 1)), entry)
     }
 
+    /// Tell the node after the move at `ply` what rounding has left for it (`f_v_carry`).
+    #[inline(always)]
+    fn hand_on(&mut self, ply: usize, rest: i32) {
+        if f_v_carry() != 0 {
+            self.stack[ply + 1 + SS].carried = rest;
+        }
+    }
+
     /// Make `mv` at `ply` in `next`, a copy of `pos`, with the network, the
     /// stack and the caches told about the move. (Given back by value, the new
     /// position was copied a second time.)
@@ -2009,6 +2020,7 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
+        let carried = if f_v_carry() != 0 { std::mem::take(&mut self.stack[ply + SS].carried) } else { 0 };
         if depth <= 0 {
             return self.qsearch(pos, alpha, beta, ply);
         }
@@ -2636,8 +2648,12 @@ impl Worker {
             let nodes_before = self.nodes;
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
+            // What is left beyond whole plies (`f_v_carry`).
+            let mut rest = carried;
             if first {
-                new_depth += plies(extension);
+                let more = extension + carried;
+                new_depth += plies(more);
+                rest = more - plies(more) * PLY;
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
@@ -2737,7 +2753,13 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look).max(1);
+                let mut d = plies(look).max(1);
+                if f_v_carry() != 0 {
+                    let within = (PLY..=new_depth.max(1) * PLY).contains(&(new_depth * PLY - spared));
+                    let exact = if within { look } else { d * PLY } + rest;
+                    d = plies(exact).max(1);
+                    self.stack[s + 1].carried = (exact - d * PLY).max(-PLY / 2);
+                }
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -2752,6 +2774,7 @@ impl Worker {
                         new_depth -= (score < best_score + again_shallower() || expected) as i32;
                     }
                     if d < new_depth {
+                        self.hand_on(ply, rest);
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                     }
                 }
@@ -2762,10 +2785,15 @@ impl Worker {
                 if cut_node && !pv_node && !testing && depth >= lead_depth() {
                     let high = if in_check { 0 } else { (static_eval - beta).clamp(0, 384) };
                     let less = lead_high() * high / 128;
-                    if less != 0 {
+                    if f_v_carry() != 0 {
+                        let exact = d * PLY - less + rest;
+                        d = plies(exact).max(d.min(1));
+                        rest = (exact - d * PLY).max(-PLY / 2);
+                    } else if less != 0 {
                         d = plies(d * PLY - less).max(d.min(1));
                     }
                 }
+                self.hand_on(ply, rest);
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 // Quiescence alone says that this quiet beats alpha, and by
                 // little: there it errs most, as it sees no quiet answer.
@@ -2774,6 +2802,7 @@ impl Worker {
                 }
             }
             if pv_node && (seen == 1 || score > alpha) {
+                self.hand_on(ply, rest);
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
             }
             if self.stopped {

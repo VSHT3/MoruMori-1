@@ -485,6 +485,10 @@ params! {
     // wrong in 4 of 2036 cases where that evaluation lay 150 and more below alpha, in 307 of
     // 5344 where it lay at most 60 below. (Like idea: Coda, Incipit.)
     f_p4_after = 0, 0, 1;
+    // Half a ply that rounding takes from a look, or gives to it, goes on to the position after the
+    // move and counts for the looks below it: a line of ten looks is then as deep as their sum
+    // says, not wrong by up to half a ply for each. A look at one of its limits is whole.
+    f_v_carry = 0, 0, 1;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

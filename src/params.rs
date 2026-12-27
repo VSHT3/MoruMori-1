@@ -474,6 +474,10 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // A null move that cut when it was last tested here, up to two plies shallower, cuts
+    // without a new test: of 3,435 such nodes at 1,000,000 nodes a move 8 answers became worse
+    // and 3 better, judged four plies deeper.
+    f_y6_known_pass = 0, 0, 1;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

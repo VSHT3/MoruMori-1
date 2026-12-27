@@ -505,6 +505,11 @@ params! {
     // Deep expected cut nodes: the first move loses depth faster with the evaluation's
     // lead over beta.
     f_y6_lead_bold = 0, 0, 1;
+    // Before the test of the hash move against the others searches them, the hash table is asked
+    // about the positions they lead to: one that already reaches the bar answers it. (Counted
+    // at 1,600,000 nodes a move: 45 of 100 tests, 7.7% of all nodes, and the test
+    // says the same in 98 of 100.)
+    f_v_replies = 0, 0, 1;
     // A late move gets half a ply less for its first look if one reply has refuted two moves before
     // it and is still possible after it, and half a ply more if two replies were
     // needed or it makes that one impossible.

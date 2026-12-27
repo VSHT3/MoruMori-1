@@ -650,6 +650,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What `labc` does to the scale by men, and what real games ask | `test/scale-by-men`, `f_men`, `--teacher-bucket-scale` | measured |
 | SPSA checked against known answers |  | adopted |
 | Steps and gains of our tunes |  | open |
+| What a tune of all constants wins for a night of machines, in a model of the mega tune, 2026-12-27 |  | open |
 | Reduction weights between whole plies (rounding by the child's hash) |  | adopted |
 | Error by kind of position (tree lab) | `experiment/tree-lab` | measured |
 | The price of speed at three clocks |  | adopted |
@@ -12806,6 +12807,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | `relabel` and `labellab`: label quality offline | reproduces the budget results, not look-ahead | adopted as instrument |
 | SPSA checked against known answers | placebos stayed; shallow runs mislead | adopted (tune on the node clock) |
 | Steps and gains of our tunes: 60 finished chains read again | a step costs about 0.03 Elo, a tune moved half of one; replayed with three times the steps it gains at least twice as much | open: the new defaults have not tuned anything yet |
+| What a tune of all constants wins for a night of machines, in a model of the mega tune, 2026-12-27 | five plans on made-up hills fitted to the mega tune: the best about +3 (+1 to +5) for 900 machine hours, +2.4 for half of them; plain means of the chains beat shrunken ones; hold nothing still | open: a forecast from a model, the tune has not been played |
 | Reduction weights between whole plies (rounding by the child's hash) | fractional `lmr_w_*` can change rounding frequency; default bench unchanged | adopted |
 | The price of speed at three clocks (`main` at half its node rate) | half speed costs 68.0 +/- 11.6 at 10+0.1, 47.2 +/- 9.9 at 60+0.6, 20.3 +/- 7.6 at 180+1.8 (v3); on v4 114.8 +/- 11.3 and about 65 +/- 11 ("The price of speed on book v4") | adopted as the yardstick for anything that trades speed |
 | Strength at equal nodes against the modern four | 41.5% over 240 games at 1M nodes and again at 4M (about -60 both); we are 1.1 to 1.9 times their speed | measurement |
@@ -13440,6 +13442,60 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   default; the next tune decides, at the same number of games.
 - Code: `tools/spsa-steps`; the counts and the model on Nimue, `~/longtune`
   (`an2.py`, `simtune.py`, `sim2.py` to `sim4.py`).
+
+### What a tune of all constants wins for a night of machines, in a model of the mega tune, 2026-12-27
+
+- Date: 2026-12-27. Damián's agent. A simulation; no games were played for it.
+- What and why: before two nights of machines go into another tune at long clocks: what may it win, at which clock should
+  it walk, and would the same hours win more if they proved single rules?
+- **How the hills were made.** Elo is a slope for each constant less a curvature, with 135 constants that the mega tune moved
+  and 55 that it left out. The curvature, 0.065 to 0.1 Elo a step squared, is from our games (all 135 constants three steps
+  off: -43 +/- 10). Constants pull on each other, and a tune sees the slopes of an engine all of whose constants are off at
+  once, so a promise can be larger than what is kept. Every hill first goes through the mega tune with the real tuner's
+  schedule, noise and number of chains; then the slopes change a little, for the search and the network have changed
+  since; then once more from 20+0.2 to 60+0.6.
+- **How they were fitted.** Wanted was what the mega tune showed: slopes of 0.28 Elo a step in its first stretch, then 0.26, 0.14, 0.10, 0.09
+  and 0.08 in the fifths of the long one; a promise of +24; about +9 kept; constants moved by 1.55 steps. Four kinds of hill were used, ten of
+  each. In two, blocks of three to nine constants do the same work: moved the same way they hurt each other, moved against
+  each other they cost little. The idea came from whole parts left out in games: quiets left out by count and by history cost
+  35 +/- 10 Elo more together than one by one, the null move and the test of the hash move 30 +/- 11 (for the second pair a count of the
+  same day found little of it). Blocks whose slopes were drawn without regard to the walls were refuted: their slopes do not fall
+  while a tune walks, and ours fell.
+- Each hill was walked with two degrees of agreement between the slopes at 20+0.2 and at 60+0.6: 0.94, which counts twice,
+  and 0.8. Speeds and the noise of a pair are measured: 49.7 games an hour on a free machine at 60+0.6, 144.5 at 20+0.2.
+- **From the model to a forecast: two thirds, and that is a judgement.** On these hills the mega tune wins +12; its two matches read
+  +8.9 +/- 4.6 at 20+0.2 and +4.9 +/- 6.1 at 60+0.6, which is 0.7 and 0.4 of it.
+- Result, gain at 60+0.6. "Kept" counts a tune as 0 if it fails a match of 4,000 pairs that lets in what reads about +2.1 or more:
+
+  | Plan | Machine hours | Model | Forecast (10 to 90% of the hills) | Kept |
+  |---|---|---|---|---|
+  | all constants at 60+0.6, two legs | 900 | +4.5 | +3.0 (+1.4 to +4.9) | +2.3 |
+  | all at 20+0.2, two legs, three times the games | 900 | +3.0 | +2.0 (+0.7 to +3.4) | +1.3 |
+  | **a leg at 20+0.2, then one at 60+0.6** | 900 | +4.3 | **+2.9 (+1.2 to +4.7)** | +2.2 |
+  | the same with a random half of the constants | 900 | +3.2 | +2.1 (+1.0 to +3.5) | +1.3 |
+  | **the same as the third, in half the hours** | 450 | +3.6 | **+2.4 (+0.9 to +4.2)** | +1.7 |
+  | the same as the third, two nights | 1,800 | +5.3 | +3.5 (+1.3 to +5.8) | +3.0 |
+  | twelve new rules in the same games, then one match of those that pass | 900 | | | +4.2 / +2.0 / +1.3 |
+  | new rules proved one after another, about six | 900 | | | +1.7 / +0.9 / +0.6 |
+
+  A tune's match costs 212 hours more; for the rules it is inside the hours. The three figures for rules: one in 8 is worth +3,
+  one in 16 is, or one in 50 is worth +3.5, near our own record; all others were drawn at about -0.5.
+- **What outlasts this plan:**
+  1. **Hold nothing still.** On the hills with blocks, all constants free win +4.2, whole blocks moved as one +3.9, with one of
+     every two constants of a block held still +3.4. Steps laid along the valleys win +0.8. Constants that stand in for each other are
+     no reason to tune few.
+  2. **Take the plain means of the chains,** as `combine --write` does. Shrinking them loses: +3.7 plain, +3.3 with half of the noise's share
+     taken off, +2.1 with all of it. The slow walk has done the shrinking already.
+  3. **More hours bring little:** 450 hours +3.6, 900 +4.3, 1,800 +5.3.
+  4. Steps and learning rate belong together, for the rate multiplies the square of the step. In 450 hours, steps x3 with `r_end` 0.05 and then
+     0.1 win +4.0, x4 with 0.04 and 0.08 +3.9, but x4 with 0.05 and 0.1 only +3.2.
+- **Weak points:** the hills are fitted to one tune, and none of them repeats its second figure, the slope of 0.26 in the first fifth
+  of the long stretch (they give 0.11 to 0.16). How well the slopes at the two clocks agree is known only roughly, 0.75 to 1. The two
+  thirds are a judgement; by the match at 60+0.6 alone it would be 0.4. The ranges are the spread over the hills and hold neither of
+  these doubts. Differences of 0.3 between plans say nothing.
+- Verdict: open. For the next tune: a leg at 20+0.2, one at 60+0.6, 450 hours, and the other half of the machines for new rules. The match
+  after it will say what the model is worth; its result belongs here.
+- Code: the tuner and its schedule are `scripts/spsa.py` and `scripts/gha_spsa.py`; the hills are not in the repository.
 
 ### Reduction weights between whole plies (rounding by the child's hash)
 

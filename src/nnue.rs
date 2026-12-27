@@ -864,6 +864,10 @@ struct Entry {
     refresh: [bool; 2],
     /// The first board after a border: another network answers from here on.
     hand: bool,
+    /// The null move led here: the views are those of the last ply with a move,
+    /// and nothing is computed for this one.
+    #[cfg(threats)]
+    passed: bool,
     n_add: u8,
     n_sub: u8,
     add: [(u8, u8); 2],
@@ -1286,7 +1290,10 @@ impl Accumulators {
         e.refresh = [false; 2];
         e.hand = false;
         #[cfg(threats)]
-        e.th.reset(pos);
+        {
+            e.passed = false;
+            e.th.reset(pos);
+        }
     }
 
     /// Record how `mv`, played in `prev`, changes the features. `ply` is the
@@ -1337,7 +1344,9 @@ impl Accumulators {
         e.n_add = 0;
         e.n_sub = 0;
         #[cfg(threats)]
-        self.push_null_threats(ply);
+        {
+            e.passed = true;
+        }
     }
 
     #[cfg(not(threats))]

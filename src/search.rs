@@ -2445,6 +2445,7 @@ impl Worker {
         let mut seen = 0usize;
         let mut tried = 0usize;
         let mut raised = 0;
+        let mut lab_stands = false;
         // The moves tried, not cleared before: most nodes try one or two.
         let mut quiets = [const { MaybeUninit::<Move>::uninit() }; 64];
         let mut noisies = [const { MaybeUninit::<Move>::uninit() }; 32];
@@ -2627,6 +2628,7 @@ impl Worker {
             if seen > 1 && let Some(m) = picker.upcoming() {
                 self.sh.tt.prefetch(pos.table_key_after(m));
             }
+            let lab = if pv_node && seen > 1 && !testing { crate::lab::before(depth, seen, self.nodes) } else { crate::lab::NONE };
             let mut next = *pos;
             self.play(pos, &mut next, mv, ply);
             tried += 1;
@@ -2658,6 +2660,12 @@ impl Worker {
                 new_depth += 1;
                 self.stack[s].extended += 1;
             }
+            new_depth += lab.shift;
+            if lab.deny {
+                continue;
+            }
+            let mut lab_yes = false;
+            let mut lab_scout = 0;
             let mut score = 0;
 
             // ----- How deep is the first look? -----
@@ -2769,8 +2777,44 @@ impl Worker {
                     score = -self.search(&next, -alpha - 1, -alpha, 1, ply + 1, !cut_node);
                 }
             }
+            if pv_node && seen > 1 && !testing {
+                lab_yes = score > alpha;
+                lab_scout = self.nodes - nodes_before;
+                if lab.shift != 0 {
+                    crate::lab::tell(&lab, lab_yes, lab_scout, self.stopped);
+                }
+            }
+            if root {
+                crate::lab::s().rival = seen > 1;
+            }
             if pv_node && (seen == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
+            }
+            if pv_node && !testing {
+                let facts = crate::lab::Facts { ply, depth, seen, raised, new_depth, nodes: self.nodes, root_depth: self.root_depth, quiet };
+                let gain = score - alpha;
+                if seen > 1 {
+                    let rival = !root && crate::lab::s().rival;
+                    crate::lab::after(&lab, &facts, rival, lab_yes, !self.stopped && score > alpha, gain, lab_scout, self.nodes - nodes_before, self.stopped);
+                }
+                if score > alpha && !self.stopped && score.abs() < MATE_IN_MAX && alpha.abs() < MATE_IN_MAX {
+                    let (k, counts, id) = crate::lab::rise(&facts, gain);
+                    if k > 0 {
+                        let (n, len) = (self.nodes, self.pv_len[ply + 1]);
+                        let v = -self.search(&next, -alpha - 1, -alpha, new_depth + k, ply + 1, false);
+                        self.pv_len[ply + 1] = len;
+                        if !counts {
+                            let used = self.nodes - n;
+                            let stopped = self.stopped;
+                            self.stopped = false;
+                            let stands = if next.in_check() { 9999 } else { self.evaluate_after(&next, ply).0 - alpha };
+                            crate::lab::checked(id, k, v > alpha, v - alpha, stands, used, stopped);
+                        }
+                        if v <= alpha {
+                            score = v;
+                        }
+                    }
+                }
             }
             if self.stopped {
                 self.keys.pop();
@@ -2791,6 +2835,10 @@ impl Worker {
                     best_move = mv;
                     alpha = score;
                     raised += 1;
+                    if pv_node && !testing && raised == 1 && score < beta {
+                        crate::lab::stands(ply, self.nodes);
+                        lab_stands = true;
+                    }
                     if pv_node {
                         self.update_pv(ply, mv);
                     }
@@ -2828,6 +2876,9 @@ impl Worker {
             }
         }
         self.keys.pop();
+        if lab_stands {
+            crate::lab::leaves(ply, self.nodes);
+        }
 
         if tried == 0 {
             return if testing {
@@ -2956,6 +3007,7 @@ impl Worker {
             beta = (guess + delta).min(INF);
         }
         let mut reduction = 0;
+        crate::lab::s().mood = 0;
         loop {
             let v = pass(self, alpha, beta, (depth - reduction).max(1));
             if self.stopped {
@@ -2968,6 +3020,7 @@ impl Worker {
                 beta = (alpha + beta) / 2;
                 alpha = (v - delta).max(-INF);
                 reduction = 0;
+                crate::lab::s().mood = 1;
             } else if v >= beta {
                 // The time is up and the best move is the same: the rest of the iteration
                 // would hardly change the answer. (Counted: it happens in 14 to 34% of our
@@ -2985,6 +3038,7 @@ impl Worker {
                 }
                 beta = (v + delta).min(INF);
                 reduction = (reduction + 1).min(3);
+                crate::lab::s().mood = 2;
             } else {
                 return v;
             }
@@ -3209,6 +3263,7 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
+        crate::lab::over(result.best, result.score, result.depth, self.nodes);
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }

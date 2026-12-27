@@ -17,6 +17,7 @@ mod eval;
 mod hanging;
 #[cfg(not(single))]
 mod journal;
+mod lab;
 mod machine;
 /// Only the PSP uses it; tested here, beside a C library.
 #[cfg(test)]
@@ -101,6 +102,7 @@ fn run_command() {
                 std::process::exit(1);
             }
         }
+        Some("lab") => lab::run(&args[1..]),
         Some("play") => play::run(&args[1..]),
         #[cfg(not(single))]
         Some("datagen") => datagen::run(&args[1..]),

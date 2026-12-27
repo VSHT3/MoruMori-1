@@ -16,7 +16,7 @@ pub const BOUND_EXACT: u8 = 3;
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
 /// The two lowest bits of the key hold `TTEntry::times`; 62 tell positions apart.
-const NOTE: u64 = 3;
+const NOTE: u64 = 15;
 
 /// Added to the depth of a result that the first thread may count a ply deeper
 /// than it is (`Worker::signed`). No search is this deep, so the bit is free.
@@ -416,7 +416,7 @@ impl TT {
             if note <= NOTE {
                 let mut entry = unpack(data);
                 entry.score = score_from_tt(entry.score, ply);
-                entry.times = note as i32;
+                entry.times = (note & 3) as i32;
                 return Some(entry);
             }
         }
@@ -462,7 +462,10 @@ impl TT {
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.
                 let ago = age.wrapping_sub(old_age) & AGE_MASK;
-                let stays = if crate::params::f_k6_last_search() != 0 {
+                let stayed = note >> 2;
+                let stays = if crate::params::k_margin() != 0 {
+                    ago <= crate::params::k_ago() as u8 && depth + crate::params::k_margin() <= old.depth && (stayed as i32) < crate::params::k_stay()
+                } else if crate::params::f_k6_last_search() != 0 {
                     ago <= 2 && depth < old.depth
                 } else if crate::params::f_k6_deeper() != 0 {
                     ago == 0 && depth < old.depth
@@ -470,7 +473,8 @@ impl TT {
                     bound != BOUND_EXACT && ago == 0 && depth + 4 + 2 * pv as i32 <= old.depth
                 };
                 if stays {
-                    if mv != old.mv || old_age != age {
+                    let note = (note & 3) | (stayed + 1).min(3) << 2;
+                    if mv != old.mv || old_age != age || crate::params::k_margin() != 0 {
                         let patched = (data & !0xFFFF & !(31 << 59)) | mv.0 as u64 | (age as u64) << 59;
                         e[0].store(hash ^ note ^ patched, Relaxed);
                         e[1].store(patched, Relaxed);
@@ -478,7 +482,7 @@ impl TT {
                     return;
                 }
                 if old.bound & bound != 0 {
-                    times = (note + (depth > old.depth) as u64).min(NOTE);
+                    times = ((note & 3) + (depth > old.depth) as u64).min(3);
                 }
                 slot = e;
                 break;

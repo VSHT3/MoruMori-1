@@ -490,6 +490,9 @@ params! {
     // and fewer at 1,000,000 nodes it is open. The question is the table's own: moves,
     // evaluations and what the test of the hash move asks were not counted.
     f_k6_deeper = 0, 0, 1;
+    k_margin = 0, 0, 20;
+    k_ago = 0, 0, 5;
+    k_stay = 99, 0, 99;
     // The same, and results of the two searches before count as well (acts whether the switch
     // above is on or not). Two plies deeper they spare 17 and 23 nodes from the last search,
     // new ones 12 and 16; from the one before that 10 and 10, new ones 7 and 8; from three

@@ -14373,6 +14373,28 @@ node count unchanged unless noted.
   needs nothing that others lack. Alder Lake: -1.2 +/- 0.4% on a 13900K's slow
   cores, 0.0 +/- 0.3% on the EPYC. The race on Windows, both halves, and on ARM
   is `bench/build-night`.
+- Verdict: rejected, all of the table above; the recipe of the release stays as
+  it is. The schedules follow.
+- **Instructions scheduled for one processor (`-Z tune-cpu`), which needs
+  nothing that others lack:** CPU time against today's schedule.
+
+| Schedule | Where | Read |
+|---|---|---|
+| Alder Lake, AVX2 | 13900K slow cores; EPYC 7763 | -1.2 +/- 0.4%; 0.0 +/- 0.3% |
+| Alder Lake, AVX2 | Windows: EPYC 9V45, 9V74, Xeon 8573C | -0.7, -0.2, -0.4% |
+| Zen 4, AVX2 | the same three; EPYC 7763 | -1.4, -0.4, -0.8%; -0.1 and -0.4% |
+| Sapphire Rapids, AVX-512 | Windows, the same three | -1.5, 0.0, -1.8% |
+| Zen 4, AVX-512 | the same three | +1.4, +0.5, +0.5% |
+| Cortex-X3, ARM | Neoverse-V3; Neoverse-N2 | -0.55; 0.0 (+/- 0.05%) |
+| Cortex-A76, ARM | the same two | -0.33; +0.51 (+/- 0.05%) |
+
+- How sure the Windows rows are: beside them ran two builds whose hot code is
+  the same, twice, in both halves. Those twelve readings scatter by 0.74%, more
+  than the +/- 0.6% printed for each. By that measure a mean of three machines
+  is good to +/- 0.9%. Only Sapphire Rapids for the AVX-512 half stands outside
+  it (-1.1), and it is the best of four looks. It would need a race of its own,
+  in the file as Microsoft's linker makes it, before it is taken. Run
+  52101122215.
 
 ### Where 0.3.1's evaluation lost its speed (`speed/eval-031`)
 

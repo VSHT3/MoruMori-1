@@ -435,8 +435,9 @@ struct Stack {
     excluded: Move,
     /// The node may be cut only by a move, not by passing or by its evaluation.
     must_move: bool,
-    /// Searched again at its whole depth or a ply deeper, as the node did not
-    /// answer as expected (`f_dr_broken`, `f_dr_surprise`). Told to the next search of this ply alone.
+    /// Searched again at its whole depth or a ply deeper, as the node did not answer as
+    /// expected (`f_dr_broken`, `f_dr_surprise`, `f_dl_again`, `f_dl_again_two`). Told to the
+    /// next search of this ply alone.
     whole: bool,
     /// The last answer from this ply comes from a second search of its node, or rests on
     /// a reply that does (`f_dr_surprise`).
@@ -2329,7 +2330,7 @@ impl Worker {
     ) -> i32 {
         // What the move into this node left here, for a second search of it. (Before
         // anything is taken from it: `f_v_carry` takes its fraction of a ply next.)
-        let door = (f_dr_broken() + f_dr_surprise() != 0).then(|| self.stack[ply + SS]);
+        let door = (f_dr_broken() + f_dr_surprise() + f_dl_again() + f_dl_again_two() != 0).then(|| self.stack[ply + SS]);
         let carried = if f_v_carry() != 0 { std::mem::take(&mut self.stack[ply + SS].carried) } else { 0 };
         if f_same_reply() != 0 {
             self.stack[ply + SS].reply = Move::NONE;
@@ -2388,7 +2389,7 @@ impl Worker {
         // ----- What the hash table knows -----
         let excluded = self.stack[s].excluded;
         let must_move = self.stack[s].must_move;
-        let whole = f_dr_broken() + f_dr_surprise() != 0 && std::mem::take(&mut self.stack[s].whole);
+        let whole = f_dr_broken() + f_dr_surprise() + f_dl_again() + f_dl_again_two() != 0 && std::mem::take(&mut self.stack[s].whole);
         let mut promised = false;
         let partial = root && !self.barred.is_empty();
         let testing = partial || !excluded.is_none();
@@ -2768,6 +2769,13 @@ impl Worker {
             }
         }
 
+        // Its own entry says that the node will not reach beta, so no lead and no
+        // missing hash move may promise that it will.
+        let told_low = f_dl_told_low() != 0
+            && !pv_node
+            && (6..=9).contains(&asked)
+            && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.score < beta);
+
         // So good that even the null move was not needed, or was not good
         // enough by a little: with nothing hanging a ply less will show it.
         // (Like idea: Stockfish, Stormphrax, Hobbes, Gaia.)
@@ -2778,6 +2786,7 @@ impl Worker {
             && depth >= calm_depth()
             && static_eval >= beta + calm_lead()
             && !whole
+            && !told_low
             && Danger::new(pos).threatened == 0
         {
             promised = true;
@@ -2785,7 +2794,7 @@ impl Worker {
         }
 
         // No hash move at a node expected to matter: search shallower first.
-        if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing && !whole {
+        if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing && !whole && !told_low {
             promised = true;
             depth -= 1;
         }
@@ -2794,6 +2803,9 @@ impl Worker {
         if f_y6_one_ply() != 0 && (6..=9).contains(&asked) && depth + 2 <= asked && !pv_node && !testing && !must_move {
             depth = asked - 1;
         }
+        // What a second search would give back, and whether the node lost it for looking won
+        // (`f_dl_again`, `f_dl_again_two`; the hash move that loses depth below is not meant).
+        let (lost, looked_won) = (asked - depth, promised);
 
         if f_dr_lost() != 0 && !root {
             self.stack[s].lost = previous.lost + asked - depth;
@@ -3430,8 +3442,12 @@ impl Worker {
         }
 
         // No move kept the promise that had cost the node its depth. (Before
-        // anything is learned or told: the second search does that.)
-        if f_dr_broken() != 0 && promised && best_score <= alpha_before && asked >= broken_from() && !pv_node && !testing && !root {
+        // anything is learned or told: the second search does that. There is one at most,
+        // whichever of the three rules asks for it: in it nothing is promised.)
+        let again = f_dr_broken() != 0 && promised && asked >= broken_from()
+            || f_dl_again() != 0 && looked_won && asked >= 6 && (who_most() == 0 || asked <= who_most()) && plies(extension) >= 0
+            || f_dl_again_two() != 0 && looked_won && asked <= 9 && lost >= 2;
+        if again && best_score <= alpha_before && !pv_node && !testing && !root {
             self.once_more(s, door, cutoffs_below, carried);
             let score = self.search(pos, alpha_before, beta, asked, ply, cut_node);
             self.stack[s].again = true;
@@ -4179,12 +4195,12 @@ mod drift_tests {
         let mut w = Worker::new(0, Shared::new(1, 1));
         let s = 5 + SS;
         w.stack[s].number = 7;
-        w.stack[s].lost = 2;
+        (w.stack[s].lost, w.stack[s].extended) = (2, 5);
         let door = w.stack[s];
-        (w.stack[s].number, w.stack[s].lost, w.stack[s].cutoffs, w.stack[s + 1].cutoffs) = (3, 4, 6, 9);
+        (w.stack[s].number, w.stack[s].lost, w.stack[s].extended, w.stack[s].cutoffs, w.stack[s + 1].cutoffs) = (3, 4, 8, 6, 9);
         w.once_more(s, Some(door), 1, 300);
         let now = w.stack[s];
-        assert_eq!((now.number, now.lost, now.cutoffs, now.whole, now.carried, w.stack[s + 1].cutoffs), (7, 2, 6, true, 300, 1));
+        assert_eq!((now.number, now.lost, now.extended, now.cutoffs, now.whole, now.carried, w.stack[s + 1].cutoffs), (7, 2, 5, 6, true, 300, 1));
     }
 }
 

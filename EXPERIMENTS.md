@@ -659,6 +659,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
 | Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27) |  | measured |
+| Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good (2026-12-27) |  | measured |
 | Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25) |  | measured |
 | The game ruler on 36 matches it had not seen (2026-12-26) |  | measured |
 | The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25) |  | measured |
@@ -11997,6 +11998,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Generated rules for late moves: 213 pairs of facts, a third of a ply more against less | random mixes cost 9 +/- 15 Elo; rules that mild give one night 0.6 standard deviations of signal | rejected before a night was spent |
 | Is the factorial's speed column right? The tune build against the plain one, on the same trees | right to 0.2% for most switches, 0.7% at most, 1.8% for the 25 terms; the second night's six rules run 2.4 to 4.0% faster in clean code | a measurement: the column stays, `scripts/plain_speed.py` mends it |
 | Where 0.3.2 and 0.3.3 lose their points to the strongest engines, side by side (2026-12-27) | 16 men and fewer: -7.2 +/- 4.1, now -2.5 +/- 2.1; games let go after move 40 on a short clock, lost and won: 13 and 3 of 1,080, now 5 and 18 of 2,520 | a diagnosis: no rule for the clock after move 40 |
+| Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good (2026-12-27) | -2.34 +/- 0.69 of -3.8 Elo come with us the exchange down; our score there stands 0.038 +/- 0.008 points above an outside judge, theirs 0.006 +/- 0.007 | a diagnosis, thought of afterwards |
 
 ### Is a bench rate fair to a wider or slower build?
 
@@ -13686,6 +13688,66 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   why. A short clock is no proof of a cause, since hard games use it up. Four questions were read without a correction for
   their number, and the one that passes does so by 0.2. The other random seeds and the Fisher tests came after the result.
 - Verdict: a diagnosis. No clock rule for the moves after 40 at 60+0.6 on these numbers: about 1 Elo is left there.
+- Code: none in the repository; the count only reads finished games.
+
+### Unequal pieces at 16 men and fewer: the exchange down, and we believe it too good (2026-12-27)
+
+- Date: 2026-12-27. Damián's agent (GapFinder). Measurement only: nothing of these games or of the outside judge goes into
+  the engine, training, tuning or openings. **All of it was thought of afterwards,** when the record above had shown the row.
+- What and why: unequal pieces at 16 men and fewer cost 0.3.2 5.1 and 0.3.3 2.1 Elo. Which inequality carries it, and do
+  we believe such boards better than they are, or play them badly?
+- Games: the 3,076 of 0.3.2 and the 2,520 of 0.3.3 of the record above, all opponents, one table of 5,596. Beside them
+  2,160 of two older builds (0.3.1, and 0.3.2 with one network) against the top five, which did not choose the kinds.
+- Method: a kind counts where the same difference in pieces stands for 4 plies or more, exchanges under way bridged. Elo as in
+  the record above, over all games; margins 95% by openings; p corrected for the largest of 24.
+
+  | Kind | They have the more: boards, Elo | p | Older builds | We have the more: boards, Elo |
+  |---|---|---|---|---|
+  | **exchange, a pawn or more for it** | 292, **-1.50 +/- 0.55** | < 0.01 | -1.09 +/- 0.92 | 150, +0.01 +/- 0.12 |
+  | **exchange, no pawn for it** | 221, **-0.84 +/- 0.42** | 0.01 | -0.86 +/- 0.85 | 139, +0.15 +/- 0.17 |
+  | minor piece against two pawns or more | 197, -0.54 +/- 0.35 | 0.09 | -0.81 +/- 0.55 | 88, +0.16 +/- 0.13 |
+  | minor piece more, at most one pawn for it | 517, -0.31 +/- 0.32 | 0.73 | -0.44 +/- 0.53 | 352, +0.05 +/- 0.16 |
+  | rook against two minor pieces (the rook) | 80, -0.03 +/- 0.13 | 1.00 | 0.00 +/- 0.35 | 90, -0.18 +/- 0.19 |
+  | queen against rook and minor or two rooks | 105, +0.30 +/- 0.26 | 0.44 | +0.30 +/- 0.31 | 131, -0.34 +/- 0.27 |
+  | mostly decided: a rook more, queen against less, others | 1,538, -0.47 +/- 0.33 | | | 1,426, -0.06 +/- 0.20 |
+  | **all unequal** | 2,950, **-3.40 +/- 0.97** | | | 2,376, -0.21 +/- 0.51 |
+  | equal pieces: bishop pair | 143, -0.05 +/- 0.20 | 1.00 | -0.09 +/- 0.32 | 122, +0.01 +/- 0.18 |
+  | equal pieces: opposite bishops, a pawn more | 158, -0.17 +/- 0.27 | 1.00 | -0.06 +/- 0.26 | 244, +0.06 +/- 0.28 |
+  | equal pieces: a pawn more otherwise | 1,433, -0.74 +/- 0.67 | 0.55 | -1.34 +/- 1.07 | 1,435, -0.25 +/- 0.61 |
+
+- **The loss lies where they have the more, two thirds of it with us the exchange down:** -2.34 +/- 0.69 together,
+  0.3.2 -3.11 +/- 1.11, 0.3.3 -1.40 +/- 0.75. With the exchange up we lose nothing.
+- **0.3.3 is the exchange down half as often.** Such boards in 100 games against the top five, ours and theirs: 0.3.1 12.1
+  and 3.9, 0.3.2 13.3 and 3.4, 0.3.3 6.8 and 6.3 (ours -6.5 +/- 2.6, theirs +2.9 +/- 1.4 from 0.3.2 on).
+- **Belief or play?** A third judge, Stockfish 19 at 400,000 nodes, read the board where the exchange went (its
+  score made into points by one symmetrical curve from these games). Points of a game for the side with the exchange
+  less, each seen from its own side:
+
+  | Exchange down | Own score less the judge | Result less the judge | Own score less the result |
+  |---|---|---|---|
+  | ours, 513 | **+0.038 +/- 0.008** | -0.016 +/- 0.012 | +0.054 +/- 0.013 |
+  | theirs, 289 | +0.006 +/- 0.007 | -0.006 +/- 0.008 | +0.012 +/- 0.009 |
+  | ours less theirs | **+0.032 +/- 0.010** | -0.010 +/- 0.015 | +0.042 +/- 0.016 |
+  | ours less theirs, older builds (250 and 88) | **+0.026 +/- 0.013** | -0.047 +/- 0.035 | +0.073 +/- 0.038 |
+
+  - **We believe them too good.** Of each point by which our score stands above the judge the result keeps 0.16 +/- 0.22:
+    the judge was right. The test on the older builds was fixed before the judge read them. 0.3.3 errs per board as
+    much as 0.3.2 (+0.038 both). Most of it is on boards that are bad already: +0.063 +/- 0.014 where our own score is under
+    0.45, +0.022 +/- 0.007 above.
+  - **Entering them costs nothing that the judge sees:** from 4 plies before to the board itself +0.001 +/- 0.005 for us,
+    -0.005 +/- 0.009 for them; from 8 plies before -0.006 +/- 0.006 and -0.010 +/- 0.007.
+  - **Played worse from there: open.** We get 0.016 less than the judge gives, but against the opponents in the same place
+    the difference is inside its margin (0.3.2 -0.016 +/- 0.019, 0.3.3 0.000 +/- 0.026).
+  - Of the -2.34 Elo -1.24 +/- 0.65 is points let go while the board stands and -1.11 +/- 0.35 points that were gone
+    before and that the scores had not noticed.
+  - A piece against two pawns or more looks alike but thinner: own score less the judge +0.016 +/- 0.012 (theirs +0.006
+    +/- 0.013), not to be told apart.
+- Limits: the kinds were split after the row was seen. 0.3.3 met only the top five. The judge is an engine too; with ten times
+  the nodes 300 boards moved by 0.008 on average, 2% by more than 0.1. Outside engines may share its views more than we do,
+  so the results, not the judge, carry the finding. Few boards an opponent.
+- Verdict: a diagnosis. The likeliest fault is the network's price of the exchange with few men, not a rule for entering.
+- To extend: with our own data only: does the side with the exchange less score below what our score promises in our own
+  deep games? If so, that is a question for the labels or the network, judged by our own matches.
 - Code: none in the repository; the count only reads finished games.
 
 ### Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25)

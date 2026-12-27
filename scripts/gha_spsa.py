@@ -25,8 +25,9 @@ combine downloads every chain's state, prints per constant where the chains
 ended on average, the spread between chains, and z = mean move / its standard
 error: the spread between independent chains is a direct measure of the
 noise, so |z| < 2 is indistinguishable from it. --write puts the rounded
-means into src/params.rs as the new defaults. Chains of different books are
-never averaged.
+means into src/params.rs as the new defaults. Only chains of one tune are
+averaged: the same book, engine, constants, starting values, steps, schedule,
+clock, hash and options.
 """
 
 import argparse
@@ -76,6 +77,15 @@ def dispatch(a):
     sys.exit(f"dispatched, but the run did not show up; see `gh run list --workflow {WORKFLOW}`")
 
 
+def tune_of(settings):
+    """What the chains of one tune share: everything but the binary, which each runner builds for its CPU,
+    the runner's node rate, and the seed."""
+    fixed = {k: v for k, v in settings["fixed"].items() if k != "EvalFile"}  # a path; `net` is the file
+    if "NodeTime" in fixed:
+        fixed["NodeTime"] = "the runner's"
+    return {k: v for k, v in settings.items() if k not in ("engine", "seed", "fixed")} | {"options": fixed}
+
+
 def combine(a):
     if len(set(map(str, a.run_ids))) < len(a.run_ids):
         sys.exit("a run is named twice")
@@ -98,6 +108,12 @@ def combine(a):
     # Each runner builds for its own CPU, so the binaries differ; the constants must not.
     if any(c["settings"]["names"] != names for c in chains):
         sys.exit("chains tuned different constants")
+    tunes = [tune_of(c["settings"]) for c in chains]
+    differ = sorted({k for t in tunes for k in t.keys() | tunes[0].keys() if t.get(k) != tunes[0].get(k)})
+    if differ:  # the mean would be laid on the first chain's start and step, whichever that is
+        sys.exit(f"not averaged, these chains are of different tunes: other {', '.join(differ)}")
+    if len({c["settings"]["seed"] for c in chains}) < len(chains):
+        sys.exit("not averaged, two chains have one seed: the same draws twice")
     if len(benches) > 1:
         sys.exit("chains with different benches, so not one engine: "
                  + "; ".join(f"{nodes} in {where[0]} and {len(where) - 1} more" for nodes, where in benches.items()))
@@ -107,6 +123,9 @@ def combine(a):
     s = chains[0]["settings"]
     print(f"{n} chains, {sum(games)} games ({min(games)}-{max(games)} per chain, of {s['games']} scheduled), "
           f"+{w} -{l} ={d}; {s['tc']} node clock, r_end {s['r_end']}, Hash {s['hash']}, book {book}")
+    short = [g for g in games if 2 * g < sorted(games)[n // 2]]
+    if short:
+        print(f"WARNING: {len(short)} chains broke off early, after {', '.join(map(str, sorted(short)))} games, and count as much as the others")
     for nodes, where in benches.items():
         print(f"bench {nodes} in {len(where)} chains; the commit that was tuned must have the same")
     print("steps: the ones the run played, --steps times those in src/params.rs")

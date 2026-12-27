@@ -31,8 +31,9 @@
 # of players, and at fixed nodes that replays the identical game: with ten
 # pairings and 100 rounds each pair meets on only ten openings, ten times
 # each, and the reported error margin is far too small. ROUNDS is therefore
-# raised until it has no common factor with the number of pairings; then
-# every pair plays every opening exactly once, both colours.
+# raised until it has no common factor with the number of pairings (lowered,
+# where the book has too few lines); then every pair plays every opening
+# exactly once, both colours.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ENGINE=${ENGINE:-target/release/MoruMori-1}
@@ -45,6 +46,15 @@ affinity=()
 [[ -n $AFFINITY ]] && affinity=(-use-affinity "$AFFINITY")
 adjudicate=()
 [[ ${ADJUDICATE:-1} == 0 ]] || adjudicate=(-resign movecount=3 score=600 -draw movenumber=34 movecount=8 score=20)
+# An engine that cannot use a network says so in an info string and plays on
+# with the one it was built with: the table would show that one under this name.
+takes() {
+  local said
+  said=$(printf 'uci\nsetoption name EvalFile value %s\nisready\nquit\n' "$2" | "$1")
+  [[ $said == *"option name EvalFile "* ]] || { echo "$1 has no option EvalFile" >&2; exit 2; }
+  said=$(sed -n '/^uciok/,/^readyok/ s/^info string //p' <<< "$said")
+  [[ -z $said ]] || { echo "$1 does not play $2: $said" >&2; exit 2; }
+}
 (( $# >= 2 )) || { echo "usage: scripts/nets.sh name=net.nnue name=net.nnue ..." >&2; exit 2; }
 
 players=()
@@ -57,9 +67,11 @@ for spec in "$@"; do
   elif [[ $what == *@* ]]; then
     [[ -f ${what%@*} ]] || { echo "no such network: ${what%@*}" >&2; exit 2; }
     [[ -x ${what#*@} ]] || { echo "no such binary: ${what#*@}" >&2; exit 2; }
+    takes "${what#*@}" "${what%@*}"
     players+=(-engine "cmd=${what#*@}" "name=$name" "option.EvalFile=${what%@*}")
   else
     [[ -f $what ]] || { echo "no such network: $what" >&2; exit 2; }
+    takes "$ENGINE" "$what"
     players+=(-engine "cmd=$ENGINE" "name=$name" "option.EvalFile=$what")
   fi
 done
@@ -69,6 +81,11 @@ gcd() { local a=$1 b=$2; while (( b )); do local t=$(( a % b )); a=$b; b=$t; don
 while (( $(gcd "$ROUNDS" "$pairings") != 1 )); do ROUNDS=$(( ROUNDS + 1 )); done
 
 BOOK=$(bash scripts/openings.sh "$ENGINE")
+lines=$(grep -c . "$BOOK")
+if (( ROUNDS > lines )); then  # past its end the book starts again, and with it the same games
+  ROUNDS=$lines
+  while (( $(gcd "$ROUNDS" "$pairings") != 1 )); do ROUNDS=$(( ROUNDS - 1 )); done
+fi
 echo "$# networks, $pairings pairings, $ROUNDS openings per pair, $NODES nodes per move, seed $SEED"
 fastchess "${players[@]}" \
   -each "nodes=$NODES" option.Hash=32 option.Threads=1 \

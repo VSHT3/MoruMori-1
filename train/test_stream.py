@@ -24,11 +24,13 @@ import train  # noqa: E402
 from train import EXPLORED_FLAG, NOISY_FLAG, RECORD, SIBLING_FLAG  # noqa: E402
 
 
-def old_look_ahead(score, ply, own_only, decay, k, terms=24, beside=None):
+def old_look_ahead(score, ply, own_only, decay, k, terms=24, beside=None, leaf=None):
     n = len(score)
     rising = ply[1:] > ply[:-1]
     if beside is not None:
         rising &= beside[1:] == beside[:-1]
+    if leaf is not None:
+        rising &= ~leaf[1:]
     last = np.flatnonzero(np.r_[~rising, True])
     index = np.arange(n)
     end = last[np.searchsorted(last, index)]
@@ -43,28 +45,35 @@ def old_look_ahead(score, ply, own_only, decay, k, terms=24, beside=None):
 
 
 def whole(paths, args):
-    """The loading of train.py before 2026-12-15: (training records, held-out records)."""
+    """The loading of train.py before 2026-12-15: (training records, held-out records).
+
+    Two things are newer than that and come with files since 2026-12-25: the
+    castling rights, moved to byte 26, and games that begin at a leaf.
+    """
     out, held = [], []
     for path in paths:
         raw = np.fromfile(path, dtype=np.uint8)
         data = raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD)
+        data = train.move_rights(data, train.knows_rights(path))
         quiet = (data[:, 27] & NOISY_FLAG) == 0
         if args.keep_noisy:
             quiet[:] = True
         explored = (data[:, 27] & EXPLORED_FLAG) != 0
+        side = (data[:, 27] & SIBLING_FLAG) != 0
+        beside, leaf = side & explored, side & ~explored
         score = data[:, 24:26].copy().view("<i2")[:, 0]
         if args.normalise:
             trusted = quiet & ~explored & (np.abs(score.astype(np.int32)) <= args.max_score)
-            k = train.fit_scale(score[trusted], data[trusted, 26] / 2)
+            k = train.fit_scale(score[trusted], (data[trusted, 26] & 3) / 2)
             score = np.clip(np.rint(score * (args.normalise / k)), -32767, 32767).astype("<i2")
         ahead = None
         ply = data[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32) if args.lookahead or args.min_ply else None
         if args.lookahead:
             ahead = old_look_ahead(score, ply, explored, args.lookahead, args.sigmoid_scale,
-                                   beside=(data[:, 27] & SIBLING_FLAG) != 0)
+                                   beside=beside, leaf=leaf)
         keep = quiet & (np.abs(score.astype(np.int32)) <= args.max_score)
         if args.no_siblings:
-            keep &= (data[:, 27] & SIBLING_FLAG) == 0
+            keep &= ~beside
         data = data[keep]
         data[:, 24:26] = score[keep].view(np.uint8).reshape(-1, 2)
         head = min(len(data) // 50, 500_000)
@@ -95,10 +104,51 @@ def synthetic(path, games, rng):
         side = int(rng.integers(0, 4))
         if side:
             s = rng.integers(0, 256, (side, RECORD), dtype=np.uint8)
-            s[:, 27] = SIBLING_FLAG | (rng.random(side) < 0.2) * NOISY_FLAG
+            s[:, 27] = SIBLING_FLAG | EXPLORED_FLAG | (rng.random(side) < 0.2) * NOISY_FLAG
             s[:, 24:26] = rng.integers(-800, 800, side).astype("<i2").view(np.uint8).reshape(-1, 2)
             recs.append(s)
     np.concatenate(recs).tofile(path)
+
+
+def check_leaf_starts(tmp, rng):
+    """A game that began at a leaf (datagen `leafstart`) looks ahead in itself only and is trained on whole.
+
+    Its plies may go on above those of the game before it in the file, so the mark alone parts the two.
+    """
+    recs, starts, want = [], [], []
+    ply = 0
+    for n in range(400):
+        length, leaf = int(rng.integers(12, 90)), n % 3 == 1
+        ply = ply + int(rng.integers(1, 9)) if leaf else 8 if n % 3 == 0 else 0
+        g = np.zeros((length, RECORD), dtype=np.uint8)
+        g[:, 0] = 255
+        g[0, 27] = SIBLING_FLAG if leaf else 0
+        score = rng.integers(-900, 900, length).astype("<i2")
+        g[:, 24:26] = score.view(np.uint8).reshape(-1, 2)
+        g[:, 30:32] = np.arange(ply, ply + length, dtype="<u2").view(np.uint8).reshape(-1, 2)
+        ply += length
+        recs.append(g)
+        want.append(train.look_ahead(score, plies_of(g), np.zeros(length, bool), 0.9, 400.0))
+    path = str(tmp / "leaf.bin")
+    np.concatenate(recs).tofile(path)
+    train.SCAN = 577
+    args = SimpleNamespace(normalise=0.0, max_score=4000, keep_noisy=False, no_siblings=True, lookahead=0.9, sigmoid_scale=400.0,
+                           min_ply=0, trust_results=False, score_input=False, held_out=0, labelled=[])
+    file = train.RecordFile(path, args)
+    rows = np.concatenate([file.prepare(a, b) for _, a, b in file.pieces(train.SCAN)])
+    assert np.array_equal(rows[:, 24:26].copy().view("<i2")[:, 0], np.concatenate(want)), "a game looks ahead into another"
+    assert train.leaf_start(rows).sum() == 133 and not train.beside_game(rows).any()
+    # On the card, for --side-aim, the same; and a leaf whose result is dropped does not turn into a side position.
+    kinds = np.zeros((4, RECORD), dtype=np.uint8)
+    kinds[:, 27] = (0, SIBLING_FLAG, SIBLING_FLAG | EXPLORED_FLAG, EXPLORED_FLAG)
+    assert train.beside_game(torch.from_numpy(kinds)).tolist() == [False, False, True, False]
+    train.drop_results(kinds, np.array([True, True, True, False]))
+    assert kinds[:, 27].tolist() == [EXPLORED_FLAG, EXPLORED_FLAG, SIBLING_FLAG | EXPLORED_FLAG, EXPLORED_FLAG]
+    print(f"games that began at a leaf: {len(rows):,} records, each game by itself")
+
+
+def plies_of(g):
+    return g[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32)
 
 
 def main():
@@ -108,6 +158,7 @@ def main():
         tmp = tempfile.TemporaryDirectory()
         rng = np.random.default_rng(7)
         paths = [f"{tmp.name}/{i}.bin" for i in range(3)]
+        check_leaf_starts(Path(tmp.name), rng)
         for i, p in enumerate(paths):
             synthetic(p, (300, 2000, 9000)[i], rng)
     rows = sum(Path(p).stat().st_size // RECORD for p in paths)
@@ -115,7 +166,8 @@ def main():
     # and look-ahead all cross slice boundaries.
     train.SCAN = max(rows // 37, 100)
     base = dict(normalise=0.0, max_score=4000, keep_noisy=False, no_siblings=False,
-                lookahead=0.9, sigmoid_scale=400.0, min_ply=0)
+                lookahead=0.9, sigmoid_scale=400.0, min_ply=0,
+                trust_results=True, score_input=False, held_out=500_000)
     cases = [{}, {"lookahead": 0.0}, {"min_ply": 16}, {"no_siblings": True}, {"keep_noisy": True},
              {"normalise": 300.0}, {"normalise": 170.0, "min_ply": 8, "no_siblings": True, "lookahead": 0.7}]
     for case in cases:

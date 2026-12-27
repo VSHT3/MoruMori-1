@@ -629,6 +629,18 @@ pub fn load_file(path: &str) -> Result<(), String> {
     load(&std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?)
 }
 
+/// The bundled network, not made the network of the process.
+#[cfg(all(test, embedded_net))]
+pub fn bundled_for_tests() -> &'static Network {
+    let net = place();
+    assert!(!net.is_null());
+    // SAFETY: the memory is `place`'s and never given back.
+    unsafe {
+        write(EMBEDDED, net).unwrap();
+        &*net
+    }
+}
+
 /// The network of a file whose bytes are here already.
 pub fn load(bytes: &[u8]) -> Result<(), String> {
     let net = place();

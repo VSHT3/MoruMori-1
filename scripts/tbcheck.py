@@ -19,7 +19,7 @@ flags = a[:, 27]
 ply = a[:, 30:32].copy().view("<u2")[:, 0]
 score = a[:, 24:26].copy().view("<i2")[:, 0]
 result = a[:, 26]                               # 0, 1, 2 for White
-game_pos = (flags & 8) == 0                     # not a side position
+game_pos = (flags & 12) != 12                   # not a side position
 PIECE = "PNBRQKpnbrqk"
 
 def board(i):
@@ -38,7 +38,7 @@ print(f"{len(a):,} records, {int(game_pos.sum()):,} game positions, {len(small):
       f"({100 * len(small) / max(game_pos.sum(), 1):.1f}%)")
 # games: the ply counter falls back when a new game starts (side positions are skipped)
 gp = np.flatnonzero(game_pos)
-start = np.concatenate(([True], ply[gp][1:] <= ply[gp][:-1]))
+start = np.concatenate(([True], (ply[gp][1:] <= ply[gp][:-1]) | ((flags[gp][1:] & 12) == 8)))  # or at a leaf (leafstart)
 game_id = np.cumsum(start) - 1
 gid = dict(zip(gp.tolist(), game_id.tolist()))
 conf = collections.Counter(); first = {}; bad_score = collections.Counter(); probed = 0

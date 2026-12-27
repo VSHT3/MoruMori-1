@@ -2697,7 +2697,8 @@ impl Worker {
                 }
                 // A reply that refutes the move we are about to play is worth
                 // more than any other; the wrong ones stood early in the list.
-                if pv_node && ply == 1 && seen as i32 <= refute_moves() {
+                let doubted = ply == 1 || (3..=7).contains(&ply) && if ply & 1 == 1 { f_d7_doubt() != 0 } else { d_own() != 0 };
+                if pv_node && doubted && seen as i32 <= refute_moves() {
                     spared -= eff_refute();
                 }
                 // Does nothing about the threat that the failed null move

@@ -62,7 +62,8 @@ fn roots(a: &[String]) {
     let text = std::fs::read_to_string(&a[1]).unwrap();
     #[cfg(feature = "tune")]
     if let Ok(name) = std::env::var("D_ON") {
-        assert!(params::set(&name, 1));
+        let (name, value) = name.split_once('=').unwrap();
+        assert!(params::set(name, value.parse().unwrap()));
     }
     let mut e = uci::Engine::new(256, 1);
     if a[0] == "worth" {

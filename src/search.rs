@@ -186,6 +186,16 @@ fn answers(known: u64, mark: u64, id: usize, bar: i32, beta: i32, look: i32) -> 
     (known >> 32 << 32 == mark && then != 0 && holds).then_some(score)
 }
 
+/// Whether a number of two digits or more reads the same backwards.
+fn palindrome(n: u64) -> bool {
+    let (mut left, mut back) = (n, 0);
+    while left > 0 {
+        back = back * 10 + left % 10;
+        left /= 10;
+    }
+    n > 9 && back == n
+}
+
 /// State shared by all search threads.
 pub struct Shared {
     pub tt: TT,
@@ -576,6 +586,8 @@ pub struct Worker {
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
+    /// Depth of the last search of this game (`f_r2_snooze`).
+    slept: i32,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1324,6 +1336,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             borrowed: 0,
+            slept: 0,
         }
     }
 
@@ -1335,6 +1348,7 @@ impl Worker {
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
         self.plan = [[0; 64]; 2];
+        self.slept = 0;
     }
 
     pub fn forget_network(&mut self) {
@@ -3088,7 +3102,18 @@ impl Worker {
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
-        for depth in 1..=max_depth {
+        // Places passed in the order of depths, which the looks back go by: the
+        // same as the depth unless a rule leaves one out or repeats one.
+        let mut turn = 0usize;
+        // The highest depth from which a fall led back; the depth is the first
+        // after those left out at the start.
+        let (mut summit, mut woken) = (0, false);
+        // The score of the iteration before.
+        let mut before = 0;
+        let mut depth = 0;
+        while depth < max_depth {
+            depth += 1;
+            turn += 1;
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
             let score = self.aspire(pos, depth, result.score, result.best);
@@ -3159,10 +3184,10 @@ impl Worker {
                     // calm iterations or the size of the last change; the
                     // range, its root and the numbers are from our own games.)
                     let now = 1000.0 / (1.0 + (-score as f64 / 85.0).exp());
-                    if depth == 1 {
+                    if turn == 1 || woken {
                         expected.fill(now);
                     }
-                    expected[depth as usize % TRAVEL] = now;
+                    expected[turn % TRAVEL] = now;
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
@@ -3173,15 +3198,22 @@ impl Worker {
                     if self.time_is_up(target) || self.over {
                         break;
                     }
+                    if f_r2_palindrome() != 0
+                        && self.held.is_none()
+                        && self.spent_ms() as f64 >= 0.4 * target
+                        && palindrome(self.nodes / 1000)
+                    {
+                        break;
+                    }
                 }
                 if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
                     break;
                 }
                 if let Some(s) = limits.settle {
                     let k = s.iterations.min(15) as usize;
-                    recent[depth as usize & 15] = score;
+                    recent[turn & 15] = score;
                     if self.nodes >= s.min_nodes && self.settled >= k as i32 {
-                        let window = (depth as usize - k..=depth as usize).map(|d| recent[d & 15]);
+                        let window = (turn - k..=turn).map(|t| recent[t & 15]);
                         let (lo, hi) = window.fold((INF, -INF), |(lo, hi), v| (lo.min(v), hi.max(v)));
                         if hi - lo <= s.margin {
                             break;
@@ -3189,7 +3221,29 @@ impl Worker {
                     }
                 }
             }
+
+            // ----- Which depth comes next? -----
+            woken = false;
+            if f_r2_stumble() != 0 && depth >= 9 && depth > summit && before - score >= 8 {
+                summit = depth;
+                depth -= 2;
+            } else {
+                let effort = || self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
+                if f_r2_snooze() != 0 && depth == 1 && self.slept >= 12 {
+                    depth = (self.slept - 6).min(max_depth - 1).max(1);
+                    woken = true;
+                } else if f_r2_share() != 0 && (7..max_depth - 1).contains(&depth) && effort() >= 0.75 {
+                    // Never the last one, and what looks back over the last
+                    // iterations finds the score before the gap in it.
+                    depth += 1;
+                    turn += 1;
+                    expected[turn % TRAVEL] = expected[(turn - 1) % TRAVEL];
+                    recent[turn & 15] = score;
+                }
+            }
+            before = score;
         }
+        self.slept = result.depth;
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
         if main {

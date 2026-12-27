@@ -1606,6 +1606,7 @@ impl Worker {
     /// The score of the node at `ply`, or the draw where a repetition is at hand:
     /// also who asks above the draw is told no less, or it takes its move into
     /// this node for better than it is and tells the hash table so.
+    /// (Like idea: Stockfish.)
     #[inline(always)]
     fn no_less(&self, pos: &Position, ply: usize, score: i32) -> i32 {
         if f_y6_draw_floor() != 0 && score < self.drawn(ply) && self.can_repeat(pos, ply) { self.drawn(ply) } else { score }
@@ -2527,7 +2528,7 @@ impl Worker {
             {
                 in_vain += good_late as usize;
                 // The moves still to come have less history, unless this one
-                // was put before them for another reason.
+                // was put before them for another reason. (Like idea: Incipit.)
                 let (pt, from, to) = (type_of(pos.piece_on(mv.from())), mv.from(), mv.to());
                 picker.skip_quiets = f_y6_count_lifted() == 0
                     || !(at.danger.gives_check(pt, to)

@@ -28,6 +28,14 @@ on:
         description: https URL of the baseline's .nnue, or - for the net bundled at base_ref
         required: true
         default: "-"
+      new_helper:
+        description: "https URL of a second network for the candidate's helper threads 1, 3, ... (option HelperFile), or - for none; real clock and several threads only"
+        required: false
+        default: "-"
+      base_helper:
+        description: The same for the baseline
+        required: false
+        default: "-"
       new_bench:
         description: Expected bench node count of the candidate build
         required: true
@@ -112,6 +120,8 @@ jobs:
           HASH_MB: ${{ inputs.hash }}
           NEW_NET: ${{ inputs.new_net }}
           BASE_NET: ${{ inputs.base_net }}
+          NEW_HELPER: ${{ inputs.new_helper }}
+          BASE_HELPER: ${{ inputs.base_helper }}
           NEW_BENCH: ${{ inputs.new_bench }}
           BASE_BENCH: ${{ inputs.base_bench }}
           THREADS: ${{ inputs.threads }}
@@ -134,9 +144,12 @@ jobs:
           # The node clock needs an increment or a period that is refilled
           # (src/uci.rs, node_clock).
           [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ || $TC =~ ^[1-9][0-9]*/[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0, or moves/seconds"; exit 1; }
-          for net in "$NEW_NET" "$BASE_NET"; do
+          for net in "$NEW_NET" "$BASE_NET" "$NEW_HELPER" "$BASE_HELPER"; do
             [[ $net == - || $net == https://* ]] || { echo "nets must be - or an https URL: $net"; exit 1; }
           done
+          # The node clock would charge the side with a helper network by its
+          # own network alone.
+          [[ $NEW_HELPER$BASE_HELPER == -- || ( $CLOCK == real && $THREADS != 1 ) ]] || { echo "a helper network needs the real clock and several threads"; exit 1; }
           LINES_IN_BOOK=$(wc -l < "books/$BOOK.epd")
           if (( SHARDS * PAIRS > LINES_IN_BOOK )); then
             OVER="$((SHARDS * PAIRS)) pairs > $LINES_IN_BOOK lines of $BOOK: openings repeat"
@@ -165,6 +178,8 @@ jobs:
       BASE_REF: ${{ inputs.base_ref }}
       NEW_NET: ${{ inputs.new_net }}
       BASE_NET: ${{ inputs.base_net }}
+      NEW_HELPER: ${{ inputs.new_helper }}
+      BASE_HELPER: ${{ inputs.base_helper }}
       NEW_BENCH: ${{ inputs.new_bench }}
       BASE_BENCH: ${{ inputs.base_bench }}
       THREADS: ${{ inputs.threads }}
@@ -230,6 +245,13 @@ jobs:
               sha256sum "$RUNNER_TEMP/$side.nnue"
               echo "${side^^}_BUNDLE=$RUNNER_TEMP/$side.nnue" >> "$GITHUB_ENV"
             fi
+            var=${side^^}_HELPER; url=${!var}
+            if [[ $url != - ]]; then
+              curl -fL --retry 3 -o "$RUNNER_TEMP/$side-helper.nnue" "$url"
+              sum=$(sha256sum < "$RUNNER_TEMP/$side-helper.nnue"); echo "$side helper ${sum%% *}"
+              # Files on nets-test carry the beginning of their SHA-256 in the name.
+              [[ ! $url =~ -([0-9a-f]{12})\.nnue$ || $sum == "${BASH_REMATCH[1]}"* ]] || { echo "::error::$url is another file than its name says"; exit 1; }
+            fi
           done
           echo "T1=$(date +%s)" >> "$GITHUB_ENV"
       - name: Build
@@ -254,6 +276,13 @@ jobs:
             if [[ $VARIANT != standard ]]; then
               uci=$(printf 'uci\nquit\n' | "$side/target/release/MoruMori-1")
               [[ $uci == *"option name UCI_Chess960 "* ]] || { echo "::error::$side cannot play Chess960"; exit 1; }
+            fi
+            # An engine without the option, or one that refuses the file, would
+            # play the match against itself.
+            if [[ -e $RUNNER_TEMP/$side-helper.nnue ]]; then
+              uci=$(printf 'uci\nsetoption name Hash value 16\nsetoption name Threads value %s\nsetoption name HelperFile value %s\nisready\nquit\n' "$THREADS" "$RUNNER_TEMP/$side-helper.nnue" | "$side/target/release/MoruMori-1")
+              [[ $uci == *"option name HelperFile "* && $uci == *readyok* && $uci != *refused* && $uci != *"unknown option"* ]] || { echo "::error::$side does not take its helper network"; echo "$uci"; exit 1; }
+              echo "$side helper network taken"
             fi
           done
           # Seven interleaved runs each; NodeTime = median nps / 1000.
@@ -306,6 +335,8 @@ jobs:
               NEW_CLOCK=(option.NodeTime=$(( (NEW_RATE + 5) / 10 ))) BASE_CLOCK=(option.NodeTime=$(( (BASE_RATE + 5) / 10 )))
             fi
           fi
+          [[ ! -e $RUNNER_TEMP/new-helper.nnue ]] || NEW_CLOCK+=("option.HelperFile=$RUNNER_TEMP/new-helper.nnue")
+          [[ ! -e $RUNNER_TEMP/base-helper.nnue ]] || BASE_CLOCK+=("option.HelperFile=$RUNNER_TEMP/base-helper.nnue")
           echo "NEW_RATE=$NEW_RATE" >> "$GITHUB_ENV"
           echo "BASE_RATE=$BASE_RATE" >> "$GITHUB_ENV"
           [[ $THREADS == 1 ]] || WORDS="$THREADS threads $WORDS"
@@ -320,6 +351,7 @@ jobs:
             --book "$BOOK" --book-sha256 "$BOOK_SHA256" \
             --shard "$SHARD" --shards "$SHARDS" --pairs "$PAIRS" --start "$START" --hash "$HASH_MB" \
             --new-ref "$NEW_REF" --new-sha "$(git -C new rev-parse HEAD)" --new-net "$NEW_NET" \
+            --new-helper "$NEW_HELPER" --base-helper "$BASE_HELPER" \
             --new-bench "$NEW_BENCH" --new-nps "$NEW_NPS" --new-rate "$NEW_RATE" \
             --base-ref "$BASE_REF" --base-sha "$(git -C base rev-parse HEAD)" --base-net "$BASE_NET" \
             --base-bench "$BASE_BENCH" --base-nps "$BASE_NPS" --base-rate "$BASE_RATE"

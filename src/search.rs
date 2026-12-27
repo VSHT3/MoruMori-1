@@ -199,6 +199,8 @@ pub struct Shared {
     pub crew: Crew,
     /// A copy of the network for every place of the crew.
     networks: Vec<Mutex<Nearby>>,
+    /// The same of the helpers' own network, for those places that ask it.
+    seconds: Vec<Mutex<Nearby>>,
     /// What the tests of hash moves have found (`answer`): 32 bits of the
     /// position and the move, the thread that asked, whether the move stood
     /// alone, the score of the others and the depth of the look, in one number, so
@@ -218,18 +220,26 @@ impl Shared {
             nodes: (0..crew.threads()).map(|_| AtomicU64::new(0)).collect(),
             hit: Mutex::new(None),
             networks: (0..crew.places()).map(|_| Mutex::default()).collect(),
+            seconds: (0..crew.places()).map(|_| Mutex::default()).collect(),
             told: (0..if crew.threads() > 1 { TOLD } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
             crew,
         })
     }
-    /// The active network, or the copy at the place of this thread.
+    /// The network this thread asks, or the copy of it at the thread's place: the
+    /// active one, or for threads 1, 3, ... the helpers' own if there is one. The
+    /// hand-written evaluation is for all.
     fn network(&self, thread: usize) -> Option<&'static Network> {
-        match self.networks.get(self.crew.place(thread)) {
-            None => nnue::network(),
-            Some(copy) => copy.lock().unwrap().network(),
-        }
+        let active = nnue::network()?;
+        let (net, copies) = match nnue::second() {
+            Some(second) if thread % 2 == 1 => (second, &self.seconds),
+            _ => (active, &self.networks),
+        };
+        Some(match copies.get(self.crew.place(thread)) {
+            None => net,
+            Some(copy) => copy.lock().unwrap().of(net),
+        })
     }
-    /// Give the copies of the network back. No search may be running.
+    /// Give the copies of the active network back. No search may be running.
     pub fn forget_networks(&self) {
         for copy in &self.networks {
             copy.lock().unwrap().forget();
@@ -3456,6 +3466,50 @@ mod thread_tests {
         // No machine has room for a stack of half its address space.
         let result = go_with(&mut workers, &Position::startpos(), &limits, isize::MAX as usize & !0xFFFF, |_| ());
         assert!(result.depth == 4 && !result.best.is_none());
+    }
+
+    /// Every second helper asks the network made for it, in a copy of its own
+    /// where the machine has several places, and searches with that one:
+    /// `Worker::evaluate` compares every evaluation with a fresh one.
+    #[test]
+    fn every_second_helper_asks_its_own_network() {
+        crate::tests::init();
+        let test = || {
+            let nets = [1, 2].map(|seed| &*Box::leak(nnue::random_network(seed)));
+            nnue::TEST_NETWORK.set(Some(nets[0]));
+            nnue::TEST_SECOND.set(Some(nets[1]));
+            let pos = Position::startpos();
+            let (sh, spread) = (Shared::new(1, 4), Shared::with(1, crate::machine::imagined(&[2, 1, 1], 20)));
+            for id in 0..4 {
+                assert!(std::ptr::eq(sh.network(id).unwrap(), nets[id % 2]));
+            }
+            for id in 0..2 {
+                let copy = spread.network(id).unwrap();
+                assert!(!nets.iter().any(|&net| std::ptr::eq(copy, net)));
+                assert_eq!(nnue::evaluate_fresh(copy, &pos), nnue::evaluate_fresh(nets[id], &pos));
+            }
+            let limits = Limits { depth: Some(6), silent: true, ..Limits::default() };
+            for (id, w) in workers(&sh).iter_mut().enumerate() {
+                sh.tt.clear();
+                sh.stop.store(false, Relaxed);
+                std::thread::scope(|scope| {
+                    // A helper goes on until it is told to stop.
+                    scope.spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        sh.stop.store(true, Relaxed);
+                    });
+                    w.iterate(&pos, &limits);
+                });
+                assert!(w.nodes > 100 && std::ptr::eq(w.net.unwrap(), nets[id % 2]), "thread {id}: {} nodes", w.nodes);
+            }
+            nnue::TEST_SECOND.set(None);
+            assert!(std::ptr::eq(sh.network(1).unwrap(), nets[0]));
+            // Who has switched to the hand-written evaluation means all threads.
+            nnue::TEST_SECOND.set(Some(nets[1]));
+            nnue::TEST_NETWORK.set(None);
+            assert!(sh.network(1).is_none());
+        };
+        std::thread::Builder::new().stack_size(32 << 20).spawn(test).unwrap().join().unwrap();
     }
 
     /// Places that this machine may not have, and more threads than it has

@@ -2145,32 +2145,47 @@ impl Worker {
     }
 
     #[inline(always)]
-    fn asked(&mut self, pos: &Position, mv: Move, key: Option<u64>, beta: i32, depth: i32, ply: usize) -> Option<(i32, i32)> {
+    fn asked(&mut self, pos: &Position, mv: Move, _key: Option<u64>, _beta: i32, depth: i32, ply: usize) -> Option<(i32, i32)> {
         crate::lab::enter(13);
-        let v =         if lab_lean() != 0 { key.and_then(|key| self.known_lean(pos, mv, key, beta, depth, ply)) } else { self.known(pos, mv, depth, ply) };
+        let v = self.known(pos, mv, depth, ply);
         crate::lab::leave();
         v
     }
 
-    /// `known`, less work: the entry has to say enough before anything is asked of the board.
+    /// The key of the position after `mv`, a move of the table, and its entry on the way; 0 if the
+    /// move does not fit the board.
+    #[inline(never)]
+    fn ask(&self, pos: &Position, mv: Move) -> u64 {
+        if !pos.is_pseudo_legal(mv) {
+            return 0;
+        }
+        let key = pos.table_key_after(mv);
+        self.sh.tt.prefetch(key);
+        key
+    }
+
     #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
-    fn known_lean(&mut self, pos: &Position, mv: Move, key: u64, beta: i32, depth: i32, ply: usize) -> Option<(i32, i32)> {
-        let e = self.sh.tt.probe(key, ply + 1)?;
+    #[inline(never)]
+    fn known_fast(&mut self, pos: &Position, mv: Move, key: u64, beta: i32, depth: i32, ply: usize, raw_eval: i32, former_pv: bool) -> i32 {
+        let Some(e) = self.sh.tt.probe(key, ply + 1) else { return -INF };
         let lack = (depth - 1 - e.depth).max(0);
         let score = -e.score - lack * known_price();
         // (Depth 0 is quiescence, which has seen captures alone.)
-        if e.bound & BOUND_UPPER == 0
+        if score < beta
+            || e.bound & BOUND_UPPER == 0
             || e.depth == 0
             || lack > known_lack() * f_v_known_near()
-            || score < beta
             || e.score.abs() >= MATE_IN_MAX
+            || beta.abs() >= MATE_IN_MAX
             || !pos.is_legal(mv)
             || self.may_be_drawn(pos, mv, score, ply)
         {
-            return None;
+            return -INF;
         }
-        Some((score, e.depth + 1))
+        if lab_ghost() == 0 {
+            self.sh.tt.store(pos.table_key(), mv, score, raw_eval, (e.depth + 1).min(depth), BOUND_LOWER, former_pv, ply);
+        }
+        score
     }
 
     /// Whether the position after `mv`, for which the table promises `score`, is a draw on this
@@ -2300,17 +2315,22 @@ impl Worker {
         }
 
         crate::lab::at(2);
-        // The key of the position after the hash move: its entry is on the way while the node is weighed.
-        let asks = (f_v_known() | f_v_known_near() | lab_ghost()) != 0 && cut_node && !testing && !must_move && beta.abs() < MATE_IN_MAX;
-        let ask = |w: &Worker| {
-            pos.is_pseudo_legal(tt_move).then(|| {
-                crate::lab::count(0);
-                let key = pos.table_key_after(tt_move);
-                w.sh.tt.prefetch(key);
-                key
-            })
+        // (A ply may still come back below.)
+        let asks = lab_form() != 0
+            && (f_v_known() | f_v_known_near() | lab_ghost()) != 0
+            && cut_node
+            && !testing
+            && !must_move
+            && depth + (previous.spared >= again_back()) as i32 >= known_depth()
+            && !tt_move.is_none();
+        let mut child = if lab_ask() == 1 && asks {
+            crate::lab::enter(14);
+            let key = self.ask(pos, tt_move);
+            crate::lab::leave();
+            key
+        } else {
+            0
         };
-        let mut child = if lab_ask() == 1 && asks && depth >= known_depth() { ask(self) } else { None };
 
         // ----- Where the node stands -----
         // `own_eval` is the corrected network, `static_eval` leans from there on
@@ -2408,11 +2428,11 @@ impl Worker {
                 e.depth >= depth - se_known()
                     && (e.bound == BOUND_LOWER || e.bound == BOUND_EXACT)
                     && e.score.abs() < MATE_IN_MAX
-                    && (lab_fits() != 0 && child.is_some() || pos.is_pseudo_legal(e.mv))
+                    && (lab_fits() != 0 && child != 0 || pos.is_pseudo_legal(e.mv))
             });
 
-        if lab_ask() == 2 && asks && depth >= known_depth() {
-            child = ask(self);
+        if lab_ask() == 2 && asks {
+            child = self.ask(pos, tt_move);
         }
 
         // ----- Leaving early -----
@@ -2451,22 +2471,36 @@ impl Worker {
         // the longer look are not made again as long as the last ones hold. (Like idea, for all
         // moves of a node: enhanced transposition cutoffs, common knowledge. The histories learn
         // nothing here, as at any answer of the table.)
-        if f_v_known() | f_v_known_near() != 0
+        if lab_form() != 0 {
+            if lab_ask() == 0 && asks {
+                child = self.ask(pos, tt_move);
+            }
+            if child != 0 && depth >= known_depth() {
+                crate::lab::enter(13);
+                let score = self.known_fast(pos, tt_move, child, beta, depth, ply, raw_eval, former_pv);
+                crate::lab::leave();
+                if lab_ghost() != 0 {
+                    std::hint::black_box(score);
+                } else if score != -INF {
+                    return score;
+                }
+            }
+        }
+        if lab_form() == 0 && f_v_known() | f_v_known_near() != 0
             && cut_node
             && !testing
             && !must_move
             && !tt_move.is_none()
             && depth >= known_depth()
             && beta.abs() < MATE_IN_MAX
-            && let Some((score, known)) = self.asked(pos, tt_move, child.or_else(|| if lab_lean() != 0 { ask(self) } else { None }), beta, depth, ply)
+            && let Some((score, known)) = self.asked(pos, tt_move, None, beta, depth, ply)
             && score >= beta
         {
             self.sh.tt.store(pos.table_key(), tt_move, score, raw_eval, known.min(depth), BOUND_LOWER, former_pv, ply);
             return score;
         }
-        if lab_ghost() != 0 && asks && depth >= known_depth() {
-            let key = child.or_else(|| if lab_lean() != 0 { ask(self) } else { None });
-            std::hint::black_box(self.asked(pos, tt_move, key, beta, depth, ply).filter(|a| a.0 >= beta));
+        if lab_form() == 0 && lab_ghost() != 0 && cut_node && !testing && !must_move && !tt_move.is_none() && depth >= known_depth() && beta.abs() < MATE_IN_MAX {
+            std::hint::black_box(self.asked(pos, tt_move, None, beta, depth, ply).filter(|a| a.0 >= beta));
         }
         crate::lab::at(4);
         // What the opponent would do if we passed.
@@ -2693,7 +2727,7 @@ impl Worker {
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
         let mut picker = Picker::new(tt_move, false);
-        picker.fits = lab_fits() != 0 && (child.is_some() || test_hash);
+        picker.fits = lab_fits() != 0 && (child != 0 || test_hash);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut seen = 0usize;

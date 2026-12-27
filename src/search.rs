@@ -576,6 +576,8 @@ pub struct Worker {
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
+    /// The depth that the last search of this game reached.
+    slept: i32,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1324,6 +1326,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             borrowed: 0,
+            slept: 0,
         }
     }
 
@@ -1335,6 +1338,7 @@ impl Worker {
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
         self.plan = [[0; 64]; 2];
+        self.slept = 0;
     }
 
     pub fn forget_network(&mut self) {
@@ -3088,7 +3092,11 @@ impl Worker {
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
-        for depth in 1..=max_depth {
+        // The depth is the first after those that were left out.
+        let mut woken = false;
+        let mut depth = 0;
+        while depth < max_depth {
+            depth += 1;
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
             let score = self.aspire(pos, depth, result.score, result.best);
@@ -3159,7 +3167,7 @@ impl Worker {
                     // calm iterations or the size of the last change; the
                     // range, its root and the numbers are from our own games.)
                     let now = 1000.0 / (1.0 + (-score as f64 / 85.0).exp());
-                    if depth == 1 {
+                    if depth == 1 || woken {
                         expected.fill(now);
                     }
                     expected[depth as usize % TRAVEL] = now;
@@ -3179,6 +3187,9 @@ impl Worker {
                 }
                 if let Some(s) = limits.settle {
                     let k = s.iterations.min(15) as usize;
+                    if woken {
+                        recent.fill(score);
+                    }
                     recent[depth as usize & 15] = score;
                     if self.nodes >= s.min_nodes && self.settled >= k as i32 {
                         let window = (depth as usize - k..=depth as usize).map(|d| recent[d & 15]);
@@ -3189,7 +3200,15 @@ impl Worker {
                     }
                 }
             }
+            // The early iterations would write over what the table still knows from
+            // the last search of this game. So after the first, which finds a move
+            // in any case, they begin five below the depth that one reached.
+            woken = depth == 1 && self.slept >= 12;
+            if woken {
+                depth = (self.slept - 6).min(max_depth - 1).max(1);
+            }
         }
+        self.slept = result.depth;
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
         if main {

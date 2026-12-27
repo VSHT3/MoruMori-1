@@ -221,6 +221,82 @@ fn networks_replace_each_other() {
     let _ = std::fs::remove_file(other);
 }
 
+/// Every second helper thread asks a network of its own. One thread never does,
+/// nor does it keep that network in memory; what cannot be one is refused in
+/// words; and it stays through other options, other sizes and a new game.
+#[cfg(not(single))]
+#[test]
+fn helpers_with_their_own_network() {
+    let bytes = std::fs::read(BUNDLED).unwrap();
+    let path = |what: &str| std::env::temp_dir().join(format!("MoruMori-1-helper-{what}-{}.nnue", std::process::id()));
+    let (other, short, strange) = (path("other"), path("short"), path("strange"));
+    let mut another = bytes.clone();
+    for k in 0..12 {
+        let at = another.len() * (2 * k + 1) / 24;
+        another[at..at + 100_000].reverse();
+    }
+    std::fs::write(&other, &another).unwrap();
+    std::fs::write(&short, &bytes[..bytes.len() - 1]).unwrap();
+    // Twice as wide, says its header.
+    another[8..12].copy_from_slice(&(2 * u32::from_le_bytes(bytes[8..12].try_into().unwrap())).to_le_bytes());
+    std::fs::write(&strange, &another).unwrap();
+
+    let mut app = App::start();
+    let bare = |app: &mut App| -> Vec<(Option<String>, i64)> {
+        let heard = app.ask("ucinewgame\nposition startpos moves e2e4 c7c5\ngo depth 9", "bestmove");
+        heard.iter().filter(|l| l.contains(" nodes ")).map(|l| (field(l, "cp").map(str::to_string), number(l, "nodes"))).collect()
+    };
+    // Sets options, and returns what is said of the file.
+    let set = |app: &mut App, options: &[(&str, &str)]| -> Vec<String> {
+        for (name, value) in options {
+            app.send(&format!("setoption name {name} value {value}"));
+        }
+        app.rest().into_iter().filter(|l| l.contains("HelperFile")).collect()
+    };
+    let mates = |app: &mut App| {
+        let heard = app.ask("position fen 7k/8/5K2/8/8/8/8/R7 w - - 0 1\ngo depth 12", "bestmove");
+        assert_eq!(field(&heard[heard.len() - 2], "mate"), Some("2"), "{heard:#?}");
+    };
+    let own = other.to_str().unwrap();
+    let alone = bare(&mut app);
+    assert!(set(&mut app, &[("HelperFile", own)]).is_empty());
+    assert_eq!(bare(&mut app), alone);
+    // A file that is only cut off is found out when it is read, for several threads.
+    for (file, why, at_once) in [("/nowhere/x.nnue", "cannot read", 1), (strange.to_str().unwrap(), "does not match this build", 1), (short.to_str().unwrap(), "", 0)] {
+        for (threads, lines) in [("1", at_once), ("4", 1)] {
+            let said = set(&mut app, &[("Threads", threads), ("HelperFile", file)]);
+            assert!(said.len() == lines && said.iter().all(|l| l.contains("refused") && l.contains(why)), "{file}: {said:?}");
+        }
+        mates(&mut app);
+        set(&mut app, &[("Threads", "1")]);
+        assert_eq!(bare(&mut app), alone, "{file}");
+    }
+    assert!(set(&mut app, &[("HelperFile", own), ("Threads", "4")]).is_empty());
+    bare(&mut app);
+    // From here on it is in memory alone.
+    std::fs::remove_file(&other).unwrap();
+    for options in [[("Threads", "3"), ("Hash", "8")], [("EvalFile", "<none>"), ("Threads", "2")], [("EvalFile", "<built-in>"), ("Hash", "16")]] {
+        assert!(set(&mut app, &options).is_empty(), "{options:?}");
+        mates(&mut app);
+        bare(&mut app);
+    }
+    assert!(set(&mut app, &[("Threads", "1")]).is_empty());
+    assert_eq!(bare(&mut app), alone);
+    // One thread has let it go.
+    assert!(set(&mut app, &[("Threads", "2")])[0].contains("cannot read"));
+    mates(&mut app);
+    // Refused once, it is not asked for again, until it is named again.
+    std::fs::write(&other, &bytes).unwrap();
+    assert!(set(&mut app, &[("Threads", "4")]).is_empty());
+    assert!(set(&mut app, &[("HelperFile", own)]).is_empty());
+    bare(&mut app);
+    assert!(set(&mut app, &[("HelperFile", "<empty>"), ("Threads", "1")]).is_empty());
+    assert_eq!(bare(&mut app), alone);
+    for file in [other, short, strange] {
+        std::fs::remove_file(file).unwrap();
+    }
+}
+
 /// The first move of the line in an `info`, or of `bestmove`.
 fn first_move(line: &str) -> &str {
     field(line, "pv").or(field(line, "bestmove")).unwrap_or_else(|| panic!("no move in '{line}'"))

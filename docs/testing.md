@@ -142,6 +142,12 @@ fastchess allows 100 ms past the end of the clock, time losses are in the
 summary, and a shard plays in tenths, so that its log is published while no
 game is running. The bench, which uses one thread, still checks both builds.
 
+`--new-helper URL` (or `--base-helper`) gives one side's helper threads 1, 3, ...
+a second network, as the option `HelperFile` does. It needs `--threads` and
+`--real-clock`. Each shard compares the file with the SHA-256 in its name and stops
+if the build does not take it; `combine` names it and adds up only runs with the
+same one. The bench, with its one thread, is that of the main network.
+
 Under the real clock no more games are played at once than there are physical
 cores for (two on the free runners, with one thread), so that no two share one.
 Changes of the time management are judged there, with one thread. At 10+0.1

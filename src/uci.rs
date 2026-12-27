@@ -68,6 +68,17 @@ pub struct Engine {
     /// Play Chess960 (UCI `UCI_Chess960`): KQkq in a FEN mean the outermost
     /// rooks, and castling is written as the king taking its rook.
     chess960: bool,
+    /// The file of the helper threads' own network (UCI `HelperFile`). It is in
+    /// memory only while there are helpers.
+    helper: Option<String>,
+    /// `helper` has been named since the last `resize`; and whether that loaded one.
+    helper_new: bool,
+    helper_loaded: bool,
+}
+
+/// Why `HelperFile` was not taken, and what happens instead.
+fn refused(why: &str) {
+    println!("info string HelperFile refused, all threads ask one network: {why}");
 }
 
 impl Engine {
@@ -93,6 +104,9 @@ impl Engine {
             multi_pv: 1,
             show_wdl: false,
             chess960: false,
+            helper: None,
+            helper_new: false,
+            helper_loaded: false,
         }
     }
 
@@ -142,6 +156,17 @@ impl Engine {
         // would leave the engine with the small table of `TT::new`.
         workers.clear();
         self.shared = Shared::new(1, 1);
+        let helper = self.helper.as_deref().filter(|_| threads > 1);
+        if self.helper_new || helper.is_some() != self.helper_loaded {
+            // SAFETY: those that held the one before, the workers and the copies
+            // of `Shared`, are gone.
+            let set = unsafe { nnue::set_second(helper) };
+            (self.helper_new, self.helper_loaded) = (false, helper.is_some() && set.is_ok());
+            if let Err(e) = set {
+                refused(&e);
+                self.helper = None;
+            }
+        }
         self.shared = Shared::new(hash_mb, threads);
         *workers = search::workers(&self.shared);
         let places = self.shared.crew.places();
@@ -190,6 +215,19 @@ impl Engine {
             // SAFETY: `new_game` has ended the search, only this thread asks
             // for the network between searches, and the workers forgot it.
             unsafe { nnue::free(old) };
+        }
+    }
+
+    /// The option `HelperFile`: a network of their own for every second helper
+    /// thread. What it is not at first sight is said at once; the whole file is
+    /// read by the next `resize` that has helpers.
+    fn load_helper(&mut self, name: &str) {
+        self.ask(self.hash_mb, self.threads);
+        self.helper_new = true;
+        self.helper = (!matches!(name, "" | "<empty>")).then(|| name.to_string());
+        if let Some(path) = &self.helper && let Err(e) = nnue::could_be_second(path) {
+            refused(&e);
+            self.helper = None;
         }
     }
 
@@ -607,6 +645,11 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 println!("option name UCI_ShowWDL type check default false");
                 println!("option name UCI_Chess960 type check default false");
                 println!("option name EvalFile type string default <built-in>");
+                // Helper threads that evaluate differently over one hash table.
+                // (Like idea: Triumviratus.)
+                if MOST_THREADS > 1 {
+                    println!("option name HelperFile type string default <empty>");
+                }
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
                 crate::params::print_uci_options();
@@ -648,6 +691,10 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 }
                 if name == "evalfile" {
                     engine.load_network(&value);
+                    continue;
+                }
+                if name == "helperfile" && MOST_THREADS > 1 {
+                    engine.load_helper(&value);
                     continue;
                 }
                 #[cfg(feature = "tune")]

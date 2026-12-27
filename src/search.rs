@@ -188,18 +188,17 @@ fn answers(known: u64, mark: u64, id: usize, bar: i32, beta: i32, look: i32) -> 
 
 /// The correction tables of all threads together (`f_t4_common`, `f_t8_common`).
 struct Common {
-    /// As in `Histories`; for `f_t4_common` with this many bits of the hash
-    /// instead of 16.
+    /// As in `Histories`, but with this many bits of the hash instead of 16.
     corr: Vec<AtomicI16>,
     bits: i32,
     threads: i32,
 }
 
 impl Common {
-    /// For `f_t4_common` the more slots the more threads fill them; at the most
-    /// 24 MB.
+    /// Where no thread has tables of its own, the more slots the more threads fill
+    /// them; at the most 24 MB.
     fn new(threads: usize) -> Common {
-        let more = if cfg!(feature = "tune") || f_t4_common() != 0 { threads.next_power_of_two().ilog2().min(4) } else { 0 };
+        let more = if cfg!(feature = "tune") || f_t8_common() != 2 { threads.next_power_of_two().ilog2().min(4) } else { 0 };
         let bits = CORR_SIZE.ilog2() + more;
         Common { corr: (0..CORR_TABLES * 2 << bits).map(|_| AtomicI16::new(0)).collect(), bits: bits as i32, threads: threads as i32 }
     }
@@ -1461,7 +1460,7 @@ impl Worker {
     #[inline(always)]
     fn corr_slots(&self, pos: &Position, ply: usize) -> [usize; CORR_TABLES] {
         let (size, bits) = match self.common() {
-            Some(c) if f_t8_common() == 0 => (1 << c.bits, c.bits),
+            Some(c) if f_t8_common() != 2 => (1 << c.bits, c.bits),
             _ => (CORR_SIZE, corr_bits()),
         };
         let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);

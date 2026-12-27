@@ -488,6 +488,16 @@ params! {
     // stood in the list of `tune/fifth`, and the tune played as the fifth was `tune/five-final`,
     // without them.)
     f_s7_loud_out = 0, 0, 1;
+    // A late quiet looked at too shallow is the largest single cause of our wrong moves, 26% at
+    // 100,000 and 35% at 1,600,000 nodes (SearchInventor), 29% at 400,000 (MissTrace). So half a ply
+    // goes back where a ply finds most for its nodes, off the main facts of the board:
+    // - the evaluation after the move lies at most 40 below alpha, the exchange holds and nothing
+    //   of ours can be taken: two to four times as much as elsewhere;
+    //   (Like idea: Incipit, Coda.)
+    // - up to depth 8 it guards, blocks or hits what refuted the first move, and its history is
+    //   not bad: twice as much. (Like idea: Triumviratus, Stockfish 1 to 4.)
+    // (`f_m3_near_safe` +0.2 +/- 2.0 and `f_m3_meets` +0.5 +/- 1.8, each alone, nearly all at 20+0.2.)
+    f_s7_late_back = 0, 0, 1;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

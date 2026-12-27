@@ -2476,6 +2476,8 @@ impl Worker {
         let mut in_vain = 0;
         // What hangs, once a late quiet asks.
         let mut hanging: Option<Hanging> = None;
+        // What refuted the first move (`f_s7_late_back`).
+        let mut refuter = Move::NONE;
         // What an exchange may lose, by how far the evaluation is below alpha.
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * behind / 256;
@@ -2701,6 +2703,15 @@ impl Worker {
                 if quiet && !threat.is_none() && !next.in_check() && !meets(pos, mv, threat) {
                     spared += eff_threat();
                 }
+                if f_s7_late_back() != 0 && quiet && !in_check && !next.in_check() {
+                    let safe = at.danger.threatened == 0 || at.danger.stake(pt, mv.from(), mv.to()) > 0;
+                    if safe && stands != -INF && stands >= alpha - 40 && pos.see_ge(mv, 0) {
+                        spared -= PLY / 2;
+                    }
+                    if depth <= 8 && !refuter.is_none() && hist > -4000 && meets(pos, mv, refuter) {
+                        spared -= PLY / 2;
+                    }
+                }
                 // No cutoff ever touched it after these last two moves: a zero
                 // there means never seen, not half good. (Not after a null move or
                 // at the start: nothing is known of any move there.)
@@ -2809,6 +2820,14 @@ impl Worker {
                 }
             }
             if mv != best_move {
+                if f_s7_late_back() != 0
+                    && tried == 1
+                    && let Some(e) = self.probe(&next, ply + 1)
+                    && e.bound & BOUND_LOWER != 0
+                    && next.is_pseudo_legal(e.mv)
+                {
+                    refuter = e.mv;
+                }
                 // The reply that refuted it took a piece that had stood there
                 // before.
                 if picker.stage <= ST_GEN_QUIET

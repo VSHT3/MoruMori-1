@@ -474,10 +474,9 @@ params! {
     f_blind_ply = 1, 0, 1;
 
     // ----- What a search takes over from the game and the search before (CarryMind) -----
-    // The last moves of the game stand before the root, with their evaluations: the first
-    // plies ask the histories and corrections of moves after moves, and see the evaluation rise or fall.
-    // (2: the moves without their evaluations.)
-    f_c6_before = 0, 0, 2;
+    // The last moves of the game stand before the root: the first plies ask the histories and
+    // corrections of moves after moves where the last search taught them.
+    f_c6_before = 0, 0, 1;
     // The mark of a former main line counts only if this search left it: older ones
     // are of lines that the game has mostly left.
     f_c6_marks = 0, 0, 1;

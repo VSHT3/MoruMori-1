@@ -59,9 +59,8 @@ const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
-/// So many moves of the game before the root are looked at: the four that the first plies
-/// ask for, and the four that the evaluations of their positions ask for.
-pub const TRAIL: usize = 8;
+/// So many moves of the game before the root do the first plies ask for.
+pub const TRAIL: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
 /// Least depth at which the first thread borrows a ply: it takes a helper's
@@ -2930,49 +2929,22 @@ impl Worker {
         best_score
     }
 
-    /// Put the last moves of the game before the root, as if the search had made
-    /// them, with the evaluations of the positions they were played in. Then the
-    /// first plies know what came before, and the histories and corrections by
-    /// moves are asked where the last search taught them.
+    /// Put the last moves of the game that led here before the root, as if the search
+    /// had made them. Then the first plies ask the histories and corrections by moves
+    /// where the last search taught them. (The evaluations of those positions stay
+    /// unknown: with them a search needed no fewer nodes.)
     #[cold]
     fn lead_in(&mut self, pos: &Position) {
-        let trail = std::mem::take(&mut self.trail);
-        // Only the game that led here.
-        let joined = |i: usize, next: &Position| {
-            let (mut after, mv) = trail[i];
-            after.make(mv);
-            after.hash == next.hash
-        };
-        let mut from = trail.len();
-        while from > 0 && joined(from - 1, trail.get(from).map_or(pos, |t| &t.0)) {
-            from -= 1;
-        }
-        let path = &trail[from..];
-        // The moves as if the search had begun with the first of them: so the
-        // corrections find what they ask for.
-        for (i, (at, mv)) in path.iter().enumerate() {
-            self.stack[i + SS].mv = *mv;
-            self.stack[i + SS].cont = cont_row(at, *mv);
-        }
-        let first = path.len().saturating_sub(SS - 1);
-        let mut noted = [EMPTY_STACK; SS - 1];
-        for (i, (at, mv)) in path.iter().enumerate().skip(first) {
-            let note = &mut noted[i - first];
-            (note.mv, note.cont) = (*mv, self.stack[i + SS].cont);
-            if f_c6_before() != 2 && !at.in_check() {
-                if let Some(net) = self.net {
-                    self.nnue.reset(net, at);
-                }
-                let raw = self.evaluate(at, 0);
-                note.static_eval = self.adjusted(at, raw, self.correction(at, i));
+        let mut hash = pos.hash;
+        for ((at, mv), s) in self.trail.iter().rev().zip(self.stack[..SS].iter_mut().rev()) {
+            let mut after = *at;
+            after.make(*mv);
+            if after.hash != hash {
+                break;
             }
+            (s.mv, s.cont) = (*mv, cont_row(at, *mv));
+            hash = at.hash;
         }
-        for s in &mut self.stack[SS..SS + path.len()] {
-            *s = EMPTY_STACK;
-        }
-        let count = path.len() - first;
-        self.stack[SS - count..SS].copy_from_slice(&noted[..count]);
-        self.trail = trail;
     }
 
     /// One iteration at the root, in a window around `guess` that widens until
@@ -3683,7 +3655,7 @@ mod count_tests {
         crate::tests::init();
         let mut pos = Position::startpos();
         let mut trail = Vec::new();
-        for m in ["e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5c6", "d7c6"] {
+        for m in ["e2e4", "e7e5", "g1f3", "b8c6"] {
             let mv = pos.parse_move(m).unwrap();
             trail.push((pos, mv));
             pos.make(mv);
@@ -3693,19 +3665,16 @@ mod count_tests {
             w.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
             w.trail = trail.to_vec();
             w.lead_in(root);
-            assert!(w.stack[SS..].iter().all(|s| s.mv.is_none() && s.cont == CONT_NONE));
-            let known = w.stack[1..SS].iter().filter(|s| !s.mv.is_none()).count();
+            let known = w.stack.iter().filter(|s| !s.mv.is_none()).count();
             for (s, (at, mv)) in w.stack[..SS].iter().rev().zip(trail.iter().rev()).take(known) {
-                assert!(s.mv == *mv && s.cont == cont_row(at, *mv) && s.static_eval != NO_SCORE);
+                assert!(s.mv == *mv && s.cont == cont_row(at, *mv));
             }
-            assert!(w.stack[..SS - known].iter().all(|s| s.mv.is_none() && s.static_eval == NO_SCORE));
             known
         };
         assert_eq!(stands(&trail, &pos), 4);
         assert_eq!(stands(&trail[..2], &trail[2].0), 2);
         assert_eq!(stands(&trail, &Position::startpos()), 0);
-        let gap = [trail[0], trail[1], trail[4], trail[5], trail[6], trail[7]];
-        assert_eq!(stands(&gap[..4], &trail[6].0), 2);
+        assert_eq!(stands(&[trail[0], trail[2], trail[3]], &pos), 2);
     }
 
     /// A side that can go back to an earlier position never scores below the

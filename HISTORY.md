@@ -49,6 +49,38 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ## Versions
 
+### 0.3.4 (a draft, not released)
+
+What the next version has so far, and what still waits for its numbers. Nothing here is out
+yet, and it has not played 0.3.3. The networks are those of 0.3.3.
+
+**In so far,** two steps that leave every move as it was (bench 1276886):
+
+- What the scores of all quiet moves share is read once and no longer for each move, with AVX2
+  (Damián's side): 0.54 +/- 0.24% less time for a position in a build with a profile, as the
+  files are released, and 0.35 +/- 0.28% in a plain one (EPYC 7763).
+- The Linux file for PCs stands at a fixed address in memory, so that its code names its
+  tables directly (Alexander's side). With a profile: 1.20 +/- 0.18% less time for a position
+  on an EPYC 7763 with AVX2, 0.79 +/- 0.08% on a Xeon 8488C with AVX-512 and 0.47 +/- 0.25% on
+  the slow cores of a 13900K. The files for Windows, for Android and for ARM Linux are built
+  as before.
+
+**Waiting for its numbers:**
+
+- Large pages on Windows, for users who already hold the right to lock pages in memory. One
+  reading on one machine: 9.1 +/- 2.4% more speed with one thread and Hash 256. Nearly
+  nobody has that right, so it goes in only if nothing changes without it: 0 +/- 0.5% on
+  the clock.
+- A search that begins a few depths below where the last one of the game ended. It read
+  +16.7 +/- 2.5 Elo at 10+0.1 on the node clock, before it had a guard. Its match at 60+0.6
+  on the real clock is playing; it goes in if that lies above zero with an LLR above zero.
+- A second network for half of the threads: +9.4 +/- 3.1 Elo with four threads at 10+0.1,
+  +4.3 +/- 6.1 at 60+0.6 (2,000 games). One more match decides. This version does not wait
+  for it.
+
+**Not taken:** networks that knew the castling rights from their first step: +1.2 +/- 6.4 at
+60+0.6 over those of 0.3.3 (2,000 games), level.
+
 ### 0.3.3 (2026-12-27)
 
 Three networks instead of two: one for boards with 22 men and more, and for emptier
@@ -57,8 +89,11 @@ boards now sees who may still castle. 131 numbers of the search were tuned again
 rules are new in it, two more help several threads, and the shortcut that goes wrong
 in zugzwang has a check of our own.
 
-**It reads TODO(whole-match) Elo above 0.3.2 at 60+0.6.** It has not met other engines yet:
-the tables under 0.3.2 are still the newest of that kind.
+**It reads 22.1 +/- 6.7 Elo above 0.3.2 at 60+0.6.** That is against ourselves. Against five
+engines from near the top of the CCRL Blitz list it scores 50.5% in 2,520 games, about
+**3762 +/- 8 on the scale of the CCRL Blitz list and 3616 +/- 8 on that of the 40/15 list**.
+By our own measurement that is 10 more than 0.3.2 had on the Blitz scale, and the first
+version of ours above one half against them.
 
 - **Three networks, chosen by men and queens** (the division by queens and the engine for
   it: Damián's side; training and networks: Alexander's side). Up to 21 men one network
@@ -146,12 +181,17 @@ the tables under 0.3.2 are still the newest of that kind.
   - The first thread may take over a result from another one that is one ply less deep than it
     wants. What rests on it is noted as one ply less deep, so that the threads cannot talk each
     other into a depth that none has searched. Coda, Cinder and Ethereal have like ideas.
-  - Four threads, real clock 10+0.1, Hash 256, book v5, three networks on both sides:
-    **+7.0 +/- 4.8** (3,600 games, 796 wins, 724 losses, 2,080 draws, Ptnml
-    [1, 285, 1159, 351, 4], run 51997504441, fork), no time losses. The test was passed
-    (LLR 3.37, asked 2.94). They cost 4% of the speed, which is in the result. An earlier part
-    of 1,490 games was cut off because its machines were needed; with it +7.7 +/- 4.1. Other
-    numbers of threads and longer clocks are not measured.
+  - **Our best estimate is about +4 +/- 3 Elo** with four threads at a short clock, from two
+    tests that do not say the same. Other numbers of threads and longer clocks are not measured.
+  - Their match read **+7.7 +/- 4.1** (5,090 games with four threads, real clock 10+0.1,
+    Hash 256, book v5, three networks on both sides), no time losses. They cost 4% of the
+    speed, which is in the result. An earlier part of 1,490 games had been cut off because its
+    machines were needed. The other 3,600 alone read +7.0 +/- 4.8 (796 wins, 724 losses, 2,080
+    draws, Ptnml [1, 285, 1159, 351, 4], run 51997504441, fork) and passed the test (LLR 3.37,
+    asked 2.94).
+  - A second test read less: **+0.8 +/- 4.3** for the two together (8,826 games with four
+    threads at 10+0.1, run 52012639933, fork). There 15 rules were dealt out at once, these two
+    among them, time was counted in nodes, and what they cost in speed is taken off.
 - **Zugzwang: a check of our own.** Under 0.3.2 we wrote that the check of the pass is not
   perfect yet. (The engine lets a side pass; if it stands well even then, the position is
   left. In zugzwang that is wrong, because there every move makes things worse.) The old
@@ -198,6 +238,11 @@ the tables under 0.3.2 are still the newest of that kind.
   network and the new numbers, whose positions cost a little more each, take it back:
   before the six rules this version ran at 0.966 of the speed of 0.3.2, and the rules cost a
   few percent more.
+  - Built with a profile, as the files are released, 0.3.3 needs 7.3 +/- 0.4% more time for a
+    position than 0.3.2. In the plain builds that our matches play it is 8.9 +/- 0.5%. The
+    profile gives 0.3.3 1.4 +/- 0.4% more speed than it gives 0.3.2, so the match is, if
+    anything, a little too hard on 0.3.3: that is reckoned, not played. Timed on an EPYC
+    7763 under Linux; the Windows file was not timed.
   - There is one more step, for processors with AVX2: the half of the sums that
     only the pieces themselves change is brought up to date in smaller portions. The same
     moves in 0.8 +/- 0.2% less time on an EPYC 7763. A model of Intel's processors
@@ -209,7 +254,19 @@ the tables under 0.3.2 are still the newest of that kind.
   8.68B positions of our own games.
   SHA-256 9eb061586246ebbeb9f87bd5fa86757c90544e0207442e55a5183e2837d8f03f.
 - Bench 1276886 (991737 with the two networks of 0.3.2, 1170637 with the one of 0.3.1).
-- Against 0.3.2 on the clock: **TODO(whole-match)**
+- Against 0.3.2 on the clock: **+22.1 +/- 6.7 Elo** (468 wins, 344 losses, 1138 draws;
+  1950 games at 60+0.6, real clock, one thread, Hash 256, book v5, run 52045253077, fork),
+  Ptnml [0, 130, 591, 254, 0], no time losses. The test was passed (LLR 7.25, asked 2.94).
+  - Played by `66f965c`; after it only texts and one comment in the code changed.
+  - 2,000 games were planned. One of the 40 machines lost contact with the server, and its
+    50 games are missing. That had nothing to do with how they stood.
+  - Both sides were built without a profile; the released files are built with one. In
+    these games 0.3.3 looked at 0.924 +/- 0.002 times the positions of 0.3.2 a second, on
+    seven kinds of processor. That price is in the result.
+  - **What to expect elsewhere:** a gain against our own last version is not a gain on a
+    list. About half of the last one showed against other engines at this clock. Near the
+    top of the 40/15 list the ratings lie closer together than on the Blitz list, so there
+    we reckon with about a third. That is a guess from one version, not a measurement.
 - **The state before the castling rights, the six rules and the two for several threads:**
   +13.3 +/- 6.4 Elo against 0.3.2 (449 wins, 375 losses, 1108 draws; 1932 games at 60+0.6, real
   clock, Hash 256, book v5, run 51970544206, fork), Ptnml [0, 128, 636, 202, 0], no time
@@ -219,10 +276,26 @@ the tables under 0.3.2 are still the newest of that kind.
     report, not in a game; what they had played by then is counted.
   - **The parts fitted that whole:** networks +11.8, numbers +4.9, the new check +1.0
     and the hash table -0.2 make +17.5 +/- 12.2.
+- **Against other engines** (`66f965c`, plain build, real clock 60+0.6, Hash 64, one thread,
+  run 52073522607, 2,520 games, read an hour after the release, no time losses on either
+  side; in brackets the ratings on the Blitz and the 40/15 list):
+
+  | Five near the top | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | PlentyChess 8.0.0 (3773, 3617) | 71, 89, 344 | 48.2% | 3761 | 3605 |
+  | Reckless 0.9.0 (3769, 3621) | 67, 96, 341 | 47.1% | 3749 | 3601 |
+  | Viridithas 20.0.0 (3751, 3610) | 85, 68, 351 | 51.7% | 3763 | 3622 |
+  | Obsidian 16.0 (3749, 3605) | 83, 65, 356 | 51.8% | 3761 | 3617 |
+  | Stormphrax 8.0.0 (3747, 3607) | 99, 60, 345 | 53.9% | 3774 | 3634 |
+
+  About **3762 +/- 8** on the Blitz scale and **3616 +/- 8** on the 40/15 scale. These margins
+  are the luck of the games alone; by how far the five disagree they are +/- 11 and +/- 17.
+  Against the same five 0.3.2 had 3752 +/- 11 and 3607 +/- 11, 0.3.1 3737 +/- 11 and 3592
+  +/- 11.
 - Runs marked "fork" are in `damiankovac0-pixel/MoruMori-1` on GitHub, Damián's copy of
   this repository.
-- **Not measured:** this version against other engines, as a whole with more than one
-  thread, in Chess960, and at any clock but 60+0.6.
+- **Not measured:** this version against weaker engines than these five, as a whole with
+  more than one thread, in Chess960, and at any clock but 60+0.6.
 - **Tried and not taken** (each has its record in `EXPERIMENTS.md`):
   - Less time for the first moves and more patience when no move looks good, the best two
     of sixteen clock rules in an earlier test: +0.5 +/- 5.5 (3,040 games at 20+0.2, real
@@ -656,7 +729,7 @@ list, depending on who they are; the tables are below.
     stopped early at H1, so they lean upwards: without the lean about +14.0
     and +16.2. What the weights add to the rules, two matches this short
     cannot say.
-  - Twelve of the 36 resemble ideas of other engines. All rules, the losers
+  - Thirteen of the 36 resemble ideas of other engines. All rules, the losers
     and whom to name are in `EXPERIMENTS.md`, "The factorial of 170 rules".
 - Network: `pp1024g8es`, 1,024 wide with eight king buckets as in 0.3.0, and
   new inputs for pairs of pawns that stand on the same or on neighbouring

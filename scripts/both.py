@@ -32,7 +32,12 @@ def build_script(flags, target):
 
 def build(out, target=(), profile=()):
     # As `[profile.release]` in Cargo.toml.
-    common = ['--edition', '2024', '-Copt-level=3', '-Ccodegen-units=1', '-Cpanic=abort', *target, *profile]
+    # For Linux at a fixed address, so that the code names its tables by theirs:
+    # 0.8% less time a node with AVX-512, about 0.5% with AVX2 (EXPERIMENTS.md).
+    # Windows would need another linker for it and showed no gain; Android, whose
+    # file is not made here, refuses such programs.
+    place = ['-Crelocation-model=static'] if ccrl.LINUX_TARGET in target else []
+    common = ['--edition', '2024', '-Copt-level=3', '-Ccodegen-units=1', '-Cpanic=abort', *place, *target, *profile]
     libraries = []
     for name in ccrl.HALVES:
         flags = ccrl.flags(name)

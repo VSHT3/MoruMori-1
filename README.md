@@ -24,8 +24,10 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 
 ## How good is it?
 
-Version 0.3.3 played TODO(whole-match) games against 0.3.2, one minute a game and 0.6
-seconds more for each move.
+Version 0.3.3 played 1,950 games against 0.3.2, one minute a game and 0.6 seconds more
+for each move. It won 468, drew 1,138 and lost 344. That is about **22 Elo stronger**,
+give or take 7. Against other engines less of it will show: the version before had won
+29 against its own predecessor, and about half of that against others.
 
 What changed: 0.3.2 had two networks, one for boards with 22 men or more and one for
 emptier ones. 0.3.3 has three. It asks the first on full boards as before, and on emptier

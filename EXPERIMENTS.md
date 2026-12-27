@@ -208,6 +208,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | 0.3.2 with both networks: against 0.3.1 and against 16 other engines (2026-12-26) |  | adopted |
 | The sum of 0.3.3 against 0.3.2 (`next/0.3.3-sum`, 2026-12-26) |  | adopted |
 | Two lean sets of round four: `rules/four-lean-a` and `rules/four-lean-b` (2026-12-26) | `f_i4_close_call`, `f_u4_last_word`, `f_c4_good_late`, `f_w4_null_short`, `f_r3_stop_high` | adopted |
+| The finished 0.3.3 against 0.3.2 (2026-12-27) |  | adopted |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | `rules/all`, `f_x_qs_hash` | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) |  | measured |
@@ -1548,6 +1549,30 @@ marked *uncertain*.
 - Verdict: A adopted for 0.3.3, B rejected.
 - Code: `rules/four-lean-a`, `rules/four-lean-b`; plain in 0.3.3 as `5c5310f` (the five) and `5f18ad4` (`f_h3_out`), B's as `461e139` on
   `next/0.3.3-full-b`.
+
+### The finished 0.3.3 against 0.3.2 (2026-12-27)
+
+- Date: 2026-12-27. Both sides' work, `66f965c` (bench 1276886) against 0.3.2 as released (`0eda676`, bench
+  1132896). After it only texts and one comment in the code changed.
+- What is new since the sum of 0.3.3 above: a network for full boards that sees who may still castle, and the
+  newer training for all three; the six rules of round four (set A); two rules for several threads, which one
+  thread does not notice; the mended check of the null-move cut; smaller tiles with AVX2.
+- Measured: real clock 60+0.6, one thread, Hash 256, book v5: **+22.1 +/- 6.7**, 1,950 games (468 won, 344
+  lost, 1138 drawn, Ptnml [0, 130, 591, 254, 0]), run 52045253077, fork, no time losses. nElo +50.8 +/- 15.4;
+  the test was passed (LLR 7.25 of [0, 10], asked 2.94). 975 of 1,000 pairs: piece 34 of 40 was lost with its 25
+  pairs, because its hosted machine lost contact with the server, which had nothing to do with the result.
+- In these games 0.3.3 looked at 0.9236 +/- 0.0020 times the positions of 0.3.2 a second (EPYC 7763, 9V45 and 9V74,
+  Xeon 8573C, 6973P-C, 6975P-C and 8370C). Both sides were built without a profile; the released files are built
+  with one.
+- Doubts: this is self-play. Of the 29.2 +/- 6.4 that 0.3.2 won against 0.3.1, +15 +/- 8 showed against 16 other
+  engines at the same clock, about half. On the 40/15 list the ratings near the top lie closer together than on
+  the Blitz list, so there we reckon with about a third. 0.3.3 itself has not met other engines yet. One thread
+  and one clock only.
+- Its steps, each in a match of its own at 60+0.6 and not added up here: the sum of 0.3.3 +13.3 +/- 6.4 over
+  0.3.2, the castling rights with the newer training +7.1 +/- 6.5, set A +5.7 +/- 6.3. The mend was not played
+  apart.
+- Verdict: adopted; it is version 0.3.3.
+- Code: `66f965c`.
 
 ### Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`)
 

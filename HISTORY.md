@@ -57,8 +57,9 @@ boards now sees who may still castle. 131 numbers of the search were tuned again
 rules are new in it, two more help several threads, and the shortcut that goes wrong
 in zugzwang has a check of our own.
 
-**It reads TODO(whole-match) Elo above 0.3.2 at 60+0.6.** It has not met other engines yet:
-the tables under 0.3.2 are still the newest of that kind.
+**It reads 22.1 +/- 6.7 Elo above 0.3.2 at 60+0.6.** That is against ourselves. It has not
+met other engines yet, and there less of it will show: 0.3.2 had won 29 against 0.3.1, and
+15 +/- 8 of them against others. The tables under 0.3.2 are still the newest of that kind.
 
 - **Three networks, chosen by men and queens** (the division by queens and the engine for
   it: Damián's side; training and networks: Alexander's side). Up to 21 men one network
@@ -218,7 +219,19 @@ the tables under 0.3.2 are still the newest of that kind.
   8.68B positions of our own games.
   SHA-256 9eb061586246ebbeb9f87bd5fa86757c90544e0207442e55a5183e2837d8f03f.
 - Bench 1276886 (991737 with the two networks of 0.3.2, 1170637 with the one of 0.3.1).
-- Against 0.3.2 on the clock: **TODO(whole-match)**
+- Against 0.3.2 on the clock: **+22.1 +/- 6.7 Elo** (468 wins, 344 losses, 1138 draws;
+  1950 games at 60+0.6, real clock, one thread, Hash 256, book v5, run 52045253077, fork),
+  Ptnml [0, 130, 591, 254, 0], no time losses. The test was passed (LLR 7.25, asked 2.94).
+  - Played by `66f965c`; after it only texts and one comment in the code changed.
+  - 2,000 games were planned. One of the 40 machines lost contact with the server, and its
+    50 games are missing. That had nothing to do with how they stood.
+  - Both sides were built without a profile; the released files are built with one. In
+    these games 0.3.3 looked at 0.924 +/- 0.002 times the positions of 0.3.2 a second, on
+    seven kinds of processor. That price is in the result.
+  - **What to expect elsewhere:** a gain against our own last version is not a gain on a
+    list. About half of the last one showed against other engines at this clock. Near the
+    top of the 40/15 list the ratings lie closer together than on the Blitz list, so there
+    we reckon with about a third. That is a guess from one version, not a measurement.
 - **The state before the castling rights, the six rules and the two for several threads:**
   +13.3 +/- 6.4 Elo against 0.3.2 (449 wins, 375 losses, 1108 draws; 1932 games at 60+0.6, real
   clock, Hash 256, book v5, run 51970544206, fork), Ptnml [0, 128, 636, 202, 0], no time

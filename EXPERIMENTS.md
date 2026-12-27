@@ -325,6 +325,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Deep results of the last search spared from shallow bounds of the new one (`f_spare_older`), 2026-12-27 |  | rejected |
 | Whose bound, whose move, whose checks: three suspects of the hash table, 2026-12-27 |  | rejected |
 | Three places where our own rules might judge a late move or a capture twice (`f_pat_no_vote`), 2026-12-27 |  | open |
+| Do the null move and the test of the hash move stand in for each other? 2026-12-27 |  | measured |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
@@ -915,6 +916,7 @@ marked *uncertain*.
 | Deep results of the last search spared from shallow bounds of the new one (`f_spare_older`), 2026-12-27 | nodes to a depth x0.94 [0.91, 0.98] at 100,000 and x0.86 [0.81, 0.91] at 400,000 a move; the moves are no better (+0.02 +/- 0.04 points of 100 a move, a sham's margin 0.05) | rejected before games |
 | Whose bound, whose move, whose checks: three suspects of the hash table, 2026-12-27 | an entry whose bound and move come from different searches 0.25 to 0.46% of the singular tests, a wrong node 0.009%; a pass's bound beside an older move 5 to 8%, no fault; quiescence bounds without quiet checks 1.65% of its cuts | closed |
 | Three places where our own rules might judge a late move or a capture twice (`f_pat_no_vote`), 2026-12-27 | a bound of standing pat costs a late move its depth in 6 cases for 1,000 nodes; without it 0.5% of the looks turn, 240 of 316 rightly; the history of a capture is right the second time as well, an early lesson turns nothing | open: `f_pat_no_vote` is to ride in the long match, the two others rejected before games |
+| Do the null move and the test of the hash move stand in for each other? 2026-12-27 | without the test 3.3 to 4.5% of the null cuts fall where it would have been made, without the null move the test cuts x1.14 to x1.24 as often: they hardly do | a measurement; why both out cost more than the two single losses stays unexplained |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -5367,6 +5369,32 @@ in 0.3.3 are rejected.
 - Verdict: open for the first, which is to ride behind its switch in the long match on `bench/tilts`. The second and
   the third are rejected before games; they were played by the counting build only and never became switches.
 - Code: `f_pat_no_vote` (off) on `riders/packages` and `bench/tilts`, with the test `standing_pat_is_told_from_a_search`.
+
+### Do the null move and the test of the hash move stand in for each other? 2026-12-27
+
+- Date: 2026-12-27. Damián's agent. `5157459` in a throwaway build, one thread, the 24 bench positions from empty tables. No games.
+- What and why: read again for pairs, the games of 2026-12-26 in which parts of our search were left out say that the null move and
+  the test of the hash move against the others, both out, cost 30 +/- 11 Elo more than the two single losses. (That reading has no
+  record of its own; "Our search without one of its parts" has the single effects.) The code suggests a reason: the null
+  move is tried only where no such test will be made, and a test that finds several good moves cuts without a pass. So
+  each might do the work of the other when that one is missing.
+- Forecasts, written before the count: without the test at least 10% of the null cuts fall at nodes that today are tested; without
+  the null move the cuts by the test rise by x1.3 a node or more; the tree without both is larger than the two single
+  changes multiplied.
+- Result, to three depths:
+
+  | | 13 | 15 | 17 | forecast |
+  |---|---|---|---|---|
+  | without the test: null cuts at nodes that today are tested, of all null cuts | 3.3% | 3.9% | 4.5% | 10% or more: no |
+  | .. of the passes tried there / elsewhere cut | 10 / 43% | 10 / 44% | 10 / 45% | |
+  | without the null move: cuts by the test for each node | x1.24 | x1.21 | x1.14 | x1.3 or more: no |
+  | nodes without both, against the product of the two single changes | x1.52 | x1.26 | x1.08 | above 1: yes, less with depth |
+
+- Learned: the code lets each stand in for the other, the count shows little of it. The figure of the games is not explained by it.
+- What it does not say: nodes to a depth are no strength, and here less than ever: without the test the extra plies are gone too, and
+  the tree has a third of today's nodes. Empty tables and 24 positions; no margins were reckoned.
+- Verdict: a measurement, no rule.
+- Code: none in the repository.
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

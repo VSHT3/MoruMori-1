@@ -46,11 +46,20 @@ def fingerprint(rows):
     return int(((h ^ (h >> np.uint64(32))) * E).sum(dtype=np.uint64))
 
 
+KINGS = np.array([(b & 15 == 5) + (b >> 4 == 5) + 32 * ((b & 15 == 11) + (b >> 4 == 11)) for b in range(256)], np.uint16)
+
+
+def two_kings(rows):
+    """Which rows show a board with one White and one Black king. A file whose
+    writing was cut short can end in records without a piece."""
+    return KINGS[rows[:, 8:24]].sum(1, dtype=np.uint16) == 33
+
+
 def deal(w, args, reader, turn, results):
     try:
         rng = np.random.default_rng([args.seed, w])
         out = [open(args.out / f"w{w:02d}-b{b:03d}.bin", "wb", buffering=0) for b in range(args.buckets)]
-        kept, held, waiting, count, total, at = 0, [], [], 0, 0, 0
+        kept, held, waiting, count, total, at, empty = 0, [], [], 0, 0, 0, 0
 
         def flush():
             nonlocal waiting, kept, at
@@ -70,24 +79,32 @@ def deal(w, args, reader, turn, results):
             if i >= len(args.data):
                 break
             f = T.RecordFile(args.data[i], reader, args.out)
-            held.append(f.held[rng.permutation(len(f.held))[:args.held_sample]])
+            held.append(f.held[two_kings(f.held)])
+            held[-1] = held[-1][rng.permutation(len(held[-1]))[:args.held_sample]]
             if args.both:
                 held[-1][:, 30:32] = held[-1][:, 24:26]
-            before = count
+            before, left = count, 0
             for _, first, last in f.pieces(T.SCAN):
                 part = f.prepare(first, last)
+                good = two_kings(part)
+                if not good.all():
+                    left += int((~good).sum())
+                    part = part[good]
                 total = (total + fingerprint(part)) % (1 << 64)
                 waiting.append(part)
                 kept, count = kept + len(part), count + len(part)
                 if kept >= FLUSH:
                     flush()
-            assert count - before == f.train, f"{args.data[i]}: counted {f.train} rows, found {count - before}"
+            assert count - before + left == f.train, f"{args.data[i]}: counted {f.train} rows, found {count - before + left}"
+            if left:
+                print(f"{args.data[i]}: {left} rows without two kings left out", flush=True)
+            empty += left
         flush()
         for o in out:
             o.close()
-        results.put((w, count, total, np.concatenate(held) if held else np.empty((0, T.RECORD), np.uint8), None))
+        results.put((w, count, total, np.concatenate(held) if held else np.empty((0, T.RECORD), np.uint8), empty, None))
     except BaseException as e:
-        results.put((w, 0, 0, None, repr(e)))
+        results.put((w, 0, 0, None, 0, repr(e)))
 
 
 def look(path):
@@ -136,7 +153,8 @@ def main():
     count, total = sum(g[1] for g in got), sum(g[2] for g in got) % (1 << 64)
     held = np.concatenate([g[3] for g in sorted(got, key=lambda g: g[0])])
     held.tofile(args.out / "held.bin")
-    print(f"{count:,} rows of {len(args.data):,} files dealt out in {time.time() - began:.0f} s; {len(held):,} held out", flush=True)
+    print(f"{count:,} rows of {len(args.data):,} files dealt out in {time.time() - began:.0f} s; {len(held):,} held out, "
+          f"{sum(g[4] for g in got):,} without two kings left out", flush=True)
     paths = sorted(args.out.glob("w*.bin"))
     with ctx.Pool(args.workers) as pool:
         back = pool.map(look, paths, chunksize=4)

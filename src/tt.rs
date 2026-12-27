@@ -247,6 +247,13 @@ impl TTEntry {
             || (self.bound & BOUND_LOWER != 0) & (self.score >= beta) | (self.bound & BOUND_UPPER != 0) & (self.score <= alpha)
     }
 
+    /// Left by quiescence for standing pat: the evaluation once more, as another
+    /// path leaned it, and no word of a search.
+    #[inline(always)]
+    pub fn stood_pat(&self) -> bool {
+        self.depth == 0 && self.bound == BOUND_LOWER && self.mv.is_none()
+    }
+
     /// `eval`, or the stored score where that is known to be nearer the truth.
     #[inline(always)]
     pub fn sharpen(&self, eval: i32) -> i32 {

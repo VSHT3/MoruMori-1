@@ -474,6 +474,10 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // A late move gets no less depth for a bound of the position after it that
+    // quiescence got by standing pat: the evaluation after the move, which has
+    // had its say already, in other words.
+    f_pat_no_vote = 0, 0, 1;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

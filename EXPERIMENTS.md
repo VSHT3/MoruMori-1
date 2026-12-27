@@ -271,6 +271,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Fifteen rules for four threads, and a second network for the helpers (`rules/threads-night`, 2026-12-27) | `exp/helper-net`, `f_t4_voices`, `f_t7_rivals`, `f_t6_drop`, `f_t4_told` | open |
 | From five to 512 threads: what is done twice, and three forms that make the helpers differ (`lab/many-threads`, 2026-12-27) |  | open |
 | Two networks by turns in one thread (`exp/two-by-turns`, 2026-12-27) | `experiment/two-by-turns`, `exp/helper-net`, `f_turns`, `f_turn_own` | rejected |
+| What four threads tell each other: corrections in common, and why work is done twice (counts, 2026-12-27) | `exp/common-wide`, `f_t4_common`, `f_t8_common`, `f_t8_lower`, `f_t6_bar` | open |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
 | `lmr_quiet_div` 270 (0.1.0 network) |  | inconclusive |
 | Static evaluation into the hash table at once (audit G2) | `search/tt-eval` | adopted |
@@ -899,6 +900,7 @@ marked *uncertain*.
 | `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+7.2 +/- 5.5**, node clock 10+0.1 (3,390 games, stopped early at H1; about +6.2 without the lean); +19.8 [+12.1, +27.6] at 25,000 nodes (2,756 games), 3.8% slower | adopted for 0.3.1 (`exp/unanswered` `e6a45c2`); without it -3.78 +/- 2.4 in the first night's factorial (`f_z_upset`): it stays |
 | ... with 1,080 more at depth 1 and 2 | +0.7 [-5.6, +7.0] against `f_upset` at 25,000 nodes (4,000 games) | rejected |
 | `f_hands`: several threads play the move most of them stand by | +1.4 +/- 4.8 with 4 threads, real clock 10+0.1 (4,000 games); by long searches +0.10 [0.00, +0.19] percent of winning chances a disagreement | rejected: too small to see, the main thread's move stays |
+| What four threads tell each other: corrections in common, and why work is done twice (counts, 2026-12-27) | one set of correction tables with whole steps mends 5.3, 3.6 and 2.7 points more of the network's error than a thread's own at 2.5, 12.5 and 37.5 million nodes a move, with a divided step (`f_t4_common`) 2.5 to 3.2 less; 27 of 100 nodes of the first thread lie under one that another thread had searched as deep, nearly always because the bar had moved; no games | open: corrections in common and helpers that look again go into a dealt match; two other forms closed without a game |
 | The size of the correction no longer read as doubt: `eff_doubt`, `fut_doubt`, `se_doubt`, `rfp_doubt` at 0 (`test/no-doubt`) | -5.2 +/- 4.9, node clock 10+0.1, asked as a simplification (4,000 games) | rejected, closed: the four constants stay. First night's factorial (11,620 pairs, 20+0.2, 168 switches): margins without it (`f_z_doubt_margin`) **-8.02 +/- 2.4**, reductions without it (`f_z_doubt_depth`) -1.66 +/- 2.4 |
 | The count of cutoffs starts anew at the root (`2de839d`) | -0.3 +/- 5.0, node clock 10+0.1 (4,000 games) | adopted as a repair, neutral |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | **-2.4 +/- 4.9**, node clock 10+0.1 (3,876 games, stopped early at H0; about -1.6 without the lean) | rejected, closed: `f_x_qs_hash` **-0.04 +/- 2.4** in the first night's factorial |
@@ -3168,6 +3170,8 @@ none is left there under its old name.
 - Older versions of Stockfish share a like test between threads; Coda, Cinder and Ethereal have like ideas to the second rule.
 - Verdict: `told` and `vouch` adopted for 0.3.3, and they stay after the second test, with the smaller estimate; `voices` and
   `common` left out, neither shows a gain of its own.
+- `common` counted again on 2026-12-27: the form was at fault, not the idea. A step divided by the number of threads foretells the error worse than a
+  thread's own tables; whole steps do better. See "What four threads tell each other".
 - Code: the switches on `rules/threads-n` (`43bdfae`, `46d3cc2`) and `rules/threads-sum`; plain on `rules/threads-two` (`0774a32`), in
   0.3.3 as `7bc3156`.
 
@@ -3312,6 +3316,65 @@ none is left there under its old name.
   then a match on the node clock; other questions come first.
 - Verdict: rejected, by counts and without a match.
 - Code: `experiment/two-by-turns` (`0576f4b`, over `exp/helper-net` `ff5e497`; `f_turns` and `f_turn_own`, tune build, off by default).
+
+### What four threads tell each other: corrections in common, and why work is done twice (counts, 2026-12-27)
+
+- Damián's agent (FourThreads).
+- What and why: `f_t4_common` (one set of correction tables for all threads) had read -0.4 +/- 2.4 in two rounds of games. Was the
+  idea wrong, or its form? And which part of what four threads search is searched twice, and why?
+- **Corrections, counted on the same nodes.** Four threads, tables carried through our own games, every form learns beside the search; how
+  much more of the network's squared error it mends than a thread's own tables, in points, 95% from the games:
+
+  | | 2.5M nodes a move, 12 games | 12.5M, 6 games | 37.5M, 5 games |
+  |---|---|---|---|
+  | a thread's own tables mend | 30.0% | 28.8% | 32.2% |
+  | in common, each step divided by four (`f_t4_common`) | -2.5 +/- 0.1 | -3.0 +/- 0.4 | -3.2 +/- 0.5 |
+  | in common, whole steps, as many slots as one thread has | +5.1 +/- 0.3 | +2.8 +/- 0.4 | +1.8 +/- 0.5 |
+  | **in common, whole steps, four times the slots (`f_t8_common` 1)** | **+5.3 +/- 0.3** | **+3.6 +/- 0.4** | **+2.7 +/- 0.6** |
+  | own and common, the mean (`f_t8_common` 2) | +3.8 +/- 0.2 | +3.0 +/- 0.2 | +2.4 +/- 0.2 |
+
+  - Result: the form was wrong. A divided step learns too slowly; whole steps do not overshoot, as each thread counts by
+    what it still sees left. The gain halves from 2.5 to 37.5 million nodes (our reading: with time a thread learns by itself what the others would tell it).
+  - With the search steered by the common tables they mend +7.3 +/- 0.4 (8 games) and +6.1 +/- 1.1 (4 games) more at 2.5M and 12.5M.
+  - Less error is not Elo. Open: a match with four threads at 60+0.6.
+  - `f_t8_common` has not yet been compared with like ideas elsewhere. That has to happen before it is adopted.
+- **Why the first thread searches again** what had been searched as deep (nodes of depth 5 and more, off the main line; 80 and 40 searches of 8 games each):
+
+  | of 100 nodes of the first thread | 2.5M | 40M |
+  |---|---|---|
+  | under a node that another thread had searched as deep | 26.9 +/- 4.0 | 27.3 +/- 4.4 |
+  | .. as the bar had moved, nearly always by less than 15 centipawns | 25.2 | 26.1 |
+  | under a node that only itself had searched as deep | 5.4 +/- 0.7 | 5.7 +/- 1.0 |
+  | the result was gone or overwritten and would have answered (both kinds) | 1.0 +/- 0.2 | 0.9 +/- 0.3 |
+
+  - Result: a hash table that keeps deeper results longer has nothing to win with four threads and 256 MB: 5 Elo would need about 5 of 100.
+  - The first thread ever reads 5.8 +/- 0.3, 3.6 +/- 0.3 and 2.7 +/- 0.6% of the helpers' results of depth 5 and more at 2.5M, 40M and 160M nodes. Results
+    from 1 to 5 plies from the root are read in 13, 11 and 11%, those from ply 12 on in 4.5, 3.0 and 2.3%.
+- **Helpers that prove a little more than asked** (`f_t8_lower`, lab only): on its main line a helper asks first whether a later move beats a bar 4, 8 or
+  16 centipawns under its best score, so that "no better than that" still holds when the first thread's bar stands lower. 160 searches of 2.5M nodes, 16 games:
+
+  | | 4 | 8 | 16 |
+  |---|---|---|---|
+  | nodes under moved bars, of 100 | -10.1 +/- 1.8 | -14.8 +/- 1.7 | -16.8 +/- 2.0 |
+  | depth the first thread reaches, plies | -0.34 +/- 0.33 | -0.56 +/- 0.41 | -1.26 +/- 0.35 |
+  | looks of the first thread cut by another's result, of 100 | -1.1 +/- 0.3 | -1.5 +/- 0.3 | -1.9 +/- 0.4 |
+
+  - Result: the repeats go away and nothing is won: the harder question costs the helpers more than their results gain. By the line set before (fewer repeats AND
+    more depth) closed without a game. With `f_t6_bar` (equal bars, -8.0) the second form of this idea that fails.
+- **Helpers that look again** (`f_dr_broken` and `f_dr_surprise` in the helpers alone, `f_dr_who` 1): a node that did not answer as expected is searched again. Answers
+  turned by helpers that the first thread then takes from the table, against those it would turn itself: 16.1 +/- 1.7% at 2.5M nodes (16 games), 7.1 +/- 0.8% at 40M (8 games), for 23 and
+  33% of the helpers' nodes. Close to the root more: 64, 27 and 13% at 1 to 5, 6 to 11 and 12 and more plies at 2.5M, 33, 15 and 6% at 40M. No look at nodes of more than 10 plies: 11 and 13% of
+  the nodes for 78 and 73% of the hand-overs. Passed its line (5% at 40M). The line for the limit had been three quarters of the hand-overs, so by the count it falls narrowly; but that line left out
+  the price, and for each node spent the limit brings 1.8 times as many. So the form with the limit goes into the games, chosen before the first one. Open.
+  - Said plainly: the limit was chosen before any game and against the line set for the count, because that line looked at the hand-overs alone and not at their
+    price in nodes.
+- Learned: what is done twice is not lost work that a better table could save. It is the same position asked with another bar. More sharing brings
+  nothing more; what the first thread reads must be better, or come from a thread that sees differently.
+- Verdict: open for the corrections in common and for helpers that look again; both are judged in a dealt match with four threads. A hash table
+  that keeps deeper results longer and helpers that prove more than asked are closed without a game.
+- Code: `f_t8_common` (off) is cb881e8, on `exp/common-wide` and `bench/four-deal`; `f_dr_who` (off) is fe69c7b, on `bench/four-deal`, still without the limit, which is built
+  into that branch before the match. For counting only: `lab/threads-corrections` 3c85cf1 (the corrections) and `lab/careful-use-2` a1a6be2 (why work is done twice,
+  `f_t8_lower`, helpers that look again, and the limit as `looks_to`).
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 

@@ -194,6 +194,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Care for the opponent's resources (`care_*`, `exp/leaf-exam`) |  | rejected |
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
+| What a search takes over from the one before it (`f_c6_*`, `rules/carry`) | `experiment/game-before-root` | open |
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26) |  | measured |
 | Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26) | `tune/deep-late`, `f_d5_stride`, `f_d5_capture_level`, `f_d5_bar`, `f_d5_contested` | rejected |
@@ -842,6 +843,7 @@ marked *uncertain*.
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | wrong verdicts on 73 squeezes of our own 298 of 1,314, with today's check 640; +0.6 [-7.0, +8.2] against it at 15,000 nodes a move (300 pairs) | open: waits for its match at 60+0.6, bounds -10 to 0 |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
+| What a search takes over from the one before it: marks of former main lines only from this search (`f_c6_marks`), the game's moves before the root, the last search's move and score first (2026-12-27) | marks: nodes to a depth x0.91 [0.87, 0.94] at 1,000,000 a move, answers level (+0.05 +/- 0.08% of winning chance); the others save nothing there | marks open, no game played; the others rejected by their counts |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 
@@ -988,6 +990,46 @@ marked *uncertain*.
   three does not show.
 - Verdict: a measurement. No reason to trust old entries less.
 - Code: `exp/long-think-count` (`LT_ASK`).
+
+### What a search takes over from the one before it (`f_c6_*`, `rules/carry`)
+
+- Date: 2026-12-27. Alex's agent (CarryMind). Base `7853e39`, bench 1276886.
+- What and why: another search with our networks gains 11 +/- 8 Elo more than ours from what
+  it carries from move to move. So everything that is emptied, aged or not looked at when the next
+  search of a game begins was listed, and five changes were counted, with lines set before.
+- Method: 436 of our games at 60+0.6, stretches of ten own moves with the moves really played,
+  tables kept, Hash 64, one thread; the first three warm the tables. Nodes to a depth from the
+  depth that equal nodes reach. Where the moves differ, each is searched alone from empty tables
+  with ten (at 1,000,000: three) times the nodes. Its margin is tens of Elo: it stops a bad rule and
+  proves no good one.
+- Measured, over the base (the second row over `f_r2_snooze`, which starts deep); 1,534 positions
+  at 100,000 nodes, 611 in the last row, 263 to 1,202 at 1,000,000:
+
+  | Change | 100,000 nodes: to a depth | answers, % | 1,000,000: to a depth | answers, % |
+  |---|---|---|---|---|
+  | `f_c6_marks`: a mark of a former main line counts only if this search left it | x0.93 [0.90, 0.96] | -0.01 +/- 0.14 | **x0.91 [0.87, 0.94]** (1,202 positions) | +0.05 +/- 0.08 |
+  | the first deep iteration begins with the move and score the last search left for this position | x0.98 [0.95, 1.01] | +0.03 +/- 0.12 | x1.05 [0.95, 1.15] | +0.02 +/- 0.14 |
+  | the game's last moves and their evaluations stand before the root | x1.00 [0.97, 1.03] | -0.05 +/- 0.13 | x1.04 [0.99, 1.08] | -0.03 +/- 0.13 |
+  | .. the moves alone (thought of after the first reading) | | | x1.01 [0.96, 1.06] | -0.06 +/- 0.14 |
+  | the histories of plies 3 and 4 become those of 1 and 2 | x1.00 [0.96, 1.05] | -0.25 +/- 0.18 | | |
+
+- Why the marks: half of them are of earlier searches. In searches of 1,000,000 nodes, with 12
+  plies left and no cut expected, a late first look beats alpha in 0.25% below a mark of this
+  search, in 0.11% below an older one and in 0.11% without any, and costs 49, 31 and 10 nodes.
+- True and yet without use: with the game's moves before it, the corrected evaluation of the root
+  lies 4.2 +/- 0.8 centipawns nearer to the final score (31.4 for 35.5), and the best quiet move
+  stands first in 46% and not in 35%. The hash move is there first anyway.
+- Depth 1 is answered out of the table, so its score is as near to the final one as the last
+  search's (7 centipawns in the middle, both) when the expected reply came. After another reply
+  the last search's is nearer: 2.7 against 3.8% of winning chance.
+- Fewer nodes to a depth are no Elo: `f_r2_snooze` reads x0.93 at 100,000 and x0.75 at 1,000,000 by
+  the same measure, and -1.3 +/- 6.4 Elo at 43,000 nodes a move.
+- Safety of the marks: warm level endings under 81 sets of constants, five times the nodes and more in
+  1 of 1,215 cases, today's rule in 3; the lost zugzwang board 24 of 24 under its own
+  constants and five other sets after a small search of the same board. (Warmed from the start
+  position, as in our usual check, no mark survives and the rule cannot act.) Instructions a node in games -0.1%, on an equal tree +0.23%.
+- Verdict: `f_c6_marks` open, no game played. Expected at 60+0.6: 0 (-3 to +3). The others rejected.
+- Code: `rules/carry`; the moves before the root `experiment/game-before-root`; the counts `count/carry`.
 
 ### What moves with the length of a search, and whether it hurts (2026-12-25)
 

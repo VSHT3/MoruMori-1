@@ -458,8 +458,8 @@ impl TT {
                 // two before, but at most fifteen times running: what cannot answer must not
                 // keep the answers out for ever (locked endings exploded). The newer best move
                 // goes to it all the same. Rules played side by side on what our own searches
-                // asked and found: at 1,000,000 nodes a move this one spares 16.7% of the
-                // askers' nodes, the newest result alone 12.6; one ply would do as well as two,
+                // asked and found: at 1,000,000 nodes a move this one spares 16.6% of the
+                // askers' nodes, the newest result alone 12.5; one ply would do as well as two,
                 // three and more do worse, results from three searches ago are worth nothing.
                 // (A sixth of all nodes there ask what the last search knew and the first,
                 // shallow iterations of this one would have written over.)

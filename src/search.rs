@@ -57,6 +57,14 @@ const CORR_GRAIN: i32 = 256;
 /// Pawnocchio, Viridithas, Coda, Cinder.)
 const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
 const PAWN_HIST: usize = 512;
+/// And with `f_dr_rows`.
+const PAWN_HIST_MORE: usize = 8192;
+
+/// Rows of the pawn history in use.
+#[inline(always)]
+fn pawn_rows() -> usize {
+    if f_dr_rows() != 0 { PAWN_HIST_MORE } else { PAWN_HIST }
+}
 /// Pawn structures whose taught moves are remembered one by one.
 const SHEETS: usize = 8192;
 /// Plies from the root with a quiet history of their own.
@@ -502,7 +510,7 @@ struct Histories {
     /// [ply][from-to]
     low: [i16; LOW_PLIES * 4096],
     /// [pawn hash][piece-to]
-    pawn: [i16; PAWN_HIST * 768],
+    pawn: [i16; PAWN_HIST_MORE * 768],
     /// [previous move's class and piece-to (+1 empty row)][piece-to]
     cont: [i16; (CONT_NONE + 1) * 768],
     /// [table][side][hash]
@@ -1385,7 +1393,7 @@ impl Worker {
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
         self.hist.main.fill(0);
-        self.hist.pawn.fill(0);
+        self.hist.pawn[..pawn_rows() * 768].fill(0);
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
@@ -1430,7 +1438,7 @@ impl Worker {
         Lookup {
             danger: Danger::new(pos),
             rows: self.cont_rows(ply),
-            pawns: (pos.pawn_hash as usize % PAWN_HIST) * 768,
+            pawns: (pos.pawn_hash as usize % pawn_rows()) * 768,
             low: (ply < LOW_PLIES).then_some(ply * 4096),
         }
     }

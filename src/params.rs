@@ -528,6 +528,12 @@ params! {
     f_dr_new = 0, 0, 1;
     new_more = 300, -500, 2048;
     new_less = 130, -500, 2048;
+    // The pawn history gets 8,192 rows for 512: fewer structures share one.
+    // With 512 rows and tables carried through a game, 11% of the nodes find their row last taught
+    // by other pawns (400,000 nodes a move), and one late quiet in six looks known here though it never
+    // had a lesson under these pawns; at equal history it passes 0.5 to 0.6 times as often at 7 to 13 plies.
+    // (The size of a table; what others give theirs we did not look up.)
+    f_dr_rows = 0, 0, 1;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

@@ -2687,6 +2687,9 @@ impl Worker {
                 // dozen the number says little more.
                 spared -= eff_many() * (seen as i32 - 12).clamp(0, 32);
                 spared += eff_short() * ((alpha - best_score).clamp(0, 256) - SHORT) / 128;
+                if f_p4_after() != 0 && depth >= 10 && stands != -INF {
+                    spared -= (eff_after() * 2 * (stands - alpha + 60).clamp(-384, 384) / 128).clamp(-PLY, PLY);
+                }
                 if root {
                     spared += eff_settled() * (self.settled.min(16) - 8) / 8;
                 }

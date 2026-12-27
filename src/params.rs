@@ -480,6 +480,11 @@ params! {
     // twelve plies: their scores move by 7 to 8 centipawns a ply at every depth from nine on,
     // while the margin doubles.
     f_d5_bar = 0, 0, 1;
+    // With ten plies left and more the evaluation after a late move counts three times as much
+    // for its depth, by at most a ply. Counted in searches of 6 million nodes, such a look was
+    // wrong in 4 of 2036 cases where that evaluation lay 150 and more below alpha, in 307 of
+    // 5344 where it lay at most 60 below. (Like idea: Coda, Incipit.)
+    f_p4_after = 0, 0, 1;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

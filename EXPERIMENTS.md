@@ -300,6 +300,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The third night: 158 rules, eight chosen, not adopted (2026-12-26) | `rules/clean-three`, `rules/three-lean`, `rules/three-lean-text`, `f_h3_out`, `f_o4_band_count` | rejected |
 | What the eight rules of the third night cost, and what can be saved (2026-12-26) | `speed/lean-eight`, `rules/night-four-lean`, `f_h3_out`, `f_h3_answers` | measured |
 | The fourth night: 93 rules, twenty of them at 60+0.6 (`rules/night-four`, 2026-12-26) | `rules/night-four-lean`, `rules/four-lean-a`, `rules/four-lean-b`, `f_u4_last_word`, `f_h3_out` | adopted |
+| The fifth night: 31 rules, every game at 60+0.6 (`rules/night-five-mega`, 2026-12-27) | `f_z_idle`, `f_h3_out`, `f_u4_last_word`, `f_i4_close_call`, `f_t5_swings_apart` | inconclusive |
 | A memory for trades: a seventh correction table by the bare pieces (`count/trade-memory`, 2026-12-26) |  | rejected |
 | What it is worth to be on move, inside the tree (`on_move`, `rules/on-move`, 2026-12-26) | `f_e_tempo` | open |
 | What the memories of quiet moves say (`f_t5_*`, `rules/night-five`, 2026-12-26) |  | open |
@@ -857,6 +858,7 @@ marked *uncertain*.
 | Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26) | between -6 and +5 Elo at 500,000 nodes a move, +/- 7 to 11 each | rejected |
 | The third night: 158 rules, eight chosen (`rules/clean-three`, 2026-12-26) | the eight as one set against 0.3.2: **-2.3 +/- 6.3**, real clock 60+0.6 (2,000 games, Ptnml [0, 178, 657, 165, 0]), at 0.925 of the speed; promised +9 | rejected as a set |
 | The fourth night: 93 rules, twenty of them at 60+0.6 (`rules/night-four`, 2026-12-26) | three carry it: `f_u4_last_word` +4.2 +/- 2.4, `f_h3_out` +4.1 +/- 1.6, `f_i4_close_call` +3.3 +/- 2.1 before their cost; from 20+0.2 to 60+0.6 the twenty lose 0.95 +/- 0.75 each | six rules adopted for 0.3.3 |
+| The fifth night: 31 rules, every game at 60+0.6 (`rules/night-five-mega`, 2026-12-27) | `f_h3_out` +4.8, `f_u4_last_word` +2.9, `f_i4_close_call` +2.2, each +/- 2.0 before their cost; the other 28 between -2.7 and +2.4 | the three stay in 0.3.3; 11 undecided, 14 rejected |
 | With a settled best move the next depth is left out (`rules/stairs`, 2026-12-26) | +1.7 +/- 4.7, node clock 10+0.1 (4,000 games, Ptnml [6, 358, 1248, 386, 2]), 2.4% of speed charged | inconclusive, not taken |
 | Rules for what a long search has and a short one has not (`f_k6_*`, `rules/six-long`, 2026-12-27) | three of them reach a depth with 0.73 [0.63, 0.84] of the nodes at a million nodes a move; no games that say anything | open: 1,000 pairs at 60+0.6 |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
@@ -4375,6 +4377,50 @@ none is left there under its old name.
   zero); the others stay open or lost.
 - Code: `rules/night-four` with every switch; `rules/night-four-lean` the cheaper forms;
   `rules/four-lean-a` `a45dd4a`, `rules/four-lean-b` `b72448e`.
+
+### The fifth night: 31 rules, every game at 60+0.6 (`rules/night-five-mega`, 2026-12-27)
+
+**What:** the 26 best rules of the fourth night, four about the memories of
+quiet moves (`f_t5_*`) and one old rule taken out (`f_z_idle`), each on for one
+side of every pair by lot, so each beside about 15 others. Base 4298f28 with
+the queens' network, bench 1253804; the build that played is 7117e31.
+
+**Measured:** 9,472 pairs, node clock 60+0.6, Hash 256, book v5, 80 chains on
+GitHub's runners; each rule +/- 2.0 Elo. One half of the chains against the
+other: +0.54. All worth nothing: chi-square 81 with 31 degrees of freedom.
+Price in whole games +/- 0.5%, at 0.94 Elo a percent.
+
+| Rule | Elo at equal nodes | Speed it takes |
+|---|---|---|
+| `f_h3_out` | +4.8 | 2.2% |
+| `f_u4_last_word` | +2.9 | 1.3% |
+| `f_z_idle` | +2.4 | 0.1% |
+| `f_i4_close_call` | +2.2 | 0.7% |
+| `f_t5_swings_apart` | +2.0 | 1.1% |
+| `f_q4_trade_check`, `f_m3_unsaid`, `f_m3_fair_blame` | +1.8, +1.7, +1.2 | 0.1%, 0.1%, 0 |
+| `f_t5_quiet_fade`, `f_o4_window_back`, `f_l3_vain_quiets` | +1.1, +1.1, +1.1 | 0, 0, 0.1% |
+| `f_o4_band_count`, `f_x3_cut_good`, `f_y4_mark_score` | +0.9, +0.9, +0.8 | 0.5%, 0, 0 |
+| `f_t5_from_to_worst`, `f_c4_good_late`, `f_q4_trade_quiet` | +0.8, +0.6, +0.5 | 0.9%, 0, 0.2% |
+| `f_w4_calm_near`, `f_t3_hope_known`, `f_r3_by_effort` | +0.2, -0.1, -0.2 | 0, 0.7%, 0 |
+| `f_q4_confirm_less`, `f_u4_line`, `f_u4_class`, `f_c4_late_praised` | -0.3, -0.4, -0.5, -0.5 | 0, 0, 0.3%, 0 |
+| `f_u4_later_cut`, `f_w4_null_short`, `f_r3_stop_high`, `f_m3_rival` | -0.8, -1.1, -1.4, -1.5 | 0.1%, 0, 0, 0 |
+| `f_h4_broken_word`, `f_x3_won_history`, `f_t5_praise_only` | -2.5, -2.6, -2.7 | 0, 0, 0 |
+
+- **Set A of the fourth night holds:** its six rules read +8.0 together, about
+  +3.6 after the 4.7% of speed that they took in their match (+5.7 +/- 6.3).
+- **How much of a reading is true:** the fourth and the fifth night agree on
+  their 26 common rules by +0.71, without the three strong ones by +0.36. Of
+  what a rule outside those three reads, a fifth to a quarter is true. The
+  "best set" that the tool prints, 18 rules for +11.7, was not believed.
+
+**Verdict:** inconclusive for what is not in 0.3.3 yet: by lines set before the
+reading (above +2.5 and more than the price = found) nothing new is found. Undecided and asked again in the sixth
+night: `f_z_idle`, `f_m3_unsaid`, `f_m3_fair_blame`, `f_q4_trade_check`,
+`f_x3_cut_good`, `f_t5_quiet_fade`, `f_o4_window_back`, `f_y4_mark_score`,
+`f_l3_vain_quiets`, `f_r3_by_effort`, `f_o4_band_count`. All others that are not
+in 0.3.3 are rejected.
+
+**To extend:** `f_t5_swings_apart` in a form that costs a third of its speed.
 
 ### A memory for trades: a seventh correction table by the bare pieces (`count/trade-memory`, 2026-12-26)
 

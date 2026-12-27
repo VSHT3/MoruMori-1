@@ -417,6 +417,10 @@ impl TT {
                 let mut entry = unpack(data);
                 entry.score = score_from_tt(entry.score, ply);
                 entry.times = times as i32;
+                if crate::params::f_c6_marks() != 0 {
+                    // The mark lies below the five bits of the age.
+                    entry.pv = (data >> 58) as u8 == self.age.load(Relaxed) << 1 | 1;
+                }
                 return Some(entry);
             }
         }

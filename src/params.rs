@@ -503,6 +503,12 @@ params! {
     //   (Like idea: Reckless, Coda, Gaia, Clover.)
     // (`f_p4_number`, `f_p4_known_low` by LongAuthor, `f_k6_low` by SixLong.)
     f_s7_deep_less = 0, 0, 1;
+    // The mark of a former main line counts only if this search left it. Half of all marks
+    // are of earlier searches. Late first looks that beat alpha, no cut expected, 9 to 11 plies
+    // left, without a mark / with this search's / with an older one: 0.28, 0.73, 0.37% at 100,000
+    // nodes a move, 0.29, 0.62, 0.25% at 1,000,000: there an old mark says nothing any more, and
+    // buys three times the nodes a look. (CarryMind. At 50,000 nodes -5.2 +/- 4.4.)
+    f_c6_marks = 0, 0, 1;
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

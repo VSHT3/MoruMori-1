@@ -2297,7 +2297,10 @@ impl Worker {
                 && depth >= others_depth()
                 && let Some((mv, score, known)) = self.another(pos, tt_move, beta, depth - 1, ply)
             {
-                self.sh.tt.store(pos.table_key(), mv, score, raw_eval, (known + 1).min(depth), BOUND_LOWER, former_pv, ply);
+                // (What this node was searched to more deeply stays, and its move with it.)
+                if known + 1 >= e.depth {
+                    self.sh.tt.store(pos.table_key(), mv, score, raw_eval, (known + 1).min(depth), BOUND_LOWER, former_pv, ply);
+                }
                 return score;
             }
         }

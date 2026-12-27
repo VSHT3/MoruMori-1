@@ -422,8 +422,8 @@ struct Stack {
     excluded: Move,
     /// The node may be cut only by a move, not by passing or by its evaluation.
     must_move: bool,
-    /// Searched again at its whole depth, as no move kept what the node had
-    /// promised (`f_dr_broken`). Told to the next search of this ply alone.
+    /// Searched again at its whole depth or a ply deeper, as the node did not
+    /// answer as expected (`f_dr_broken`, `f_dr_surprise`). Told to the next search of this ply alone.
     whole: bool,
     /// Row of the continuation-history table for the move made at this ply.
     cont: usize,
@@ -2133,7 +2133,7 @@ impl Worker {
         // ----- What the hash table knows -----
         let excluded = self.stack[s].excluded;
         let must_move = self.stack[s].must_move;
-        let whole = f_dr_broken() != 0 && std::mem::take(&mut self.stack[s].whole);
+        let whole = f_dr_broken() + f_dr_surprise() != 0 && std::mem::take(&mut self.stack[s].whole);
         let mut promised = false;
         let partial = root && !self.barred.is_empty();
         let testing = partial || !excluded.is_none();
@@ -3014,6 +3014,20 @@ impl Worker {
         if f_dr_broken() != 0 && promised && best_score <= alpha_before && asked >= broken_from() && !pv_node && !testing && !root {
             self.stack[s].whole = true;
             return self.search(pos, alpha_before, beta, asked, ply, cut_node);
+        }
+        // An answer nobody expected: a ply more, before it is believed.
+        if f_dr_surprise() != 0
+            && asked >= surprise_from()
+            && !promised
+            && !whole
+            && !pv_node
+            && !testing
+            && !root
+            && best_score.abs() < MATE_IN_MAX
+            && if cut_node { best_score <= alpha_before && previous.spared < PLY } else { best_score >= beta }
+        {
+            self.stack[s].whole = true;
+            return self.search(pos, alpha_before, beta, asked + 1, ply, cut_node);
         }
 
         // Moves were left out for not beating the draw at hand, so that is all

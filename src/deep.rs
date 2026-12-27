@@ -46,7 +46,8 @@ struct NodeRec {
 #[derive(Clone, Copy)]
 struct P {
     pv: bool,
-    cut: bool,
+    /// What shortened the node: 1 a calm lead, 2 no hash move, 4 the hash move's test.
+    short: u8,
     start: u64,
     first: u64,
     exit: u8,
@@ -59,7 +60,7 @@ struct P {
 }
 const NO_P: P = P {
     pv: false,
-    cut: false,
+    short: 0,
     start: 0,
     first: 0,
     exit: 0,
@@ -94,9 +95,14 @@ pub struct Lab {
     text: String,
     names: &'static str,
     head: bool,
-    where_: String,
     events: [u64; 3],
     root_moves: Vec<Move>,
+    /// One empty case in so many is written down.
+    keep: u64,
+    /// Look a second time with the count of cutoffs below as it was before the first.
+    put: bool,
+    /// One node in so many that was shortened and failed low is searched again whole.
+    nodes_too: u64,
 }
 static mut LAB: Option<Box<Lab>> = None;
 static mut ON: bool = false;
@@ -117,6 +123,24 @@ pub fn exit(ply: usize, k: u8) {
 pub fn real(ply: usize, depth: i32) {
     if on() {
         lab().p[ply].real = depth;
+    }
+}
+/// The node at `WHOLE` is not shortened, once.
+static mut WHOLE: i32 = -1;
+#[inline(always)]
+pub fn whole(ply: usize) -> bool {
+    unsafe {
+        let yes = WHOLE == ply as i32;
+        if yes {
+            WHOLE = -1;
+        }
+        yes
+    }
+}
+#[inline(always)]
+pub fn short(ply: usize, bit: u8) {
+    if on() {
+        lab().p[ply].short |= bit;
     }
 }
 pub fn guess(score: i32) {
@@ -197,6 +221,8 @@ pub struct Case<'a> {
     pub score: i32,
     pub cut_node: bool,
     pub nodes: u64,
+    pub known: Move,
+    pub below: i32,
 }
 
 impl Worker {
@@ -208,9 +234,10 @@ impl Worker {
         let inner = !self.stack[s].excluded.is_none() || self.stack[s].must_move;
         let kept = lab().p[ply];
         let key = pos.hash;
-        let deep = depth >= 6 && !inner;
+        let deep = depth >= 4 && !inner;
         let rec = if deep { lab().nodes.get(&key).copied().unwrap_or_default() } else { NodeRec::default() };
-        lab().p[ply] = P { pv: beta - alpha > 1, cut: cut_node, start: self.nodes, rec, ..NO_P };
+        lab().p[ply] = P { pv: beta - alpha > 1, start: self.nodes, rec, ..NO_P };
+        let below = self.stack[s + 1].cutoffs;
         let score = self.search_in(pos, alpha, beta, depth, ply, cut_node);
         let l = lab();
         while l.open.last().is_some_and(|x| x.ply >= ply) {
@@ -223,6 +250,31 @@ impl Worker {
         if inner {
             l.p[ply] = kept;
             return score;
+        }
+        // A node that was shortened and then failed low, by lot searched again whole; and four plies deeper.
+        if !inner && !self.stopped && depth >= 8 && beta - alpha == 1 && score <= alpha && l.p[ply].short != 0 && l.p[ply].exit == 6 && draw(l.nodes_too) {
+            let mut said = Vec::new();
+            for more in [0, 4] {
+                match split() {
+                    Err(fd) => {
+                        let from = self.nodes;
+                        self.node_limit = from + l.cap * if more > 0 { 10 } else { 1 };
+                        self.stack[s + 1].cutoffs = below;
+                        unsafe { WHOLE = ply as i32 };
+                        let v = self.search_in(pos, alpha, beta, depth + more, ply, cut_node);
+                        tell(fd, &[far(v - alpha) as i64, (self.nodes - from) as i64, self.stopped as i64]);
+                    }
+                    Ok(x) => said.extend(x),
+                }
+                if said[0] <= 0 || said[2] != 0 {
+                    break;
+                }
+            }
+            let _ = write!(l.text, "B {} {} {} {} {}", l.nodes_too, depth, l.p[ply].short, cut_node as i32, self.nodes);
+            for x in said {
+                let _ = write!(l.text, " {x}");
+            }
+            l.text.push('\n');
         }
         if deep && !self.stopped {
             let (g, it) = (l.gen_, self.root_depth);
@@ -285,7 +337,7 @@ impl Worker {
         l.id += 1;
         let id = l.id;
         let s = c.ply + SS;
-        let mut out = format!("S {id} {}", l.rate[band]);
+        let mut out = String::new();
         for f in facts {
             let _ = write!(out, " {f}");
         }
@@ -365,6 +417,15 @@ impl Worker {
             ("root_same", (c.ply > 0 && self.stack[SS].mv == self.root_best) as i32),
             ("settled", self.settled),
             ("spent", (self.nodes * 1000 / self.node_limit.max(1)) as i32),
+            ("rep_old", if c.known.is_none() { 0 } else { 1 + (c.known == reply) as i32 }),
+            ("cr_visits", if child.rec.gen_ == g { child.rec.visits } else { 0 }),
+            ("cr_high", if child.rec.gen_ == 0 { -1 } else { child.rec.high as i32 }),
+            ("cr_s", if child.rec.gen_ == 0 { 0 } else { far(-child.rec.score - c.alpha) }),
+            ("cr_turns", child.rec.turns),
+            ("cr_refs", child.rec.refuters.iter().filter(|x| !x.is_none()).count() as i32),
+            ("cr_ref", child.rec.refuters.iter().position(|&x| x == reply && !x.is_none()).map_or(-1, |i| i as i32)),
+            ("_at", self.nodes as i32),
+            ("_key", (mix(c.pos.hash, c.mv) >> 34) as i32),
         ];
         for (_, x) in &more {
             let _ = write!(out, " {x}");
@@ -389,7 +450,25 @@ impl Worker {
             }
             Ok(x) => x,
         };
-        let found = full[2] == 0 && full[0] > 0;
+        let mut found = full[2] == 0 && full[0] > 0;
+        // The same with the count of cutoffs below put back.
+        let mut put = Vec::new();
+        if l.put {
+            put = match split() {
+                Err(fd) => {
+                    self.node_limit = from + cap;
+                    self.stack[s + 2].cutoffs = c.below;
+                    let v = look(self, c.full);
+                    tell(fd, &[far(v - c.alpha) as i64, (self.nodes - from) as i64, self.stopped as i64]);
+                }
+                Ok(x) => x,
+            };
+            found |= put[2] == 0 && put[0] > 0;
+        }
+        if !found && !draw(l.keep) {
+            return None;
+        }
+        let mut out = format!("S {id} {}{out}", l.rate[band] * if found { 1 } else { l.keep });
         let _ = write!(out, " | {} {} {}", full[0], full[1], full[2]);
         // Four plies deeper: whether it is true.
         out += " |";
@@ -476,6 +555,10 @@ impl Worker {
                 }
             }
         }
+        out += " |";
+        for x in put {
+            let _ = write!(out, " {x}");
+        }
         l.text += &out;
         l.text.push('\n');
         l.open.push(Open { ply: c.ply, id, alpha: c.alpha });
@@ -483,7 +566,7 @@ impl Worker {
     }
 }
 
-/// deep FILE FROM TO STEP NODES HASH WARM RATES CONTROL OTHERS JUDGE
+/// deep FILE FROM TO STEP NODES HASH WARM RATES CONTROL OTHERS JUDGE KEEP PUT BROKEN
 /// FILE: a name and the boards of one side in a row, tab apart. RATES: one case in so many at 8-9, 10-12, 13+ plies.
 /// CONTROL: one empty look in so many goes on to the root (0: none). OTHERS: one empty look in so many gets the other looks.
 /// JUDGE: 0 none, else the board's judge has so many times the nodes.
@@ -512,9 +595,11 @@ pub fn run(a: &[String]) {
             text: String::new(),
             names: "",
             head: false,
-            where_: String::new(),
             events: [0; 3],
             root_moves: Vec::new(),
+            keep: n(11),
+            put: n(12) != 0,
+            nodes_too: n(13),
         }));
     }
     let _ = lab().on;

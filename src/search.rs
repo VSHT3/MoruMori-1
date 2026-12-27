@@ -2022,6 +2022,7 @@ impl Worker {
             return 0;
         }
         self.seldepth = self.seldepth.max(ply);
+        let whole = deep::whole(ply);
         let root = ply == 0;
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
@@ -2069,7 +2070,7 @@ impl Worker {
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
             let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move;
-            if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
+            if !whole && !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if borrows {
                     self.borrowed += 1;
                 }
@@ -2367,12 +2368,14 @@ impl Worker {
             && static_eval >= beta + calm_lead()
             && Danger::new(pos).threatened == 0
         {
-            depth -= 1;
+            deep::short(ply, 1);
+            depth -= !whole as i32;
         }
 
         // No hash move at a node expected to matter: search shallower first.
         if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
-            depth -= 1;
+            deep::short(ply, 2);
+            depth -= !whole as i32;
         }
 
         // ----- The hash move against the others -----
@@ -2407,6 +2410,12 @@ impl Worker {
             if extension < 0 {
                 // How far the best of the others came above the bar.
                 extension = (extension - se_over() * ((-short).min(128) - OVER) / 64).min(0);
+                if extension < 0 {
+                    deep::short(ply, 4);
+                }
+                if whole {
+                    extension = 0;
+                }
             }
         }
 
@@ -2747,10 +2756,11 @@ impl Worker {
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
+                let below = self.stack[s + 2].cutoffs;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
                 if deep::on() && quiet && depth >= 6 && !testing && !self.stopped {
-                    let case = deep::Case { pos, next: &next, mv, ply, alpha, depth, full: new_depth, d, score, cut_node, nodes: self.nodes - nodes_before };
+                    let case = deep::Case { pos, next: &next, mv, ply, alpha, depth, full: new_depth, d, score, cut_node, nodes: self.nodes - nodes_before, known: known.map_or(Move::NONE, |e| e.mv), below };
                     if score <= alpha && d < new_depth && depth >= 8 {
                         let pt64 = pos.piece_on(mv.from()) * 64 + mv.to();
                         let dark = |x: i32| if in_check { 3000 } else { x.clamp(-3000, 3000) };

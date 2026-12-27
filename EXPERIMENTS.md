@@ -550,6 +550,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
 | A last stage on results alone: it loses, and what had foretold it (`pp1024g8i`, 2026-12-27) | `exp/castle-rows` | rejected |
 | A finished network goes on for a few minutes with the engine's rounding in the loop ("polish"), 2026-12-27 | `net/h-polished`, `f_e_tempo` | inconclusive |
+| The polish of the network for full boards in three forms: what one kind of board wins, the other pays (2026-12-27) |  | rejected |
 | Our trainer read for silent faults: fifteen suspicions, no fault (2026-12-26) |  | measured |
 | Half the rate for the inputs and 144M more new rows at full size: `pp1024g8f` (2026-12-25) |  | rejected |
 | A correction of the label in the last stages only (2026-12-26) |  | rejected |
@@ -8663,6 +8664,7 @@ Recipe, loss, schedule.
 | Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, four seeds, +4.4 +/- 4.9 at 5+0.05 and +0.5 +/- 6.7 at 60+0.6 (2,000 games, Ptnml [2, 187, 618, 192, 1]) | rejected |
 | A last stage on results alone (`pp1024g8i`, 2026-12-27) | **-21.4 +/- 6.6**, node clock 10+0.1 (2,000 games, Ptnml [5, 240, 629, 125, 1]); results of unseen games read better, starts nobody chose -120 +/- 8 units | rejected |
 | A finished network goes on for a few minutes with the engine's rounding in the loop ("polish"), 2026-12-27 | 22 men and more -0.96 +/- 0.14% error; the build over all boards: games -0.34 +/- 0.11%, quiet nodes of the search +0.24 +/- 0.20%, starts nobody chose +0.04 +/- 0.05%; no result from games | not adopted: closed by the rule for last steps; a match was stopped unread |
+| The polish of the network for full boards in three forms: what one kind of board wins, the other pays (2026-12-27) | nodes of our own search among the rows: games +0.76 +/- 0.16% error, worse, quiet nodes -0.60 +/- 0.35%; boards of games in their place: -1.23 +/- 0.18% and +0.53 +/- 0.31%; no result from games | rejected offline |
 | Castling rights known from the first step: `pp1024g8i` (2026-12-27) | over 0.3.3's three networks +4.8 +/- 6.8, node clock 10+0.1 (2,192 games, Ptnml [4, 208, 640, 242, 2]); at 60+0.6 **+1.2 +/- 6.4** (2,000 games, Ptnml [0, 175, 643, 182, 0]); -2.90% error where the last stage alone gave -2.81% | rejected: level |
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) | half of the noise's cost is the same in every seed; moves and results together forecast 60 played pairs within 8.6 Elo (always 0: 19.5) and four sealed matches within 3 | a measurement; `exp/student-lab` |
 | A ruler from the order of quiet moves (2026-12-25) | how high a net's static answers rank the quiet move of our own deep search: 17.8 Elo off on 22 pairs held out by family (no change 14.7), 8.2 off on ten recipe pairs forecast with a frozen slope (no change 17.6); a net taught the order itself: +3.5 +/- 7.3 at 5+0.05 (1,908 games), +18 promised | a measurement: on probation as a sieve for recipes, no judge of targets, not to be trained on; `exp/move-ruler` |
@@ -11122,10 +11124,32 @@ Recipe, loss, schedule.
      games the constant alone looks like a gain (-0.49 +/- 0.03% and -0.71 +/- 0.03% of the error). Games say no: `f_e_tempo` took 6 cp off the side to move and lost
      3.3 +/- 1.8 and 2.1 +/- 2.4 Elo.
   3. **Read the engine's whole numbers, not floating point.** Without rounding in the loop -1.51% became -0.18% in the engine (`pp1024g8i`, 22 men and more).
-- What it does not say: strength, either way. This network was one of the cases that led to the rule, so its failing there is no test of the rule. More steps, a
-  higher rate and rows from nodes of the search are not measured.
+- What it does not say: strength, either way. This network was one of the cases that led to the rule, so its failing there is no test of the rule. More steps and a
+  higher rate are not measured; rows from nodes of the search: see the next record.
 - Verdict: not adopted, closed by the rule for last steps, not by games; a match was begun and stopped unread for its machine hours.
 - Code: none in the repository. The build is `839ba05` on `net/h-polished` in the fork `damiankovac0-pixel/MoruMori-1`, for the match only.
+
+### The polish of the network for full boards in three forms: what one kind of board wins, the other pays (2026-12-27)
+
+- Date: 2026-12-27. Damián's agent. **No result from games:** the one match, of the first form, was stopped after 3 of its 40 pieces, and nobody has read them.
+- What and why: the first polish (the record before this one) was better on boards of games and worse on nodes of our own search. Would such nodes among
+  its rows cure that? Each form: 600 steps on 0.3.3's network for 22 men and more, rate 3e-5, the shift for the side to move taken out.
+- Change of the error of the whole network over all boards, less is better. The results of games in squared error, 1e-4 a board. No network had read these boards:
+
+  | Rows of the polish | Games, look-ahead score | Games, results | Quiet nodes of our search | Starts nobody chose |
+  |---|---|---|---|---|
+  | games of the training files, 9.8M rows | -0.34 +/- 0.11% | -0.09 +/- 0.11 | **+0.24 +/- 0.20%** | +0.04 +/- 0.05% |
+  | half of them nodes of our search (1.04M, each read 4.7 times), label the node's own score | **+0.76 +/- 0.16%** | +0.30 +/- 0.13 | -0.60 +/- 0.35% | -0.01 +/- 0.07% |
+  | control: boards of the same new games in place of the nodes (0.88M, 5.6 times), label their own score | -1.23 +/- 0.18% | -0.51 +/- 0.17 | **+0.53 +/- 0.31%** | +0.11 +/- 0.08% |
+
+- Lines, written before: the second form goes to a match only at -0.3% or better on games and no worse on nodes and starts. It is dead. The control: at least
+  0.38% worse on games, and the label or the repeated reading is to blame; level or better, and the boards are. **It is the boards.** The control fails the
+  same rule itself; it is a diagnosis, no candidate.
+- Learned: **a last step moves a finished network along a line between two kinds of board, not beyond it.** Nodes pull it away from boards of games, games away
+  from nodes. So a gain on games after a few minutes is by itself no sign that the network knows more. Rows of nodes belong into a whole training, if anywhere.
+- Limits: one seed; the nodes are judged by our own search; which of the two kinds decides games is not said here.
+- Verdict: rejected offline, all three forms, by the rule for last steps; none by games.
+- Code: none in the repository.
 
 ### Our trainer read for silent faults: fifteen suspicions, no fault (2026-12-26)
 

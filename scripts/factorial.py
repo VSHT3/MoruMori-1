@@ -135,6 +135,8 @@ TAKE = 1.5
 SCATTER = [2.71, 4.61, 6.25, 7.78, 9.24, 10.64, 12.02, 13.36, 14.68, 15.99, 17.28, 18.55, 19.81, 21.06, 22.31, 23.54]
 # Elo that a step away from today's value costs, as the first look of scripts/leanings.py read it on average.
 STEP_COST = 0.8
+# With fewer pairs than this no reading is held against its line: the errors themselves are not known well enough.
+FEWEST = 500
 
 
 class Pairs(spsa.Tuner):
@@ -427,31 +429,52 @@ def leaning(bundle):
     return {o: tuple(map(int, m.groups())) for o, m in two.items()} if two and all(two.values()) else {}
 
 
+def with_errors(x, y):
+    """The worths of the columns, and how their errors vary and go together (from the pairs, whatever their variance)."""
+    import numpy as np
+    n, k = x.shape
+    b, _, left = least_squares(x, y)
+    half = (x * left[:, None]) @ np.linalg.pinv(x.T @ x, hermitian=True)
+    return b, half.T @ half * n / max(1, n - k)
+
+
+def one_vector(c, errors):
+    """Leanings read as one vector: chi-square of the slopes against their errors, how far the true slopes spread by the same
+    figure (nothing where it is no more than its degrees of freedom), and the best values in steps from the middle."""
+    import numpy as np
+    inverse = np.linalg.inv(errors)
+    chi = float(c @ inverse @ c)
+    true = max(0.0, (chi - len(c)) / np.trace(inverse))
+    likely = true * np.linalg.solve(errors + true * np.eye(len(c)), c)
+    return chi, math.sqrt(true), np.clip(likely / (4 * STEP_COST), -1, 1)
+
+
 def tell_lines(names, bundles, x, y, rate, timed, odd, own_line):
     """A match of bundles alone, each on exactly one side of every pair: every reading against its line. What two of them
     do to each other is the same on both sides there, so there is nothing to say of twos, nor a best set beyond the sum."""
     import numpy as np
     n, k = x.shape
-    b, _, left = least_squares(x, y)
-    half = (x * left[:, None]) @ np.linalg.inv(x.T @ x)
-    errors = half.T @ half * n / (n - k)
+    b, errors = with_errors(x, y)
     se = np.sqrt(np.diag(errors))
+    few = n < FEWEST
     faster, faster_se, _ = least_squares(x[timed], rate)
     lean = [i for i, name in enumerate(names) if leaning(bundles[name])]
     empty = [i for i, name in enumerate(names) if name.startswith("empty")]
     print("Every bundle is on one side of every pair. What two of them do to each other is then the same on both sides:\n"
           "these games do not show it, and no table of twos follows.\n")
-    strange = [names[i] for i in empty if abs(b[i]) > 3 * se[i]]
+    if few:
+        print(f"TOO FEW PAIRS FOR A VERDICT: {n}, and {FEWEST} are the least. The figures only show that the reader works.\n")
+    strange = [names[i] for i in empty if abs(b[i]) > 3 * se[i] and not few]
 
     def row(i, word=""):
         print(f"  {names[i]:<24}{b[i]:>+8.2f} +/-{1.96 * se[i]:>5.2f}{100 * (math.exp(faster[i]) - 1):>+8.2f}% +/- {196 * faster_se[i]:.2f}   {word}")
     print(f"  {'':<24}{'Elo, 95%':>16}{'nodes a second':>17}")
     for i in empty:
-        row(i, "empty: OUTSIDE three errors" if names[i] in strange else "empty: inside three errors")
+        row(i, "empty" if few else "empty: OUTSIDE three errors" if names[i] in strange else "empty: inside three errors")
     for i in (i for i in range(k) if i not in empty and i not in lean):
         line = ("above 0 here; its other match decides too" if b[i] > 0 else "not above 0: out") if names[i] in own_line else \
             f"{TAKE:+g} or more: into the package" if b[i] >= TAKE else "below 0: closed" if b[i] < 0 else f"between 0 and {TAKE:+g}: stays off"
-        row(i, "" if strange else line)
+        row(i, "" if strange or few else line)
     if odd:
         print(f"  odd endings in {len(odd)} pairs: {'; '.join(odd[:3])}")
     if strange:
@@ -462,15 +485,15 @@ def tell_lines(names, bundles, x, y, rate, timed, odd, own_line):
     print("\nLeanings, first value against second. No single one is a find; they are one vector.")
     for i in lean:
         row(i, " ".join(f"{o}={up}/{down}" for o, (up, down) in leaning(bundles[names[i]]).items()))
-    c, own = b[lean], errors[np.ix_(lean, lean)]
-    chi, most = c @ np.linalg.solve(own, c), SCATTER[len(lean) - 1]
+    if few:
+        return
+    chi, true, steps = one_vector(b[lean], errors[np.ix_(lean, lean)])
+    most = SCATTER[len(lean) - 1]
     print(f"  scatter: chi-square {chi:.1f} with {len(lean)} degrees of freedom; chance alone passes {most} once in ten matches")
     if chi < most:
         print("  No more than chance: CLOSED, all of them.")
         return
-    true = max(0.0, float((c ** 2 - np.diag(own)).mean()))
-    steps = np.clip(c * true / (true + np.diag(own)) / (4 * STEP_COST), -1, 1)
-    print(f"  More than chance; true slopes spread by {math.sqrt(true):.1f}. This one set plays a match of its own against none of it:")
+    print(f"  More than chance; true slopes spread by about {true:.1f} Elo. This one set plays a match of its own against none of it:")
     for i, step in zip(lean, steps):
         for o, (up, down) in leaning(bundles[names[i]]).items():
             print(f"    {o} = {round((up + down + step * (up - down)) / 2)}   ({step:+.2f} of a step from the middle)")

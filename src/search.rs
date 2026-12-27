@@ -2435,7 +2435,7 @@ impl Worker {
         }
         node -= mark;
         node += eff_worse() * !improving as i32;
-        node -= eff_doubt() * doubt / 32;
+        node -= eff_doubt() * if f_dr_cap() != 0 { doubt.min(doubt_most()) } else { doubt } / 32;
         if !in_check && alpha.abs() < MATE_IN_MAX {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512) / 256;
         }

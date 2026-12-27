@@ -516,7 +516,7 @@ def least_squares(x, y):
     b = inv @ (x.T @ y)
     left = y - x @ b
     half = (x * left[:, None]) @ inv
-    return b, np.sqrt((half ** 2).sum(0) * len(y) / (len(y) - x.shape[1])), left
+    return b, np.sqrt((half ** 2).sum(0) * len(y) / max(1, len(y) - x.shape[1])), left
 
 
 class Belief:

@@ -43,11 +43,13 @@ impl App {
         writeln!(self.stdin, "{text}").unwrap();
     }
 
-    /// Everything the engine says up to the first line that starts with `last`.
+    /// Everything the engine says up to the first line that starts with `last`,
+    /// but not what only a Windows user with large pages hears (src/pages.rs).
     fn until(&mut self, last: &str) -> Vec<String> {
         let mut heard: Vec<String> = Vec::new();
         while !heard.last().is_some_and(|l| l.starts_with(last)) {
             match self.lines.recv_timeout(PATIENCE) {
+                Ok(line) if line.ends_with("MB in large pages") => {}
                 Ok(line) => heard.push(line),
                 Err(_) => panic!("no '{last}' after {heard:#?}"),
             }

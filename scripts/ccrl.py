@@ -153,7 +153,9 @@ quit
     check(re.search(r'network evaluation: -?\d+ cp', output), 'No embedded evaluation')
     check(len(re.findall(r'^bestmove [a-h][1-8][a-h][1-8]( ponder [a-h][1-8][a-h][1-8])?$', output, re.M)) == 2,
           'Expected two UCI moves')
-    check(not result.stderr and 'info string' not in output, result.stderr or output)
+    # Who builds on a Windows account that may lock pages hears of that, and it is no fault.
+    faults = [line for line in output.splitlines() if 'info string' in line and not line.endswith('MB in large pages')]
+    check(not result.stderr and not faults, result.stderr or output)
 
 
 def runs_here(executable, sde=None):

@@ -148,6 +148,11 @@ impl Engine {
         if places > 0 {
             println!("info string {threads} threads on {places} NUMA nodes or processor groups");
         }
+        #[cfg(windows)]
+        match crate::pages::held() >> 20 {
+            0 => {}
+            megabytes => println!("info string {megabytes} MB in large pages"),
+        }
     }
 
     pub fn new_game(&mut self) {

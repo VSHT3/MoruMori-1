@@ -9,7 +9,8 @@
 //! is switched on for this process alone; one they lack cannot be got this
 //! way, and is not asked for. Without the right, or without the memory,
 //! `zeroed` gives null, and its caller takes ordinary pages, each table for
-//! itself. Nothing but the speed depends on it, so nothing is said either.
+//! itself. Nothing but the speed depends on it. What was given is said under UCI
+//! (`held`), so that whoever set up the right sees it at work.
 //!
 //! Such memory is there at once, never goes to the paging file, and is not the
 //! global allocator's: only `free` can give it back (`tt::free`, `tt::Own`).
@@ -63,8 +64,14 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Where the large pages given out and not given back begin.
-static GIVEN: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+/// The large pages given out and not given back: where they begin, and how many
+/// bytes they are.
+static GIVEN: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+
+/// How many bytes the engine now has in large pages, all its tables together.
+pub fn held() -> usize {
+    GIVEN.lock().unwrap().iter().map(|&(_, bytes)| bytes).sum()
+}
 
 /// Switch the right on for this process. False if the user does not hold it.
 fn allowed() -> bool {
@@ -110,10 +117,11 @@ pub fn zeroed(bytes: usize) -> *mut u8 {
     if page == 0 || bytes <= page / 2 || !spare(bytes) {
         return null_mut();
     }
+    let bytes = bytes.next_multiple_of(page);
     // SAFETY: new memory, wherever the system likes.
-    let p = unsafe { VirtualAlloc(null_mut(), bytes.next_multiple_of(page), COMMIT_RESERVE_LARGE, READ_WRITE) };
+    let p = unsafe { VirtualAlloc(null_mut(), bytes, COMMIT_RESERVE_LARGE, READ_WRITE) };
     if !p.is_null() {
-        GIVEN.lock().unwrap().push(p as usize);
+        GIVEN.lock().unwrap().push((p as usize, bytes));
     }
     p.cast()
 }
@@ -126,7 +134,7 @@ pub fn zeroed(bytes: usize) -> *mut u8 {
 pub unsafe fn free(p: *mut u8) -> bool {
     const RELEASE: u32 = 0x8000;
     let mut given = GIVEN.lock().unwrap();
-    let Some(i) = given.iter().position(|&at| at == p as usize) else { return false };
+    let Some(i) = given.iter().position(|&(at, _)| at == p as usize) else { return false };
     given.swap_remove(i);
     // SAFETY: the beginning of a piece of its own, as the call wants it.
     unsafe { VirtualFree(p.cast(), 0, RELEASE) };
@@ -143,6 +151,8 @@ fn large_pages() {
         println!("large pages: {}", if p.is_null() { "none" } else { "given" });
         if !p.is_null() {
             assert_eq!(p as usize % (2 << 20), 0);
+            // Other tests may hold some too.
+            assert!(held() >= bytes);
             // SAFETY: so many bytes were asked for, and nobody else has them.
             let memory = unsafe { std::slice::from_raw_parts_mut(p, bytes) };
             assert!(memory.iter().all(|&b| b == 0));

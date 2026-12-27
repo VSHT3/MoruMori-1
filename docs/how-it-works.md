@@ -20,9 +20,11 @@ That memory is the option `Hash`.
 
 **Judging.** At the end of a line a small neural network gives the position a
 score, in pawns: +1.00 is about as good as a pawn more. It sees where every
-piece stands, which pieces attack which, and which pawns stand close together.
-There are two such networks: one for boards with 22 men or more, one for fewer.
-Each position asks only the one that fits.
+piece stands, which pieces attack which, and which pawns stand close together. On full boards it
+also sees who may still castle.
+There are three such networks: one for boards with 22 men or more, and for fewer men
+one for boards with a queen and one for boards without. Each position asks only the
+one that fits.
 
 **Learning.** The network learned from billions of positions out of games that
 the engine played against itself. For each it was told how the game ended and
@@ -48,7 +50,8 @@ masks.
 **Search** (`src/search.rs`). Iterative-deepening principal variation search
 with aspiration windows and a shared lock-free transposition table
 (`src/tt.rs`), whose key also tells apart how near the fifty-move rule is.
-Threads cooperate only through that table (Lazy SMP). The search counts
+Threads cooperate through that table (Lazy SMP) and through a small one of tests of
+the hash move. The search counts
 effort in 1/1024 of a ply: what is known about a node (its type, what the
 hash table says, how its evaluation stands and has moved) and about a move
 (its number, its history, the danger it enters or leaves, the position after
@@ -92,9 +95,9 @@ into an accumulator that changes by a few additions per move (threats and pawn
 pairs reach only its first 192 of 1,024 numbers, which keeps them small and
 fast); the two halves of each side's accumulator are multiplied pairwise and a
 small sparse head (16 -> 32 -> 1, one per piece-count group) produces the score
-([netformat.md](netformat.md)). The bundled file holds two whole networks of this
-kind, and the number of men on the board says which one answers; near the border the
-search keeps the accumulators of both. Accumulators sit on a per-ply stack and are
+([netformat.md](netformat.md)). The bundled file holds three whole networks of this
+kind. The number of men on the board, and below 22 men whether a queen is there, says
+which one answers; near a border the search keeps the accumulators of both. Accumulators sit on a per-ply stack and are
 updated lazily, so nodes that are cut off before evaluating cost nothing.
 The network's file header says whether it has threat inputs, and the build
 follows it. A lone king that can be mated without pawns on the board is judged by

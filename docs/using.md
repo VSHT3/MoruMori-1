@@ -41,7 +41,7 @@ the computer has cores to spare, and a quarter to half of the free memory.
   switch off. Use the openings and the adjudication of your app.
 - It plays standard chess and Chess960 (`UCI_Chess960`), no other variant. Its
   network has learned from standard chess only.
-- Besides `Hash` it takes about 50 to 100 MB of memory with up to 8 threads, and
+- Besides `Hash` it takes about 70 to 120 MB of memory with up to 8 threads, and
   about 6 MB for each thread more.
 - `Move Overhead` can stay at 30. If it still loses on time, please open an
   issue with the time control and the app.
@@ -119,5 +119,5 @@ WebAssembly, on one thread, with its own network. It needs Rust and, once,
 cd web/dist && python3 -m http.server
 ```
 
-and open <http://localhost:8000>. The browser loads about 20 MB the first time
+and open <http://localhost:8000>. The browser loads about 26 MB the first time
 and keeps it. Chrome and Firefox from 114 on and Safari from 16.4 on should do.

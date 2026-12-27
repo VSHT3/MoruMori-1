@@ -470,7 +470,7 @@ params! {
 
     // The network cut to the tree (src/nnue_cut.rs): how many of the first layer's
     // products a search uses; with 1,024 all of them, and nothing is counted.
-    cut_width = 1024, 512, 1024;
+    cut_width = 640, 512, 1024;
     // One evaluation in so many is looked at: while a network answers whole, and
     // once it is cut. (A build that keeps the sums cut pays for the second.)
     cut_every = 8, 1, 1024;

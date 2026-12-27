@@ -1,4 +1,4 @@
-"""Prepare by default. Only `publish` puts the tested ZIPs in the public releases repository.
+"""Prepare by default. Only `publish` puts the tested ZIPs on the version's GitHub release.
 
 A list wants one build per entry, so the Windows executable has the AVX2 and the
 AVX-512 build in it and takes the faster one the processor can run
@@ -58,7 +58,6 @@ BUILDS[LINUX] = (V3, f'Linux on {ANY}', 1)
 SHIPPED = [*WINDOWS, LINUX, ARM]
 UNIX = {ARM: ARM_TARGET, LINUX: LINUX_TARGET}
 CREDIT = 'Damián and Alexander (Slovakia)'
-DESCRIPTION = 'Official MoruMori-1 Windows binaries for chess engine testing'
 FORUM = 'https://kirill-kryukov.com/chess/discussion-board/posting.php?mode=post&f=7'
 
 
@@ -326,8 +325,8 @@ def get_package(sha):
     return digests
 
 
-def draft(repo, digest):
-    url = f'https://github.com/{repo}/releases/download/v{VERSION}/{ZIP}'
+def draft(digest):
+    url = f'https://github.com/{PROJECT}/releases/download/v{VERSION}/{ZIP}'
     subject = f'{TITLE} — CCRL 40/15 and Blitz testing request'
     body = f'''Hi, we’re Damián and Alexander, both from Slovakia. Could you test {TITLE} for CCRL 40/15 and Blitz?
 
@@ -354,23 +353,19 @@ Damián and Alexander'''
     return url
 
 
-def publish(repo, digests, url):
-    # Never use the source repo, upload a checkout, or change any repo's visibility.
-    existing = subprocess.run(['gh', 'repo', 'view', repo, '--json', 'description,visibility'],
-                              capture_output=True, text=True)
-    if existing.returncode:
-        run('gh', 'repo', 'create', repo, '--public', '--add-readme', '--description', DESCRIPTION)
-    else:
-        info = json.loads(existing.stdout)
-        check(info['visibility'] == 'PUBLIC' and info['description'] == DESCRIPTION,
-              'Destination is not the dedicated public binaries repository.')
+def publish(digests, url):
     tag, digest = 'v' + VERSION, digests[SAFE]
     others = ''.join(f'\n- {stem(b)}.zip: for {BUILDS[b][1]}. SHA-256: {d}' for b, d in digests.items() if b != SAFE)
     others = others and f'\n\nThe same engine for other systems:{others}'
-    releases = json.loads(run('gh', 'release', 'list', '-R', repo, '--json', 'tagName', '--limit', '100'))
+    releases = json.loads(run('gh', 'release', 'list', '-R', PROJECT, '--json', 'tagName', '--limit', '100'))
     if not any(r['tagName'] == tag for r in releases):
-        run('gh', 'release', 'create', tag, *(str(OUT / (stem(b) + '.zip')) for b in digests), '-R', repo, '--title', TITLE,
+        run('gh', 'release', 'create', tag, '-R', PROJECT, '--verify-tag', '--title', TITLE,
             '--notes', f'{CREDIT}. {ZIP}: Windows x64 UCI engine with embedded network, for processors with AVX2 or AVX-512. SHA-256: {digest}{others}')
+    assets = json.loads(run('gh', 'release', 'view', tag, '-R', PROJECT, '--json', 'assets'))['assets']
+    there = {asset['name'] for asset in assets}
+    missing = [str(OUT / name) for name in (stem(b) + '.zip' for b in digests) if name not in there]
+    if missing:
+        run('gh', 'release', 'upload', tag, *missing, '-R', PROJECT)
     with tempfile.TemporaryDirectory() as tmp:
         public = Path(tmp) / ZIP
         run('curl', '-fsSL', '--max-time', '60', '-o', str(public), url)
@@ -413,12 +408,10 @@ def main():
     sha = run('git', 'rev-parse', 'HEAD')
     check(not run('git', 'status', '--porcelain', '--untracked-files=no'), 'Use a clean checkout.')
     check(sha == run('gh', 'api', f'repos/{PROJECT}/commits/main', '-q', '.sha'), 'Pull main first.')
-    owner = run('gh', 'api', 'user', '-q', '.login')
-    repo = f'{owner}/MoruMori-1-releases'
     digests = get_package(sha)
-    url = draft(repo, digests[SAFE])
+    url = draft(digests[SAFE])
     if args.action == 'publish':
-        publish(repo, digests, url)
+        publish(digests, url)
     else:
         print('Preview only. The proposed public link is not live. Files:', OUT)
 

@@ -55,6 +55,9 @@ pub const SIBLING_FLAG: u8 = 8;
 ///           only the score is a training target, not the result
 ///           bit 3: a position beside the game, not of it (see `sibling`);
 ///           the records of a game come first, then its side positions
+///           bits 4 to 7: the castling rights (`Position::castling`), 0 in
+///           files older than 2026-12-25 whatever the rights were. The
+///           trainer moves them to byte 26 (`move_rights`)
 ///   28, 29  White king square, Black king square
 ///   30..32  game ply
 pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
@@ -69,7 +72,7 @@ pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
     }
     r[24..26].copy_from_slice(&(white_score.clamp(-32000, 32000) as i16).to_le_bytes());
     r[26] = 1;
-    r[27] = pos.stm as u8;
+    r[27] = pos.stm as u8 | pos.castling << 4;
     r[28] = pos.king_sq(WHITE) as u8;
     r[29] = pos.king_sq(BLACK) as u8;
     r[30..32].copy_from_slice(&(ply.min(65535) as u16).to_le_bytes());
@@ -95,7 +98,6 @@ impl Rng {
 /// from the 960 Chess960 arrangements (bishops on squares of both colours,
 /// king between the rooks), pawns at home, White to move. Without castling
 /// rights: these games are from before the engine could castle in Chess960.
-/// Records carry no castling rights, so nothing else changes.
 fn dfrc_start(rng: &mut Rng) -> Position {
     let mut fen = String::with_capacity(64);
     for black in [true, false] {

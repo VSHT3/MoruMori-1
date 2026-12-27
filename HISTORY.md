@@ -43,9 +43,8 @@ What the words in the results mean (more in `docs/testing.md`):
 5. Commit, `git tag v<version>`, push with `--tags`.
 6. `gh release create v<version> --verify-tag --title "MoruMori-1 <version>"
    --notes-file <the entry>`: a release page in this repository, so
-   the versions can be read on GitHub. It carries no binary (builds are for
-   the machine that plays; the tester's Windows build is `scripts/ccrl.py`,
-   which publishes to a separate repository and only on request).
+   the versions can be read on GitHub. `scripts/ccrl.py publish` adds the
+   tested ZIPs to it, only on request.
 
 ## Versions
 

@@ -250,8 +250,10 @@ SETS = {
     # Rated on the Chess960 list too (scripts/rank.py has those ratings).
     "frc": ["Reckless-0.9.0", "PlentyChess-8.0.0", "Stormphrax-8.0.0", "Viridithas-20.0.0"],
 }
-# What 0.2.7 measured against set a on the Blitz scale (scripts/gauntlet.sh).
+# What 0.2.7 measured against set a on the Blitz scale (scripts/gauntlet.sh),
+# and its commit with its own network: no other control hangs from that number.
 ANCHOR = {"a": 3654}
+ANCHORED = ("2df8532a68b4e9e45ad184195a8d3a5f83a05b67", "-")
 
 
 def cache_key(name):
@@ -473,8 +475,9 @@ def estimate(rows, column):
     for a, w, l, d in played:
         n = w + l + d
         s = (w + d / 2) / n
-        variance += w * (1 - s) ** 2 + d * (0.5 - s) ** 2 + l * s ** 2
         e = expected(rating - a)
+        # Games that all went one way show no spread and still are luck: at most this much.
+        variance += w * (1 - s) ** 2 + d * (0.5 - s) ** 2 + l * s ** 2 if 0 < s < 1 else n * e * (1 - e)
         slope += n * math.log(10) / 400 * e * (1 - e)
     return rating, 1.96 * math.sqrt(variance) / slope
 
@@ -499,7 +502,21 @@ def print_table(rows):
             print(f"about {e[0]:.0f} +/- {e[1]:.0f} on the scale of the CCRL {label} list ({total} games, local estimate)")
 
 
-T95 = {2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365}  # Student's t by degrees of freedom
+# Student's t by degrees of freedom.
+T95 = dict(enumerate((4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131,
+                      2.120, 2.110, 2.101, 2.093), 2))
+
+
+def alone(row, column):
+    """The rating by one opponent's games. Where all went one way that is no
+    number; then the one at which this happens as often as not."""
+    a, w, l, d = row[column], *row[3:]
+    n = w + l + d
+    if not a or not n:
+        return None
+    if w < n and l < n:
+        return estimate([row], column)[0]
+    return a + math.copysign(400 * math.log10(1 / (2 ** (1 / n) - 1)), w - l)
 
 
 def spread(rows, column):
@@ -507,7 +524,7 @@ def spread(rows, column):
     asked alone, disagree. The margin of `estimate` is the luck of the games;
     this one also holds that a build does better against some engines than
     against others, and that their own ratings are not exact."""
-    each = [e[0] for e in (estimate([r], column) for r in rows) if e]
+    each = [e for e in (alone(r, column) for r in rows) if e]
     df = len(each) - 1
     if df not in T95:
         return None
@@ -515,23 +532,27 @@ def spread(rows, column):
     return T95[df] * math.sqrt(sum((x - mean) ** 2 for x in each) / df / len(each)), min(each), max(each)
 
 
-def paired_margin(shards):
+def paired_margin(shards, listed, ratings):
     """Margin of cand - ctrl in Elo. Both met the same opponents on the same
-    openings, so an opening, over all opponents, is one observation."""
-    diffs, points = {}, []
-    for s in shards:
-        cand, ctrl = s["results"].get("cand", {}), s["results"].get("ctrl", {})
-        for opp in cand.keys() & ctrl.keys():
-            c, k = cand[opp].get("openings", {}), ctrl[opp].get("openings", {})
-            for fen in c.keys() & k.keys():
-                diffs.setdefault((s["run_id"], fen), []).append((c[fen] - k[fen]) / 2)
-                points.append((c[fen] + k[fen]) / 4)
-    if len(diffs) < 30:  # a run from before the openings were kept
+    openings, so an opening, over all opponents, is one observation: how far
+    its points beyond the expected ones move either rating. `listed` names the
+    opponents that the two `ratings` come from, with their own on the list."""
+    moved, openings = {}, []
+    for build, sign in (("cand", 1), ("ctrl", -1)):
+        beyond, slope = {}, 0.0
+        for s in shards:
+            for opp, rating in listed.items():
+                e = expected(ratings[build] - rating)
+                for fen, points in s["results"].get(build, {}).get(opp, {}).get("openings", {}).items():
+                    beyond[fen] = beyond.get(fen, 0) + points - 2 * e
+                    slope += 2 * math.log(10) / 400 * e * (1 - e)
+        openings.append(beyond.keys())
+        for fen, x in beyond.items():
+            moved[fen] = moved.get(fen, 0) + sign * x / slope
+    if len(openings[0] & openings[1]) < 30:  # a run from before the openings were kept
         return None
-    rows = [sum(v) / len(v) for v in diffs.values()]
-    mean, score = sum(rows) / len(rows), sum(points) / len(points)
-    error = math.sqrt(sum((x - mean) ** 2 for x in rows)) / len(rows)
-    return 1.96 * error * 400 / math.log(10) / (score * (1 - score))
+    mean = sum(moved.values()) / len(moved)
+    return 1.96 * math.sqrt(sum((x - mean) ** 2 for x in moved.values()))
 
 
 # Local side.
@@ -659,7 +680,9 @@ def combine(a):
         apart = [(label, spread(rows, column)) for label, column in (("Blitz", 1), ("40/15", 2))]
         if all(s for _, s in apart):
             print("these margins are the luck of the games alone; by how far the opponents disagree: "
-                  + ", ".join(f"{label} +/- {s[0]:.0f} ({s[1]:.0f} to {s[2]:.0f})" for label, s in apart))
+                  + ", ".join(f"{label} +/- {s[0]:.0f} ({s[1]:.0f} to {s[2]:.0f})" for label, s in apart)
+                  + ("; all games one way count as the rating at which that happens as often as not"
+                     if any(sum(r[3:]) and sum(r[3:]) in r[3:5] for r in rows) else ""))
         games = sum(sum(r[3:]) for r in rows)
         points = sum(r[3] + r[5] / 2 for r in rows)
         if games:
@@ -668,15 +691,16 @@ def combine(a):
     if len(builds) == 1:
         return
     print()
-    for label in ("Blitz", "40/15"):
+    for label, column in (("Blitz", 0), ("40/15", 1)):
         c, k = ratings["cand"][label], ratings["ctrl"][label]
         if c and k:
             diff = c[0] - k[0]
             # Without the openings only each margin alone: 35 to 50% too wide.
-            margin = paired_margin(shards)
+            listed = {name: ENGINES[name][column] for name in SETS[first["set"]] if ENGINES[name][column]}
+            margin = paired_margin(shards, listed, {"cand": c[0], "ctrl": k[0]})
             print(f"cand - ctrl on the {label} scale: {diff:+.0f} +/- "
-                  + (f"{margin:.0f} (by opening)" if margin else f"{math.hypot(c[1], k[1]):.0f} (unpaired margin)"))
-            if label == "Blitz" and first["set"] in ANCHOR:
+                  + (f"{margin:.0f} (by opening)" if margin is not None else f"{math.hypot(c[1], k[1]):.0f} (unpaired margin)"))
+            if label == "Blitz" and first["set"] in ANCHOR and (first["ctrl"]["sha"], first["ctrl"]["net"]) == ANCHORED:
                 print(f"anchored: {ANCHOR[first['set']]} + ({diff:+.0f}) = {ANCHOR[first['set']] + diff:.0f} "
                       f"on the Blitz scale (0.2.7 measured {ANCHOR[first['set']]} against set a)")
 

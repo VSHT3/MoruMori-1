@@ -464,6 +464,18 @@ params! {
     tm_plan_inc = 50, 0, 1000;
     // It looks at most so many moves ahead.
     tm_horizon = 200, 40, 400;
+    // With tm_mid_men men and fewer and more than tm_mid_keep increments on the
+    // clock: down to tm_mid_least men the plan may ask for up to tm_mid_most
+    // percent (f_k_rest); down to tm_mid_from men a move takes tm_mid_more
+    // percent of what the plan asks for (f_k_middle).
+    f_k_rest = 0, 0, 1;
+    f_k_middle = 0, 0, 1;
+    tm_mid_men = 26, 2, 32;
+    tm_mid_least = 11, 2, 32;
+    tm_mid_from = 17, 2, 32;
+    tm_mid_keep = 12, 0, 100;
+    tm_mid_most = 250, 100, 900;
+    tm_mid_more = 120, 100, 300;
     // With moves to go: percent of what the later moves will leave of their
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;

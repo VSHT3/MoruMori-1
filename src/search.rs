@@ -320,7 +320,18 @@ impl Limits {
             let hand = if gain > 0 { gain as i64 * 3 / 2 } else { 1000 };
             let hand = (hand - self.reserve as i64).max(0);
             let base = ((free / 22).min((free - hand) / 11) + gain as i64 * 3 / 4).max(t as i64 / 176) as u64;
-            let share = planned(men, free as f64, gain as f64, (base * soft) as f64 / 100.0);
+            let usual = (base * soft) as f64 / 100.0;
+            let mut share = planned(men, free as f64, gain as f64, usual, tm_plan_most());
+            // In the middle of the game, while the clock holds more than a dozen
+            // increments, what would be left at the end may be asked for.
+            if men as i32 <= tm_mid_men() && t > gain * tm_mid_keep() as u64 && gain >= tm_plan_inc() as u64 {
+                if f_k_rest() != 0 && men as i32 >= tm_mid_least() {
+                    share = planned(men, free as f64, gain as f64, usual, tm_mid_most());
+                }
+                if f_k_middle() != 0 && men as i32 >= tm_mid_from() {
+                    share *= tm_mid_more() as f64 / 100.0;
+                }
+            }
             (t, base, soft, base * 4, (t * 6 / 10).min(base.max((free - hand).max(0) as u64)), share)
         };
         let (mut plan, mut hard) = ((base * soft / 100).min(t), hard.min(most));
@@ -361,7 +372,7 @@ fn fall() -> f64 {
 /// for the games that last much longer than most: these have nothing to live on
 /// without an increment (one as short as the app's own delays counts as none).
 /// (Like idea: Stockfish 2 to 11, Triumviratus, Coda, Caissa, Cinder.)
-fn planned(men: u32, free: f64, gain: f64, usual: f64) -> f64 {
+fn planned(men: u32, free: f64, gain: f64, usual: f64, most: i32) -> f64 {
     let (mut then, mut chance) = (men as f64, 1.0);
     let (mut moves, mut targets) = (0.0, 1.0);
     for _ in 0..tm_horizon() {
@@ -371,7 +382,7 @@ fn planned(men: u32, free: f64, gain: f64, usual: f64) -> f64 {
         moves += chance;
         targets += chance * taken(then);
     }
-    let most = if gain >= tm_plan_inc() as f64 { tm_plan_most() } else { tm_plan_bare() };
+    let most = if gain >= tm_plan_inc() as f64 { most } else { tm_plan_bare() };
     ((free + gain * moves) / targets / usual.max(1.0)).clamp(tm_plan_least() as f64 / 100.0, most as f64 / 100.0)
 }
 
@@ -3428,7 +3439,7 @@ mod period_tests {
                 for n in 0..moves {
                     let men = (32.0 * fall().powi(n)).max(2.0);
                     let usual = 0.82 * (clock / 22.0 + 0.75 * gain);
-                    let share = if plan { planned(men.round() as u32, clock, gain, usual) } else { 1.0 };
+                    let share = if plan { planned(men.round() as u32, clock, gain, usual, tm_plan_most()) } else { 1.0 };
                     clock -= usual * share * takes(men);
                     assert!(clock > 0.0, "{base} {gain}: move {n}");
                     clock += gain;
@@ -3443,7 +3454,7 @@ mod period_tests {
         for men in 2..=64 {
             for free in [-1e6, 0.0, 1.0, 1e3, 1e9] {
                 for gain in [0.0, 20.0, 100.0, 1e6] {
-                    let share = planned(men, free, gain, 0.82 * (free / 22.0 + 0.75 * gain));
+                    let share = planned(men, free, gain, 0.82 * (free / 22.0 + 0.75 * gain), tm_plan_most());
                     let most = if gain >= tm_plan_inc() as f64 { tm_plan_most() } else { tm_plan_bare() };
                     let bounds = tm_plan_least() as f64 / 100.0..=most as f64 / 100.0;
                     assert!(bounds.contains(&share), "{men} men, {free} {gain}: {share}");

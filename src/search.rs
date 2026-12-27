@@ -496,10 +496,10 @@ type Corrections = [i16; CORR_TABLES * 2 * CORR_SIZE];
 type Corrections = Box<[i16]>;
 
 impl Histories {
-    fn new() -> Box<Histories> {
+    fn new() -> Own<Histories> {
         let layout = std::alloc::Layout::new::<Histories>();
         // SAFETY: all fields are numbers, for which zero bytes are valid, and
-        // the memory is the global allocator's, with the type's own layout.
+        // the memory is from `zeroed`, with the type's own layout.
         unsafe {
             let p = zeroed(layout).cast::<Histories>();
             if p.is_null() {
@@ -508,7 +508,7 @@ impl Histories {
             // A box is the one field for which zeros are not valid.
             #[cfg(feature = "console")]
             (&raw mut (*p).corr).write(vec![0; CORR_TABLES * 2 * CORR_SIZE].into_boxed_slice());
-            Box::from_raw(p)
+            Own::from_raw(p)
         }
     }
 }
@@ -521,7 +521,7 @@ pub struct Worker {
     pub sh: Arc<Shared>,
     /// The network to ask, chosen when a search begins.
     net: Option<&'static Network>,
-    hist: Box<Histories>,
+    hist: Own<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
     pv: Vec<Move>,
@@ -3502,7 +3502,8 @@ mod tests {
             seed
         };
         let mut w = Worker::new(0, Shared::new(1, 1));
-        for table in [&mut w.hist.main[..], &mut w.hist.pawn[..], &mut w.hist.cont[..], &mut w.hist.low[..]] {
+        let hist = &mut *w.hist;
+        for table in [&mut hist.main[..], &mut hist.pawn[..], &mut hist.cont[..], &mut hist.low[..]] {
             table.iter_mut().for_each(|e| *e = ((next() % (2 * HIST_MAX as u64 + 1)) as i32 - HIST_MAX) as i16);
         }
         let mut scored = 0;

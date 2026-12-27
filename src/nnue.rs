@@ -24,6 +24,7 @@
 //! network it bundles (build.rs).
 
 use crate::position::Position;
+use crate::tt::Own;
 use crate::types::*;
 use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
@@ -517,6 +518,13 @@ fn room() -> std::alloc::Layout {
 
 /// Memory for a network, or null if the system has no room for one.
 fn place() -> *mut Network {
+    #[cfg(windows)]
+    {
+        let p = crate::pages::zeroed(room().size());
+        if !p.is_null() {
+            return p.cast();
+        }
+    }
     // SAFETY: the layout is not empty.
     unsafe {
         let p = std::alloc::alloc(room());
@@ -553,7 +561,7 @@ pub unsafe fn free(net: &'static Network) {
     let net = std::ptr::from_ref(net).cast_mut();
     // SAFETY: made by `install`, with this layout (which is a box's where
     // it was one).
-    unsafe { std::alloc::dealloc(net.cast(), room()) };
+    unsafe { crate::tt::free(net.cast(), room()) };
 }
 
 /// The active network once more, in the memory next to the thread that made
@@ -589,7 +597,7 @@ impl Nearby {
     pub fn forget(&mut self) {
         if let Some((_, own)) = self.0.take() {
             // SAFETY: made by `copy`, with this layout.
-            unsafe { std::alloc::dealloc(own.cast(), room()) };
+            unsafe { crate::tt::free(own.cast(), room()) };
         }
     }
 }
@@ -638,7 +646,7 @@ pub fn load(bytes: &[u8]) -> Result<(), String> {
     // SAFETY: the memory is `place`'s, and given back if nothing came of it.
     unsafe {
         if let Err(e) = write(bytes, net) {
-            std::alloc::dealloc(net.cast(), room());
+            crate::tt::free(net.cast(), room());
             return Err(e);
         }
     }
@@ -687,7 +695,7 @@ pub fn read(file: impl std::io::Read) -> Result<(), String> {
     unsafe {
         place.write_bytes(0, 1);
         if let Err(e) = read_to(file, &mut *place) {
-            std::alloc::dealloc(place.cast(), room());
+            crate::tt::free(place.cast(), room());
             return Err(e);
         }
     }
@@ -896,23 +904,23 @@ struct Memory {
 }
 
 impl Memory {
-    fn new() -> Box<Memory> {
+    fn new() -> Own<Memory> {
         let layout = std::alloc::Layout::new::<Memory>();
         // SAFETY: all fields are numbers and truth values, for which zero bytes
-        // are valid, or not yet anything; the memory is the global
-        // allocator's, with the type's own layout.
+        // are valid, or not yet anything; the memory is from `zeroed`, with
+        // the type's own layout.
         unsafe {
             let p = crate::tt::zeroed(layout).cast::<Memory>();
             if p.is_null() {
                 std::alloc::handle_alloc_error(layout);
             }
-            Box::from_raw(p)
+            Own::from_raw(p)
         }
     }
 }
 
 pub struct Accumulators {
-    memory: Box<Memory>,
+    memory: Own<Memory>,
     /// The part of the network asked last.
     part: usize,
     /// The network the cache was filled from.
@@ -1255,8 +1263,9 @@ impl Accumulators {
             }
         }
         let part = Network::part_of(pos);
-        let cache = &mut self.memory.cache[part * 4 * INPUT_BUCKETS..];
-        let e = &mut self.memory.stack[0];
+        let memory = &mut *self.memory;
+        let cache = &mut memory.cache[part * 4 * INPUT_BUCKETS..];
+        let e = &mut memory.stack[0];
         for persp in [WHITE, BLACK] {
             refresh(&net.parts[part], cache, &mut e.vals[2 * part + persp], pos, persp);
         }
@@ -1400,8 +1409,9 @@ impl Accumulators {
                 }
                 self.update_transform(net, ply, persp, v, &mut l1, base);
             } else {
-                let e = &mut self.memory.stack[ply];
-                refresh(net, &mut self.memory.cache, &mut e.vals[persp], pos, persp);
+                let memory = &mut *self.memory;
+                let e = &mut memory.stack[ply];
+                refresh(net, &mut memory.cache, &mut e.vals[persp], pos, persp);
                 e.computed[persp] = true;
                 sparse::transform(&e.vals[persp], &mut l1, base);
             }
@@ -1444,8 +1454,9 @@ impl Accumulators {
                 }
                 sum += self.update_activate(net, ply, persp, v, half);
             } else {
-                let e = &mut self.memory.stack[ply];
-                refresh(net, &mut self.memory.cache, &mut e.vals[persp], pos, persp);
+                let memory = &mut *self.memory;
+                let e = &mut memory.stack[ply];
+                refresh(net, &mut memory.cache, &mut e.vals[persp], pos, persp);
                 e.computed[persp] = true;
                 sum += activate(&e.vals[persp], half);
             }

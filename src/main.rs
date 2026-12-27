@@ -23,6 +23,8 @@ mod machine;
 #[path = "../consoles/src/maths.rs"]
 mod maths;
 mod nnue;
+#[cfg(windows)]
+mod pages;
 mod params;
 #[cfg(pawn_pairs)]
 mod pawn_pairs;

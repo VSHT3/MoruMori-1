@@ -2437,9 +2437,11 @@ impl Worker {
                     // What the node costs if nobody passes, and whether a move cuts it.
                     let (nodes_before, asked_before) = (self.nodes, t().total);
                     self.keys.pop();
+                    let inner = std::mem::replace(&mut self.null_floor, floor);
                     let kept = self.stack[s];
                     let other = self.by_a_move(pos, beta, depth, ply);
                     self.stack[s] = kept;
+                    self.null_floor = inner;
                     self.keys.push(pos.hash);
                     row[24] = (self.nodes - nodes_before) as i32;
                     row[25] = (t().total - asked_before) as i32;

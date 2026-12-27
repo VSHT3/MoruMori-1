@@ -252,7 +252,7 @@ mod tests {
     }
 
     /// In the lean form every network has a length of its own, which its table
-    /// says. All have the form or none, and no byte is left over.
+    /// says; in the full form it may. All have the form or none, and no byte is left over.
     #[test]
     fn networks_of_different_lengths() {
         let lean = |lengths: &[usize]| {
@@ -275,12 +275,19 @@ mod tests {
         bytes.push(0);
         assert!(networks(&bytes).is_err(), "a byte behind the last");
         bytes.pop();
-        // A length without the form, the form without a table, and one network without it.
+        // Another form than the others, the form without a table, wrong lengths.
         for (at, value) in [(57, 0x10), (57, 0x20), (200 + 57, 0x10), (LENGTH, 201), (LENGTH + 3, 255)] {
             let mut bytes = bytes.clone();
             bytes[at] = value;
             assert!(networks(&bytes).is_err(), "byte {at}: {value}");
         }
+        let mut full = bytes.clone();
+        for at in [0, 200, 329] {
+            full[at + 57] = (HAS_TABLE >> 8) as u8;
+        }
+        assert_eq!(networks(&full).unwrap().0.iter().map(|net| net.len()).collect::<Vec<_>>(), [200, 129, 300]);
+        full[200 + LENGTH] = 0;
+        assert!(networks(&full).is_err(), "a network that does not say its length beside others that do");
     }
 
     /// The older form: least men of the networks after the first in word 13.

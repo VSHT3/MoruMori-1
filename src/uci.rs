@@ -700,6 +700,7 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
             }
             "ponderhit" => engine.ponderhit(),
             "stop" => engine.halt(),
+            "turns" => crate::lab::command(&tokens),
             "quit" => break,
             // Conveniences beyond the protocol.
             "d" => {

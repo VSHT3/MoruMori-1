@@ -1799,6 +1799,7 @@ impl Worker {
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
+        crate::lab::tick(self.nodes);
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
@@ -1989,7 +1990,7 @@ impl Worker {
         if let Some(score) = self.told(pos, e.mv, bar, beta, look) {
             return (bar - score, score);
         }
-        if lab_ghost() != 0 {
+        if crate::lab::ghost() != 0 && crate::lab::form() != 9 {
             std::hint::black_box(self.known_rival(pos, e.mv, bar, beta, look, ply));
         }
         if f_v_replies() != 0
@@ -2019,7 +2020,31 @@ impl Worker {
         }
         let mut list = MoveList::new();
         pos.gen_moves(&mut list, true, true);
-        if lab_form() == 1 {
+        if crate::lab::form() == 2 {
+            const AHEAD: usize = 12;
+            let mut keys = [0u64; AHEAD];
+            let moves = list.as_slice();
+            let n = moves.len();
+            for i in 0..n + AHEAD {
+                let slot = i % AHEAD;
+                if i >= AHEAD {
+                    let m = moves[i - AHEAD];
+                    if let Some(e) = self.sh.tt.probe(keys[slot], ply + 1) {
+                        let score = -e.score;
+                        let deep = e.depth >= look - 1 || e.depth >= (look - 3).max(1) && score < beta;
+                        if e.bound & BOUND_UPPER != 0 && score >= bar && score < MATE_IN_MAX && deep && m != mv && pos.is_legal(m) {
+                            return Some(score);
+                        }
+                    }
+                }
+                if i < n {
+                    keys[slot] = pos.table_key_after(moves[i]);
+                    self.sh.tt.prefetch(keys[slot]);
+                }
+            }
+            return None;
+        }
+        if crate::lab::form() == 1 {
             let mut keys = [const { MaybeUninit::<u64>::uninit() }; MAX_MOVES];
             pos.table_keys_after(list.as_slice(), |i, key| {
                 self.sh.tt.prefetch(key);
@@ -2206,6 +2231,7 @@ impl Worker {
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
+        crate::lab::tick(self.nodes);
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
@@ -3437,6 +3463,7 @@ impl Worker {
     /// Iterative deepening from `pos`. `self.keys` must already hold the
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
+        crate::lab::begin_turns();
         let main = self.id == 0;
         self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;

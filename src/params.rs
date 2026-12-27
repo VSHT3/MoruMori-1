@@ -516,6 +516,21 @@ params! {
     // The hash table keeps a result of this search that is deeper than the new one
     // of the same position by so many plies.
     tt_keep = 4, 1, 16, 0.6;
+    // Several threads teach and ask one set of correction tables, which grows
+    // with their number. As they mostly search the same positions, each error is
+    // taught several times, so they share the step as well.
+    // (Like idea: Igel.)
+    f_t4_common = 0, 0, 1;
+    // The same, but every thread goes whole steps: each counts by its own reading
+    // of what is left, so together they do not overshoot. With 1 the common tables
+    // alone are asked. With 2 also the thread's own, which learn as before, and
+    // the mean of both counts, so that the threads still differ; the common ones
+    // are then no larger than one thread's.
+    // Counted on the same nodes, four threads, points of the network's squared error
+    // mended beyond the 29 to 34 of a thread's own tables, at 2.5, 12.5 and 37.5 million
+    // nodes a move: with 1 +5.3, +3.6 and +2.7 (without the added room +5.1, +2.8
+    // and +1.7), with 2 +3.8, +3.0 and +2.4; the divided step -2.5, -3.0 and -3.0.
+    f_t8_common = 0, 0, 2;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

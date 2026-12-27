@@ -188,6 +188,24 @@ fn answers(known: u64, mark: u64, id: usize, bar: i32, beta: i32, look: i32) -> 
     (known >> 32 << 32 == mark && then != 0 && holds).then_some(score)
 }
 
+/// The correction tables of all threads together (`f_t4_common`, `f_t8_common`).
+struct Common {
+    /// As in `Histories`, but with this many bits of the hash instead of 16.
+    corr: Vec<AtomicI16>,
+    bits: i32,
+    threads: i32,
+}
+
+impl Common {
+    /// Where no thread has tables of its own, the more slots the more threads fill
+    /// them; at the most 24 MB.
+    fn new(threads: usize) -> Common {
+        let more = if cfg!(feature = "tune") || f_t8_common() != 2 { threads.next_power_of_two().ilog2().min(4) } else { 0 };
+        let bits = CORR_SIZE.ilog2() + more;
+        Common { corr: (0..CORR_TABLES * 2 << bits).map(|_| AtomicI16::new(0)).collect(), bits: bits as i32, threads: threads as i32 }
+    }
+}
+
 /// State shared by all search threads.
 pub struct Shared {
     pub tt: TT,
@@ -207,6 +225,8 @@ pub struct Shared {
     /// that no answer is ever half one thread's and half another's. Empty for
     /// one thread.
     told: Vec<AtomicU64>,
+    /// None for one thread.
+    common: Option<Common>,
 }
 
 impl Shared {
@@ -221,6 +241,7 @@ impl Shared {
             hit: Mutex::new(None),
             networks: (0..crew.places()).map(|_| Mutex::default()).collect(),
             told: (0..if crew.threads() > 1 { TOLD } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
+            common: (crew.threads() > 1 && (cfg!(feature = "tune") || f_t4_common() + f_t8_common() != 0)).then(|| Common::new(crew.threads())),
             crew,
         })
     }
@@ -1424,15 +1445,32 @@ impl Worker {
         self.learn_cont(pt, &at.rows, bonus);
     }
 
+    /// The correction tables that all threads teach and ask, if there are any.
+    #[inline(always)]
+    fn common(&self) -> Option<&Common> {
+        if f_t4_common() + f_t8_common() == 0 { None } else { self.sh.common.as_ref() }
+    }
+
+    /// Whether the thread also teaches and asks its own: always, if there are no
+    /// others.
+    #[inline(always)]
+    fn owns(&self) -> bool {
+        f_t8_common() == 2 || self.common().is_none()
+    }
+
     /// Slots of the correction tables for `pos`, the position at `ply`.
     #[inline(always)]
     fn corr_slots(&self, pos: &Position, ply: usize) -> [usize; CORR_TABLES] {
+        let (size, bits) = match self.common() {
+            Some(c) if f_t8_common() != 2 => (1 << c.bits, c.bits),
+            _ => (CORR_SIZE, corr_bits()),
+        };
         let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);
         let pair = |n: usize| {
             let moves = (last + self.stack[ply + SS - n].cont) as u64;
-            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - corr_bits())) as usize
+            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - bits)) as usize
         };
-        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + (key & ((1 << corr_bits()) - 1));
+        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * size + (key & ((1 << bits) - 1));
         [
             slot(0, pos.pawn_hash as usize),
             slot(1, pos.nonpawn_hash[WHITE] as usize),
@@ -1446,8 +1484,12 @@ impl Worker {
     /// Ask for the correction-history entries `correction` will read at `pos`.
     #[inline(always)]
     fn prefetch_corr(&self, pos: &Position, ply: usize) {
+        let common = self.common().map_or(self.hist.corr.as_ptr(), |c| c.corr.as_ptr().cast());
         for slot in self.corr_slots(pos, ply) {
-            prefetch(self.hist.corr.as_ptr().wrapping_add(slot));
+            prefetch(common.wrapping_add(slot));
+            if f_t8_common() == 2 {
+                prefetch(self.hist.corr.as_ptr().wrapping_add(slot));
+            }
         }
     }
 
@@ -1456,7 +1498,14 @@ impl Worker {
     /// size also says how little the evaluation is to be trusted here.
     #[inline(always)]
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
-        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.hist.corr, i));
+        let (common, owns) = (self.common(), self.owns());
+        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| {
+            let own = if owns { hist_entry(&self.hist.corr, i) } else { 0 };
+            match common {
+                Some(c) => (own + c.corr[i].load(Relaxed) as i32) / (1 + owns as i32),
+                None => own,
+            }
+        });
         (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
     }
 
@@ -1477,9 +1526,19 @@ impl Worker {
         let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
         let step = diff.clamp(-corr_clip(), corr_clip()) * CORR_GRAIN * share / 256;
         let limit = corr_limit() * CORR_GRAIN;
+        let taught = |e: i16, step: i32| (e as i32 + step - e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
+        let owns = self.owns();
         for slot in self.corr_slots(pos, ply) {
-            let e = &mut self.hist.corr[slot];
-            *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
+            // (Of two threads that write at once the slower one's step may be lost.)
+            if let Some(c) = self.common() {
+                let e = &c.corr[slot];
+                let step = if f_t8_common() == 0 { step / c.threads } else { step };
+                e.store(taught(e.load(Relaxed), step), Relaxed);
+            }
+            if owns {
+                let e = &mut self.hist.corr[slot];
+                *e = taught(*e, step);
+            }
         }
     }
 
@@ -3277,6 +3336,9 @@ pub fn clear(workers: &mut [Box<Worker>]) {
     for answer in &sh.told {
         answer.store(0, Relaxed);
     }
+    for entry in sh.common.iter().flat_map(|c| &c.corr) {
+        entry.store(0, Relaxed);
+    }
     let workers: Vec<_> = workers.iter_mut().map(Mutex::new).collect();
     sh.crew.share(workers.len(), |id| workers[id].lock().unwrap().clear());
 }
@@ -3996,6 +4058,89 @@ mod shared_tests {
                     }
                     clear(&mut all);
                 }
+            }
+        });
+    }
+
+    /// The switches of the common corrections are the whole process's: one test
+    /// at a time.
+    #[cfg(feature = "tune")]
+    static SWITCHES: Mutex<()> = Mutex::new(());
+    #[cfg(feature = "tune")]
+    fn common(old: i32, new: i32) {
+        assert!(crate::params::set("f_t4_common", old) && crate::params::set("f_t8_common", new));
+    }
+
+    /// What one thread learns of the evaluation's error the others know, all of
+    /// it or half, for that side to move alone. By the old rule all of them go
+    /// the step of one thread, by the new one each goes its own, which answers
+    /// the error it still sees. The thread's own tables learn if they are asked,
+    /// and a new game starts from nothing.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn threads_correct_together() {
+        deep(|| {
+            let _one = SWITCHES.lock().unwrap_or_else(|e| e.into_inner());
+            let white = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1").unwrap();
+            let black = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 b - - 0 1").unwrap();
+            let mut all = workers(&Shared::new(1, 4));
+            let teach = |w: &mut Worker| (0..8).for_each(|_| w.learn_correction(&white, 6, 100, 12));
+            let heard = |all: &[Box<Worker>]| all.iter().map(|w| w.correction(&white, 6)).collect::<Vec<_>>();
+            teach(&mut all[0]);
+            let alone = all[0].correction(&white, 6);
+            assert!(alone > 32 && heard(&all)[1..] == [0; 3]);
+            for (old, new) in [(1, 0), (0, 1), (0, 2)] {
+                clear(&mut all);
+                common(old, new);
+                teach(&mut all[1]);
+                let one = heard(&all);
+                match (old, new) {
+                    (1, 0) => assert!(one == [one[0]; 4] && one[0] > 0 && one[0] < alone, "{one:?}, {alone} alone"),
+                    (0, 1) => assert_eq!(one, [alone; 4]),
+                    _ => assert!(one[1] == alone && [0, 2, 3].iter().all(|&i| (one[i] * 2 - alone).abs() <= 1), "{one:?}"),
+                }
+                assert_eq!(all[2].correction(&black, 6), 0);
+                if old == 1 {
+                    for id in [0, 2, 3] {
+                        teach(&mut all[id]);
+                    }
+                    assert!((all[0].correction(&white, 6) - alone).abs() * 16 <= alone, "{:?} together, {alone} alone", heard(&all));
+                }
+                common(0, 0);
+                assert_eq!(all[1].correction(&white, 6), if new == 2 { alone } else { 0 });
+                common(old, new);
+                clear(&mut all);
+                assert_eq!(heard(&all), [0; 4]);
+                common(0, 0);
+            }
+        });
+    }
+
+    /// One thread searches with the switches of the crew as without them.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn a_lone_thread_corrects_as_ever() {
+        deep(|| {
+            let _one = SWITCHES.lock().unwrap_or_else(|e| e.into_inner());
+            let run = || {
+                let mut w = Worker::new(0, Shared::new(4, 1));
+                let mut pos = Position::startpos();
+                let mut told = Vec::new();
+                for mv in ["d2d4", "g8f6", "c2c4", "e7e6", "b1c3", "f8b4"] {
+                    w.keys.push(pos.hash);
+                    pos.make(pos.parse_move(mv).unwrap());
+                    let r = w.iterate(&pos, &Limits { depth: Some(11), silent: true, ..Limits::default() });
+                    told.push((r.nodes, r.score, r.best.0));
+                }
+                assert!(w.sh.common.is_none());
+                told
+            };
+            let off = run();
+            for (old, new) in [(1, 0), (0, 1), (0, 2)] {
+                common(old, new);
+                let on = run();
+                common(0, 0);
+                assert_eq!(on, off);
             }
         });
     }

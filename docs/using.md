@@ -55,26 +55,32 @@ finds its way in the hash table faster. On three processors, two from AMD and on
 from Intel, that gave 5 to 6% more positions a second with `Hash` at 64, 7 to 8%
 at 256 and 10 to 17% at 1024. Nothing but the speed changes.
 
-The engine uses such pages by itself if your account has the right "Lock pages in
-memory". Nobody has it by default, so an administrator has to give it:
+The engine uses such pages by itself if the account you play from has the right "Lock
+pages in memory". Nobody has it by default. The safe way is to give it to an ordinary
+account, one that is not an administrator: it gets this one right and no other.
 
-1. Press Windows+R, type `secpol.msc` and press Enter. Windows Home does not have
-   this window.
+1. As an administrator, press Windows+R, type `secpol.msc` and press Enter. Windows
+   Home does not have this window.
 2. Open "Local Policies", then "User Rights Assignment", and double-click "Lock
    pages in memory".
-3. Choose "Add User or Group", type the name of your account and confirm.
-4. Sign out of Windows and in again. No restart is needed.
-5. If your account is itself an administrator, as the first one on a PC usually is,
-   also start the chess app with a right click and "Run as administrator". Windows
-   gives this right to no program that such an account starts the usual way. Any
-   other account does not need this step.
+3. Choose "Add User or Group", type the name of the account you play from and
+   confirm.
+4. Sign out of that account and in again. No restart is needed. Then start the
+   chess app as always.
 
 When it worked, the engine says so before the first move, in the app's engine log:
 `info string 336 MB in large pages`, for example, with `Hash` at 256. That is the
 hash table and about 80 MB of networks and other tables. If the number is smaller
 than `Hash`, Windows did not have enough memory in one piece, and the hash table lies
 on ordinary pages as before; soon after the PC was started that is least likely. If
-it says nothing, the right is not there: look at steps 4 and 5 again.
+it says nothing, the engine does not have the right.
+
+**If you play from an administrator's account,** as the first one on a PC usually is,
+the four steps are not enough: Windows gives this right to no program that such an
+account starts the usual way, only to one started with a right click and "Run as
+administrator". A program started that way has full rights on the computer, and so
+does the engine that a chess app starts. This is optional. If you do not want that,
+simply play without large pages: only the speed differs.
 
 No other program can use this memory until the engine ends, so the engine always
 leaves an eighth of the PC's memory alone. The right counts for every program of

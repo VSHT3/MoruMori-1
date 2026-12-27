@@ -82,9 +82,12 @@ A repair for large hash tables on Linux (Alexander's side):
 - Where the free memory lies in small pieces, as after days of work, Linux clears the room for
   every page of 2 MB that a program asks for. On a machine of ours a hash of 4 GB took 12 to 26
   seconds that way and one of 8 GB 12 to 31, and 16 GB with one thread was not ready after two
-  minutes, so an app may have given up on the engine. Now it waits 2 seconds for such pages and a
-  quarter of a second more for each gigabyte, and takes the rest as it comes: about 4 seconds
-  for 4 GB and 4 to 8 for 8 GB. What is played is the same.
+  minutes, so an app may have given up on the engine. It can touch the usual sizes too: of 16
+  starts with the default of 256 MB the slowest took almost 9 seconds, and of 10 with 1 GB 18.
+  Most took a fraction of a second. Now the engine waits 2 seconds for such pages and a quarter
+  of a second more for each gigabyte, and takes the rest as it comes: at most 3.3 seconds in as
+  many starts with 256 MB and 4.4 with 1 GB, about 4 for 4 GB and 4 to 8 for 8 GB. What is played
+  is the same.
 
 And two repairs of what a search answers when its time is up. No match was played for them; we
 expect no Elo:

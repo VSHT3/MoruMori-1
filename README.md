@@ -52,11 +52,8 @@ Arena. It can show several lines, think while it is your turn and play Chess960.
 On Windows and Linux it needs a processor with AVX2 (Intel from 2013, AMD from
 2015). [Where else it runs](docs/platforms.md)
 
-On Windows (not Home) it runs 5 to 17% faster if you let it use large memory pages:
-open `secpol.msc`, Local Policies, User Rights Assignment, add your account to "Lock
-pages in memory", then sign out and in again. If that account is an administrator,
-also start the chess app with "Run as administrator".
-[Step by step](docs/using.md#large-pages-on-windows)
+Windows can run it 5 to 17% faster with large memory pages, which you have to allow
+once. [Step by step](docs/using.md#large-pages-on-windows)
 
 To play in the terminal, or on a Mac, build it yourself with
 [Rust](https://rustup.rs) and git ([help for Windows, Mac and Linux](docs/using.md)):

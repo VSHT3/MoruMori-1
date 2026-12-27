@@ -478,23 +478,37 @@ params! {
     // The table remembers how often in a row deeper searches of a node gave the same answer.
     // From six plies on an answer given three times that lacks one ply is taken, and asked
     // again when it lacks two. Harm 58 [22, 129] and 22 [3, 56]; a tenth of the nodes.
+    // (Like idea: Coda, Cinder, Ethereal, PlentyChess.)
     f_k6_steady = 0, 0, 1;
-    // What the search one move earlier found four plies deeper and more is not written over
-    // by the first, shallow iterations of this one, as within one search. 8 and 16% of all
-    // nodes ask what was lost so. Harm of words up to a ply too deep 113 and 34; of the
-    // others the judge says little, for it is no deeper than they are.
+    // Of two results of one position the deeper stays in the table, by however little and
+    // whatever each of them says; the newer best move goes to it all the same. Both were
+    // held against the next ten who asked for the position, each by the nodes such a
+    // search takes on average (157 stretches of games at 100,000 nodes a move, 29 at
+    // 1,000,000). One ply deeper the old one spares 19 and 36 nodes, the new one 15 and 29,
+    // two plies 23 and 46 against 15 and 31, five 42 and 63 against 25 and 57. By kind of
+    // bound, depth, men and main line it is so nearly everywhere. The question is the table's
+    // own: moves, evaluations and what the test of the hash move asks were not counted.
+    f_k6_deeper = 0, 0, 1;
+    // The same, and results of the two searches before count as well (acts whether the switch
+    // above is on or not). Two plies deeper they spare 18 and 26 nodes from the last search,
+    // new ones 12 and 18; from the one before that 11 and 11, new ones 8 and 9; from three
+    // searches ago nothing is won. In a game 8 and 16% of all nodes ask what the last search
+    // knew and the first, shallow iterations of this one have written over.
     f_k6_last_search = 0, 0, 1;
     // From twelve plies on late moves of a node that has failed low four times running lose
     // half a ply. A ply less changes 46 and 28 answers for a million nodes there, 344 and
     // 183 where it has failed low once or twice.
+    // (Like idea: Reckless, Coda, Gaia, Clover.)
     f_k6_low = 0, 0, 1;
     // A late quiet after three failed moves, a cut expected, the evaluation 25 and more above
     // alpha: a ply back. (Found by FreeMind on another build.) Refused wrongly in 2.0 and
     // 3.1%, late quiets as a whole in 0.7 and 0.6%; a ply more mends 6,200 and 4,200 answers
     // for a million nodes, elsewhere 220 (few cases: both margins reach below zero).
+    // (Like idea: Stockfish, Reckless, Triumviratus.)
     f_k6_lead = 0, 0, 1;
     // It is paid for here: no cut expected, the evaluation 75 and more below alpha, half a
     // ply less. Refused wrongly in 0.03 and 0.05%.
+    // (Like idea: Clover, Stockfish, Reckless, Triumviratus, Koivisto.)
     f_k6_far = 0, 0, 1;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.

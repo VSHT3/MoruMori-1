@@ -461,9 +461,15 @@ impl TT {
                 }
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.
-                let kept = old_age == age || crate::params::f_k6_last_search() != 0 && age.wrapping_sub(old_age) & AGE_MASK == 1;
-                if bound != BOUND_EXACT && kept && depth + 4 + 2 * pv as i32 <= old.depth
-                {
+                let ago = age.wrapping_sub(old_age) & AGE_MASK;
+                let stays = if crate::params::f_k6_last_search() != 0 {
+                    ago <= 2 && depth < old.depth
+                } else if crate::params::f_k6_deeper() != 0 {
+                    ago == 0 && depth < old.depth
+                } else {
+                    bound != BOUND_EXACT && ago == 0 && depth + 4 + 2 * pv as i32 <= old.depth
+                };
+                if stays {
                     if mv != old.mv || old_age != age {
                         let patched = (data & !0xFFFF & !(31 << 59)) | mv.0 as u64 | (age as u64) << 59;
                         e[0].store(hash ^ note ^ patched, Relaxed);

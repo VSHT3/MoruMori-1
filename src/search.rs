@@ -4211,6 +4211,35 @@ mod shared_tests {
         });
     }
 
+    /// A lone thread is no helper: with the second looks for helpers alone
+    /// (`f_dr_who`) it searches as without them, and with them for all otherwise.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn a_lone_thread_leaves_the_second_looks_to_helpers() {
+        deep(|| {
+            const LOOKS: [&str; 3] = ["f_dr_broken", "f_dr_surprise", "f_dr_near"];
+            let run = |on: i32, who: i32| {
+                assert!(LOOKS.iter().all(|name| crate::params::set(name, on)) && crate::params::set("f_dr_who", who));
+                let mut w = Worker::new(0, Shared::new(4, 1));
+                let mut pos = Position::startpos();
+                let mut told = Vec::new();
+                for mv in ["d2d4", "g8f6", "c2c4", "e7e6", "b1c3", "f8b4"] {
+                    w.keys.push(pos.hash);
+                    pos.make(pos.parse_move(mv).unwrap());
+                    let r = w.iterate(&pos, &Limits { depth: Some(12), silent: true, ..Limits::default() });
+                    told.push((r.nodes, r.score, r.best.0));
+                }
+                assert!(LOOKS.iter().all(|name| crate::params::set(name, 0)) && crate::params::set("f_dr_who", 0));
+                told
+            };
+            let off = run(0, 0);
+            assert_eq!(run(1, 1), off);
+            assert_eq!(run(1, 2), off);
+            assert_eq!(run(1, 3), run(1, 0));
+            assert_ne!(run(1, 0), off);
+        });
+    }
+
     /// One thread has nobody to ask, to tell or to borrow from.
     #[test]
     fn a_lone_thread_notices_nothing() {

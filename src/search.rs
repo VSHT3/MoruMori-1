@@ -57,6 +57,8 @@ const CORR_GRAIN: i32 = 256;
 /// Pawnocchio, Viridithas, Coda, Cinder.)
 const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
 const PAWN_HIST: usize = 512;
+/// Pawn structures whose taught moves are remembered one by one.
+const SHEETS: usize = 8192;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
@@ -434,6 +436,8 @@ struct Stack {
     /// The move that gave the last search of this node its beta cutoff, if a move did
     /// (kept for `f_same_reply` only).
     reply: Move,
+    /// Hash of the pawns of this node (`f_dr_new`).
+    pawn_hash: u64,
     /// Plies that the nodes on the path to this one, and this one, took off
     /// their own depth, less those they gave back (`f_dr_lost`).
     lost: i32,
@@ -454,6 +458,7 @@ const EMPTY_STACK: Stack = Stack {
     former_pv: false,
     pawns: 0,
     reply: Move::NONE,
+    pawn_hash: 0,
     lost: 0,
 };
 
@@ -502,6 +507,18 @@ struct Histories {
     cont: [i16; (CONT_NONE + 1) * 768],
     /// [table][side][hash]
     corr: Corrections,
+    /// [pawn hash] (`f_dr_new`)
+    sheets: [Sheet; SHEETS],
+}
+
+/// One pawn structure's own sheet: which quiet moves, [piece][to], ever had a
+/// lesson under it. A structure that is taught and finds another's sheet in
+/// its place starts a new one.
+#[derive(Clone, Copy)]
+#[repr(align(64))]
+struct Sheet {
+    pawns: u64,
+    taught: [u64; 12],
 }
 
 #[cfg(not(feature = "console"))]
@@ -511,6 +528,23 @@ type Corrections = [i16; CORR_TABLES * 2 * CORR_SIZE];
 type Corrections = Box<[i16]>;
 
 impl Histories {
+    /// A quiet move had a lesson under these pawns.
+    #[inline(always)]
+    fn tick(&mut self, pawns: u64, piece_to: usize) {
+        let sheet = &mut self.sheets[pawns as usize % SHEETS];
+        if sheet.pawns != pawns {
+            *sheet = Sheet { pawns, taught: [0; 12] };
+        }
+        sheet.taught[piece_to / 64] |= 1 << (piece_to % 64);
+    }
+
+    /// Whether it never had one, as far as is remembered.
+    #[inline(always)]
+    fn new_here(&self, pawns: u64, piece_to: usize) -> bool {
+        let sheet = &self.sheets[pawns as usize % SHEETS];
+        sheet.pawns != pawns || sheet.taught[piece_to / 64] >> (piece_to % 64) & 1 == 0
+    }
+
     fn new() -> Box<Histories> {
         let layout = std::alloc::Layout::new::<Histories>();
         // SAFETY: all fields are numbers, for which zero bytes are valid, and
@@ -1355,6 +1389,9 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        if f_dr_new() != 0 {
+            self.hist.sheets.fill(Sheet { pawns: 0, taught: [0; 12] });
+        }
         self.plan = [[0; 64]; 2];
     }
 
@@ -1431,6 +1468,9 @@ impl Worker {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         learn_aloud(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
         learn_aloud(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
+        if f_dr_new() != 0 {
+            self.hist.tick(pos.pawn_hash, pt);
+        }
         if let Some(low) = at.low {
             learn(&mut self.hist.low[low + mv.from_to()], bonus);
         }
@@ -2479,6 +2519,9 @@ impl Worker {
         let Some(at) = &at else { unreachable!() };
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
+        if f_dr_new() != 0 {
+            self.stack[s].pawn_hash = pos.pawn_hash;
+        }
         let mut picker = Picker::new(tt_move, false);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
@@ -2774,6 +2817,10 @@ impl Worker {
                     let unseen = |row: usize| (row != CONT_NONE * 768) & (hist_entry(&self.hist.cont, row + i) == 0);
                     if unseen(at.rows[0]) & unseen(at.rows[1]) {
                         spared += eff_unseen();
+                    } else if f_dr_new() != 0 {
+                        // Nor under these pawns: a move known from elsewhere
+                        // alone passes less often than its history says.
+                        spared += if self.hist.new_here(pos.pawn_hash, i) { new_more() } else { -new_less() };
                     }
                 }
                 let two = self.stack[s - 2];
@@ -2976,6 +3023,9 @@ impl Worker {
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
             learn_aloud(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             learn_aloud(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
+            if f_dr_new() != 0 {
+                self.hist.tick(previous.pawn_hash, pt);
+            }
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
         }
@@ -3608,6 +3658,22 @@ mod thread_tests {
 mod drift_tests {
     #[allow(unused_imports)]
     use super::*;
+
+    /// A sheet knows its own pawns' moves and starts anew for others in its place.
+    #[test]
+    fn sheets_of_pawns() {
+        let mut hist = Histories::new();
+        let (one, two) = (77u64, 77 + SHEETS as u64);
+        assert!(hist.new_here(one, 0) && hist.new_here(one, 767));
+        hist.tick(one, 0);
+        hist.tick(one, 767);
+        assert!(!hist.new_here(one, 0) && !hist.new_here(one, 767) && hist.new_here(one, 64));
+        assert!(hist.new_here(two, 0));
+        hist.tick(two, 5);
+        assert!(!hist.new_here(two, 5) && hist.new_here(two, 0) && hist.new_here(one, 0));
+        // No structure at all is not one that was taught.
+        assert!(hist.new_here(0, 0));
+    }
 
 }
 

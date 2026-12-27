@@ -497,6 +497,8 @@ params! {
     //   from twenty on nothing changes. With few men it strikes 5.8% of the late quiet moves,
     //   with more than 25 men 0.6%.
     f_six = 0, 0, 1;
+    // The last of the six alone. From endings at 60,000 nodes a move +2.1 +/- 2.3 Elo (EXPERIMENTS.md).
+    f_z_idle = 0, 0, 1;
     // A late move gets half a ply less for its first look if one reply has refuted two moves before
     // it and is still possible after it, and half a ply more if two replies were
     // needed or it makes that one impossible.

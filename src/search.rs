@@ -2874,7 +2874,7 @@ impl Worker {
                 } else if ply >= 8 && pos.halfmove as usize >= ply {
                     // With few men such lines are ten times as common, and a king or a
                     // rook on its way needs the depth.
-                    own += if f_six() != 0 { eff_idle() * (4 - (4 - men(pos)).clamp(0, 4)) / 4 } else { eff_idle() };
+                    own += if f_six() | f_z_idle() != 0 { eff_idle() * (4 - (4 - men(pos)).clamp(0, 4)) / 4 } else { eff_idle() };
                 }
                 // Part of our plan, the last main line.
                 if self.plan[pos.stm][mv.from()] >> mv.to() & 1 != 0 {

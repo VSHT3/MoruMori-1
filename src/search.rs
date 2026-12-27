@@ -2499,6 +2499,10 @@ impl Worker {
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * behind / 256;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        let low_again = depth >= 12
+            && !pv_node
+            && !testing
+            && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.score <= alpha && e.times == 3);
         // What was borrowed before the moves, and before the last of them.
         let owed_before = self.borrowed;
         let mut owed_last = owed_before;
@@ -2720,6 +2724,9 @@ impl Worker {
                     if f_k6_far() != 0 && !cut_node && !pv_node && static_eval <= alpha - 75 {
                         spared += PLY / 2;
                     }
+                }
+                if f_k6_low() != 0 && low_again {
+                    spared += PLY / 2;
                 }
                 // A reply that refutes the move we are about to play is worth
                 // more than any other; the wrong ones stood early in the list.

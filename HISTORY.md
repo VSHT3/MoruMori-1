@@ -198,6 +198,10 @@ the tables under 0.3.2 are still the newest of that kind.
   network and the new numbers, whose positions cost a little more each, take it back:
   before the six rules this version ran at 0.966 of the speed of 0.3.2, and the rules cost a
   few percent more.
+  - Built with a profile, as the files are released, 0.3.3 needs 7.3 +/- 0.4% more time for a
+    position than 0.3.2. In the plain builds that our matches play it is 8.9 +/- 0.5%. So the
+    match is, if anything, a little too hard on 0.3.3: that is reckoned, not played. Timed on
+    an EPYC 7763 under Linux; the Windows file was not timed.
   - There is one more step, for processors with AVX2: the half of the sums that
     only the pieces themselves change is brought up to date in smaller portions. The same
     moves in 0.8 +/- 0.2% less time on an EPYC 7763. A model of Intel's processors

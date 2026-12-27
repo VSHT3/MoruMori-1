@@ -206,6 +206,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | 0.3.2 before its last mend: against 0.3.1, against 0.2.9 and with four threads (2026-12-26) | `speed/four` | adopted |
 | 0.3.2 with both networks: against 0.3.1 and against 16 other engines (2026-12-26) |  | adopted |
 | The sum of 0.3.3 against 0.3.2 (`next/0.3.3-sum`, 2026-12-26) |  | adopted |
+| Two lean sets of round four: `rules/four-lean-a` and `rules/four-lean-b` (2026-12-26) | `f_i4_close_call`, `f_u4_last_word`, `f_c4_good_late`, `f_w4_null_short`, `f_r3_stop_high` | adopted |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | `rules/all`, `f_x_qs_hash` | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) |  | measured |
@@ -1508,6 +1509,42 @@ marked *uncertain*.
   normal chess as it is: the same bench.
 - Verdict: adopted, the base of 0.3.3.
 - Code: `4298f28`.
+
+### Two lean sets of round four: `rules/four-lean-a` and `rules/four-lean-b` (2026-12-26)
+
+- Date: 2026-12-26. Alexander's side (FourthNight chose and played them; the plain code: Damián's side, checked by LeanEight).
+- What and why: round four had dealt out 93 rules in common games. Single rules are nearly used up for one thread: three of
+  them stood out, the others read around zero. So a small set that costs little was to be played as one,
+  and one only half as dear beside it. Both share five rules:
+  - `f_i4_close_call`: with two to four plies left and an evaluation at most 50 below beta, the first move is searched
+    a ply deeper.
+  - `f_u4_last_word`: each entry of the quiets' tables remembers whether its last lesson was praise and counts it.
+  - `f_c4_good_late`: up to three plies from the leaves a late quiet of good history is not left out.
+  - `f_w4_null_short`: with half a pawn to spare the null move is looked at a ply shallower.
+  - `f_r3_stop_high`: with the time used up, a score above the window is an end too if the best move is the same.
+  - **A** has beside them `f_h3_out`: with at most four plies to go a quiet that leaves a piece hanging for nothing is not
+    searched.
+  - **B** has in its place `f_m3_rival`: the move that beat the hash move's bar in its last test comes first in the next.
+- What round four had said of them, one by one: `f_u4_last_word` +4.2 +/- 2.4, `f_h3_out` +4.1 +/- 1.6, `f_i4_close_call`
+  +3.3 +/- 2.1; the other four between -0.1 and +0.2, each +/- 0.8 to 1.4.
+- Measured: real clock 60+0.6, one thread, Hash 256, book v5, 1,000 pairs each, with two networks and before the mega
+  tune, against the same base (`f4cfa19`), no time losses:
+
+  | | Elo | Won, lost, drawn | Ptnml | LLR of [0, 10] | Speed in the games | Forecast | Run |
+  |---|---|---|---|---|---|---|---|
+  | **A** (`a45dd4a`) | **+5.7 +/- 6.3** | 411, 378, 1,211 | [0, 157, 653, 190, 0] | 1.45 | 0.953 +/- 0.002 | +6.5 | 51992044317 |
+  | **B** (`b72448e`) | **+4.3 +/- 6.3** | 434, 409, 1,157 | [0, 160, 655, 185, 0] | 0.90 | 0.982 +/- 0.002 | +5.1 | 51992218461 |
+
+- The line set before the matches: in, if it reads above 0 with an LLR above 0, and only one of the two, the better. **Both lower ends lie below 0
+  and neither test reached its bound,** so this is a choice between two and no proof of a gain. Taking the better of
+  two also flatters it a little. Between A and B nothing is decided: 1.4 Elo apart, each +/- 6.3.
+- **What A costs:** 5.2 +/- 0.8% of the processor's time a node (LeanEight). About 1.5 of it is the rules' own work, the rest another
+  tree, that is, another mix of nodes (SpeedProof). Six cheaper forms measured nothing.
+- The plain code searches the same tree as the switches, bench and 480 searches. `f_r3_stop_high` acts on the clock alone, so
+  no bench can show it; whole games on the node clock were compared for it.
+- Verdict: A adopted for 0.3.3, B rejected.
+- Code: `rules/four-lean-a`, `rules/four-lean-b`; plain in 0.3.3 as `5c5310f` (the five) and `5f18ad4` (`f_h3_out`), B's as `461e139` on
+  `next/0.3.3-full-b`.
 
 ### Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`)
 
@@ -12635,7 +12672,8 @@ node count unchanged unless noted.
 - Proof that they change no move: 941 searches of `scripts/prove.py` equal line by line, on ARM and as AVX2 (emulated).
 - Two further steps (SpeedNight, Alexander's side) in the plain build: -0.06 +/- 0.28% and -0.01 +/- 0.34%.
 - Learned: time a speed-up in the build that is released. What a compiler with a profile does by itself is no gain.
-- Not measured: builds for AVX-512 and VNNI (they compile), and earlier exact steps with a profile.
+- One earlier step was timed again for this reason and holds: the smaller tiles, the next record.
+- Not measured: builds for AVX-512 and VNNI (they compile).
 - Verdict: rejected for 0.3.3.
 - Code: `speed/set-a` (`cd7f2c9`, `a9076a8`, `b4b4c89`); on top of the mended check of the null move
   `release/0.3.3-fast` (`7a5339a`, `6ad0c6b`, `81acb8f`).
@@ -12654,6 +12692,8 @@ node count unchanged unless noted.
   time -0.82 +/- 0.21%**. A second count, six orders, four at once, 24 rounds:
   speed +0.8 +/- 1.0%, the single orders from -0.6 to +1.7%: one build alone
   says little.
+- With a profile, as the files are released: CPU time **-0.7 +/- 0.2%**, beside -0.8 +/- 0.2% in the plain build
+  (EPYC 7763, 32 orders, 1,326 rounds, 2026-12-27).
 - Sizes on the clock: 64 and 128. In a model of the processor (llvm-mca)
   also 32 and 256, cycles for 512 values of a quiet move:
 

@@ -603,10 +603,11 @@ fn sibling(
 const LEAF_PLY: usize = 60;
 
 /// How often, in a thousand, leaves are drawn from the search of a position
-/// with this many men (`men_group`). Our games at 10+0.1 spend 0.33 and 0.50
+/// with this many men (`men_group`). Our games at 60+0.6 spend 0.48 and 0.66
 /// times the nodes on a move with up to 13 and with 14 to 20 men that they
-/// spend with more (14,856 games, 2026-12-25); here every move gets the same.
-const LEAF_CHANCE: [usize; 3] = [330, 500, 1000];
+/// spend with more; here every move gets the same. (Until 2026-12-27 0.33 and
+/// 0.50 stood here, the shares of TIME: a node with few men costs less.)
+const LEAF_CHANCE: [usize; 3] = [480, 660, 1000];
 
 /// A start for a game that nobody chose: one of the positions this thread's
 /// games evaluated in their searches since the last such start, by lot, and

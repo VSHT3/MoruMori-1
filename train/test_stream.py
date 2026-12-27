@@ -62,13 +62,13 @@ def whole(paths, args):
         side = (data[:, 27] & SIBLING_FLAG) != 0
         beside, leaf = side & explored, side & ~explored
         score = data[:, 24:26].copy().view("<i2")[:, 0]
+        dead = train.dead_kinds(data)
+        score[np.isin(dead, (1, 2))] = 0
+        quiet &= dead != 3
         if args.normalise:
             trusted = quiet & ~explored & (np.abs(score.astype(np.int32)) <= args.max_score)
             k = train.fit_scale(score[trusted], (data[trusted, 26] & 3) / 2)
             score = np.clip(np.rint(score * (args.normalise / k)), -32767, 32767).astype("<i2")
-        dead = train.dead_kinds(data)
-        score = np.where(np.isin(dead, (1, 2)), 0, score).astype("<i2")
-        quiet &= dead != 3
         ahead = None
         ply = data[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32) if args.lookahead or args.min_ply else None
         if args.lookahead:

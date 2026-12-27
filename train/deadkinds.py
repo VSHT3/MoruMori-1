@@ -14,6 +14,7 @@ dead_kinds(data) -> uint8 per record:
 What to do: 1 and 2 get the final label 0, which is exact; 3 was drawn in all 329 games and is left out.
 Simplest form, also right: leave out 1, 2 and 3:  use &= ~np.isin(dead_kinds(data), (1, 2, 3))
 4 keeps its label: 7 to 20 of 100 games are won. Only bytes 0 to 11 are read: raw game files and dealt files alike.
+Boards with more than 8 men count as 0 (the generator's own rule for 1, `dead_draw` in src/datagen.rs, has no such bound).
 Do NOT widen 1 to a king further from the corner: beside the games those labels (about +1000) are right.
 """
 import numpy as np

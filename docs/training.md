@@ -33,6 +33,11 @@ searches evaluated in the games before and that no game went to. Its first
 record carries bit 3 of byte 27 without bit 2; `leaf_start` in `train.py`
 finds it. All its records are trained on like any others.
 
+Some drawn endings the search takes for a lead: two knights, or bishops of the
+wrong shade with rook pawns, against the bare king. `datagen` writes 0 as
+their score, and the trainer reads 0 for them in files made before 2026-12-27
+(`train/deadkinds.py`, which needs numpy 2.0 or newer).
+
 `train/train.py` fits the network on an NVIDIA graphics card (it needs CUDA;
 several million positions a second), writes it in the engine's integer format and then checks that the
 engine reproduces the trainer's integer arithmetic exactly on sample

@@ -135,7 +135,9 @@ pub fn form() -> i32 { unsafe { (T.now / 10 % 10) as i32 } }
 #[inline(always)]
 pub fn ask() -> i32 { unsafe { (T.now % 10) as i32 } }
 #[inline(always)]
-pub fn ghost() -> i32 { unsafe { (T.now / 100) as i32 } }
+pub fn ghost() -> i32 { unsafe { (T.now / 100 % 10) as i32 } }
+#[inline(always)]
+pub fn door() -> i32 { unsafe { (T.now / 1000) as i32 } }
 #[inline(always)]
 pub fn tick(nodes: u64) {
     if nodes & 1023 == 0 { turn(nodes >> 10) }

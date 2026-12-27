@@ -2221,7 +2221,7 @@ impl Worker {
 
     #[inline(always)]
     fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
-        if depth <= 0 {
+        if depth <= 0 && crate::lab::door() == 0 {
             return self.qsearch(pos, alpha, beta, ply);
         }
         crate::lab::enter(0);

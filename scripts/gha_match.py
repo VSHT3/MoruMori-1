@@ -45,7 +45,8 @@ the cap. watch and combine have no default bounds: 0 10 for a search change,
 0 20 for a network, -10 0 for a simplification. combine never adds up runs
 whose variant, book, builds, networks, clock, threads, hash or way of measuring
 the rate differ, nor one run twice, nor runs that played the same openings (one
---seed). tally does the sums for any set of fastchess logs,
+--seed). If shards of a run that nobody stopped are missing, or games were lost by
+a crash, its first line says so; watch stops no match on such games. tally does the sums for any set of fastchess logs,
 finished or not (the second lane stops itself with it). The Elo of a match
 that stopped early leans towards the verdict: use it for the decision, never
 publish it.
@@ -217,10 +218,14 @@ def less_bias(ptnml, elo0, elo1, cap, looks=30, walks=4000):
 def report(ptnml, elo0, elo1, cap=0):
     """Print the result; cap = the planned pairs of a match stopped early."""
     pairs = sum(ptnml)
+    if not pairs:
+        sys.exit("no pair of games is complete yet")
     elo, elo_err, nelo, nelo_err = elo_pentanomial(ptnml)
     llr = llr_pentanomial(ptnml, elo0, elo1)
     lower, upper = -LLR_BOUND, LLR_BOUND
     verdict = "H1 (accept)" if llr >= upper else "H0 (reject)" if llr <= lower else "continue"
+    if verdict != "continue" and pairs < MIN_PAIRS:
+        verdict += f", but it counts from {MIN_PAIRS} pairs on"
     print(f"Ptnml(0-2): {list(ptnml)}, {pairs} pairs, {2 * pairs} games")
     print(f"Elo: {elo:.2f} +/- {elo_err:.2f}, nElo: {nelo:.2f} +/- {nelo_err:.2f}")
     print(f"LLR: {llr:.2f} ({lower:.2f}, {upper:.2f}) [{elo0:g}, {elo1:g}] normalized: {verdict}")
@@ -233,10 +238,11 @@ def report(ptnml, elo0, elo1, cap=0):
 BROKEN = r"disconnects|connection stalls|illegal move"  # with -recover fastchess counts these as lost games
 
 
-def tally(paths):
+def tally(paths, without=None):
     """Games finished so far in fastchess logs, one log per shard, from new's
     view: (ptnml of the complete pairs, wins, losses, draws, time forfeits).
-    fastchess -repeat plays opening k as games 2k-1 and 2k."""
+    fastchess -repeat plays opening k as games 2k-1 and 2k. Pairs with a game
+    that ended as `without` says are left out of the ptnml."""
     ptnml, wld, forfeits = [0] * 5, [0] * 3, 0
     for path in paths:
         half = {}
@@ -246,9 +252,13 @@ def tally(paths):
             points = 1 if "/" in result else 2 * ((result == "1-0") == (white == "new"))
             wld[(1, 2, 0)[points]] += 1
             forfeits += "loses on time" in why
+            if without and re.search(without, why):
+                points = math.nan
             k = (int(no) - 1) // 2
             if k in half:
-                ptnml[half.pop(k) + points] += 1
+                both = half.pop(k) + points
+                if both == both:
+                    ptnml[both] += 1
             else:
                 half[k] = points
     return ptnml, *wld, forfeits
@@ -655,11 +665,18 @@ def watch(a):
             if new:
                 planned, pairs, _, _ = plan_of(state["displayTitle"])
                 cap = planned * pairs
-                ptnml, _, _, _, forfeits = tally([os.path.join(tmp, s, str(k), "fastchess.log") for s, k in seen.items()])
+                logs = [os.path.join(tmp, s, str(k), "fastchess.log") for s, k in seen.items()]
+                ptnml, _, _, _, forfeits = tally(logs)
                 verdict, n = decided(ptnml, a.elo0, a.elo1), sum(ptnml)
+                sound = tally(logs, BROKEN)[0]
                 llr = llr_pentanomial(ptnml, a.elo0, a.elo1) if n else 0.0
                 print(f"{datetime.datetime.now():%H:%M} {n} of {cap} pairs {ptnml} LLR {llr:.2f}"
                       + (f", {forfeits} time losses" if forfeits else ""), flush=True)
+                if sound != ptnml:
+                    print(f"WARNING: {n - sum(sound)} pairs with a crash, a stall or an illegal move, counted as lost games", flush=True)
+                    if verdict and decided(sound, a.elo0, a.elo1) != verdict:
+                        print("without them the test has not decided this, so the match plays on", flush=True)
+                        verdict = 0
                 if verdict:
                     print(f"decided: {'H1 (accept)' if verdict > 0 else 'H0 (reject)'}", flush=True)
                     if a.dry_run:
@@ -696,7 +713,7 @@ def same_openings(shards):
 def combine(a):
     if len(set(map(str, a.run_ids))) < len(a.run_ids):
         sys.exit("a run is named twice")
-    shards, cap, cancelled, kinds, broken = [], 0, False, {}, 0
+    shards, cap, cancelled, kinds, missing, broken, spoilt = [], 0, False, {}, [], 0, [0] * 5
     for run in a.run_ids:
         info = json.loads(gh("run", "view", str(run), "--json", "displayTitle,conclusion"))
         planned, pairs, threads, clock = plan_of(info["displayTitle"])
@@ -706,6 +723,7 @@ def combine(a):
         kinds.setdefault(f"{what}, {kind(threads, clock, book_of(info['displayTitle']))}", f"run {run}")
         cap += planned * pairs
         cancelled |= info["conclusion"] == "cancelled"
+        came = {}
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["gh", "run", "download", str(run), "--pattern", "shard-*", "--dir", tmp], check=True)
             for log in sorted(glob.glob(os.path.join(tmp, "shard-*", "fastchess.log"))):
@@ -713,17 +731,24 @@ def combine(a):
                 summary, begun = os.path.join(here, "summary.json"), os.path.join(here, "setup.json")
                 broken += len(re.findall(rf"^Finished game .*(?:{BROKEN})",
                                          open(log, encoding="utf-8", errors="replace").read(), re.M))
+                ptnml, w, l, d, forfeits = tally([log])
+                came[int(here.rpartition("-")[2])] = sum(ptnml)
+                spoilt = [n + x - y for n, x, y in zip(spoilt, ptnml, tally([log], BROKEN)[0])]
                 if os.path.exists(summary):
                     shards.append(json.load(open(summary)))
                     # Shards from before there was a choice do not say.
                     how = kind(shards[-1].get("threads", 1), shards[-1].get("clock", "node"), book_played(shards[-1]))
                     kinds.setdefault(f"{what}, {how}", f"run {run} {os.path.basename(here)}")
                     continue
-                ptnml, w, l, d, forfeits = tally([log])  # cancelled while it played
-                if w + l + d:
+                if w + l + d:  # cut off while it played
                     shards.append((json.load(open(begun)) if os.path.exists(begun) else {}) |
                                   {"ptnml": ptnml, "wins": w, "losses": l, "draws": d, "games": w + l + d,
                                    "forfeits": forfeits})
+        lacks = planned * pairs - sum(came.values())
+        if lacks and info["conclusion"] != "cancelled":  # what a stopped match lacks, report() says
+            short = [str(no) for no in range(planned) if came.get(no, 0) < pairs]
+            missing.append(f"run {run} ({info['conclusion'] or 'still playing'}) lacks {lacks}, in shard{'s' * (len(short) > 1)} "
+                           + ", ".join(short))
     if len(kinds) > 1:
         sys.exit("not added up, these are different matches: "
                  + "; ".join(f"{how} ({where})" for how, where in kinds.items()))
@@ -745,6 +770,14 @@ def combine(a):
         sys.exit(f"not added up, the same openings of {book_played(twice[0])} in the order of seed {twice[0]['seed']}: " + " and ".join(
             f"{s['opening_start']} to {s['opening_start'] + s['pairs_requested'] - 1} in run {s['run_id']} shard {s['shard']}" for s in twice)
             + ". Take one of the runs; a match that is to be added to another needs a seed of its own")
+    ptnml = [sum(s["ptnml"][i] for s in shards) for i in range(5)]
+    w, l, d, n = (sum(s[k] for s in shards) for k in ("wins", "losses", "draws", "games"))
+    if missing:
+        print(f"INCOMPLETE: {sum(ptnml)} of {cap} pairs. {'; '.join(missing)}. The result holds only if no game was the reason")
+    if broken:
+        sound = [x - y for x, y in zip(ptnml, spoilt)]
+        print(f"WARNING: {broken} games ended by a crash, a stall or an illegal move and count as lost games; without their pairs "
+              f"{sound}" + (f", LLR {llr_pentanomial(sound, a.elo0, a.elo1):.2f}" if any(sound) else ""))
     if known:
         first = known[0]
         print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "
@@ -754,8 +787,6 @@ def combine(a):
               + (f", book {book_played(first)}" if book_played(first) not in BOOKS.values() else ""))
     else:
         print(info["displayTitle"])
-    ptnml = [sum(s["ptnml"][i] for s in shards) for i in range(5)]
-    w, l, d, n = (sum(s[k] for s in shards) for k in ("wins", "losses", "draws", "games"))
     print(f"shards: {len(whole)} finished, {len(shards) - len(whole)} cut off; {sum(ptnml)} of {cap} pairs")
     print(f"Games: {n}, Wins: {w}, Losses: {l}, Draws: {d}")
     if whole:
@@ -768,8 +799,6 @@ def combine(a):
         speeds = [s["speed_played"] for s in whole if s.get("speed_played")]
         if speeds:
             print(speed_line(speeds) + f" (rate by {first.get('rate', 'bench')})")
-    if broken:
-        print(f"WARNING: {broken} games ended by a crash, a stall or an illegal move and count as lost games")
     forfeits = sum(s.get("forfeits", 0) for s in shards)
     if forfeits:
         print(f"Shards cut off: {forfeits} time losses")

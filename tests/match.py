@@ -100,6 +100,68 @@ def check_same_openings():
     assert "902 pairs" in combine((1, "2x451", "success", [shard(1, EVEN, k, 2, 451 * k + 1) for k in (0, 1)]))
 
 
+def check_missing_pieces():
+    """A run that failed in part says so before anything else; one that was stopped says it as before."""
+    part = [shard(1, [1, 14, 60, 23, 2], k, 5, 100 * k + 1) for k in range(4)]
+    text = combine((1, "5x100", "failure", part))
+    assert text.startswith("INCOMPLETE: 400 of 500 pairs. run 1 (failure) lacks 100, in shard 4."), text
+    part.append(shard(1, [0, 5, 20, 5, 0], 4, 5, 401, cut=True, pairs_requested=100))
+    assert combine((1, "5x100", "failure", part)).startswith("INCOMPLETE: 430 of 500 pairs. run 1 (failure) lacks 70, in shard 4.")
+    assert combine((1, "5x100", "", part[:3])).startswith("INCOMPLETE: 300 of 500 pairs. run 1 (still playing) lacks 200, in shards 3, 4.")
+    for text in (combine((1, "5x100", "cancelled", part)), combine((1, "4x100", "success", part[:4]))):
+        assert text.startswith("made up: new x") and "INCOMPLETE" not in text, text
+
+
+def check_broken_games():
+    """Games lost by a crash stand in the first line, with the result without them, and stop no match."""
+    one = [1, 1, 200, 197, 1]
+    text = combine((1, "1x400", "success", [shard(1, one, text=log(one, end="new disconnects"))]))
+    assert text.startswith("WARNING: 1 games ended by a crash, a stall or an illegal move and count as lost games; without their pairs "
+                           "[1, 1, 200, 197, 0], LLR "), text
+    # 100 crashes of the baseline make a level match a won one: the test must not end on them.
+    crashes = "".join(f"Finished game {g} ({a} vs {b}): {r} {{{why}}}\n" for k in range(500, 600) for g, a, b, r, why in (
+        (2 * k + 1, "new", "base", "1/2-1/2", "normal"), (2 * k + 2, "base", "new", "0-1", "base disconnects")))
+    for text, stops in ((log([5, 65, 260, 165, 5]), True), (log([5, 95, 300, 95, 5]) + crashes, False), (log([5, 95, 300, 95, 5]), False)):
+        assert stopped(text) == stops, text[-200:]
+
+
+def stopped(text):
+    """Whether watch cancels a match with this log, seen at its first look."""
+    said, looks = [], iter(("in_progress", "completed"))
+
+    def gh(*args, **_):
+        if args[:2] == ("run", "view"):
+            return json.dumps({"status": "completed" if ("run", "cancel", "1") in said else next(looks), "displayTitle": "match m: n vs o 10+0.1 1x2000"})
+        if args[0] == "api":
+            return "look-1-shard-0"
+        if args[:2] == ("run", "download"):
+            to = Path(args[args.index("--dir") + 1])
+            to.mkdir(parents=True)
+            (to / "fastchess.log").write_text(text)
+        said.append(args)
+        return ""
+
+    before = match.gh, match.combine, match.time
+    match.gh, match.combine, match.time = gh, lambda a: None, types.SimpleNamespace(sleep=lambda s: None)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            match.watch(types.SimpleNamespace(run_id=1, elo0=0, elo1=10, every=0, dry_run=False))
+    finally:
+        match.gh, match.combine, match.time = before
+    return ("run", "cancel", "1") in said
+
+
+def check_few_pairs():
+    """A test that has seen too little gives no verdict, and none at all without a pair."""
+    few = [1, 1, 100, 95, 1]
+    assert match.decided(few, 0, 10) == 0
+    text = combine((1, "1x198", "success", [shard(1, few)]))
+    assert "normalized: H1 (accept), but it counts from 400 pairs on" in text, text
+    assert "but" not in combine((1, "1x451", "success", [shard(1, EVEN)]))
+    text = combine((1, "1x5", "cancelled", [shard(1, [0] * 5, cut=True, text=log([0] * 5, lone=3), pairs_requested=5)]))
+    assert "Wins: 3" in text and text.endswith("refused: no pair of games is complete yet"), text
+
+
 if __name__ == "__main__":
     for check in [f for name, f in list(globals().items()) if name.startswith("check_")]:
         check()

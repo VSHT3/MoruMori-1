@@ -1119,6 +1119,11 @@ params! {
     // that has stood for six, the next depth is left out: it would change the move
     // in 1 to 2%, and 43 to 62% of the iterations are such.
     f_r3_stride = 0, 0, 1;
+    // From depth 8 on, once the best move has stood for two iterations, the next depth is
+    // left out: never two in a row, and never the last one asked for. (RandomMind; found by
+    // drawing ideas at random, +7.4 +/- 4.3 at 15,000 nodes as the best of 32, and
+    // +1.7 +/- 4.7 on the clock at 10+0.1, its 2.2% of speed charged.)
+    f_r_stairs = 0, 0, 1;
     // The half-width of the first window follows the score: 4 centipawns and the
     // mean of its last four changes, for 9. That holds 68 to 83% of the next
     // scores, today's 70 to 86%, with a window that is narrower on the whole.

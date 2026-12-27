@@ -6092,6 +6092,8 @@ entry.map_or(Move::NONE, |e| e.mv)
         let resumed = result.score;
         // One iteration is to be left out (`f_r3_stride`).
         let mut stride = false;
+        // The depth before this one was left out (`f_r_stairs`).
+        let mut skipped = false;
         // The iteration before met a score below its window (`f_r3_aftermath`).
         let mut fell = false;
         // Another line or a label for training needs the score itself.
@@ -6115,6 +6117,16 @@ entry.map_or(Move::NONE, |e| e.mv)
                 expected[depth as usize % TRAVEL] = expected[(depth as usize - 1) % TRAVEL];
                 recent[depth as usize & 15] = result.score;
                 continue;
+            }
+            if f_r_stairs() != 0 {
+                skipped = !skipped && self.settled >= 2 && (8..max_depth).contains(&depth);
+                if skipped {
+                    // What looks back over the last depths finds the score before
+                    // here, and not one of many depths ago.
+                    expected[depth as usize % TRAVEL] = expected[(depth as usize - 1) % TRAVEL];
+                    recent[depth as usize & 15] = recent[(depth as usize - 1) & 15];
+                    continue;
+                }
             }
             self.root_depth = depth;
             if f_d3_cousins() != 0 {

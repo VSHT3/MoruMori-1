@@ -511,6 +511,14 @@ params! {
     // (No like idea known to us.)
     f_dr_lost = 0, 0, 1;
     path_lost = 200, -500, 1000;
+    // Doubt gives a node's moves more depth only up to this size of the correction, in
+    // centipawns: what is given beyond buys half as much for its nodes.
+    // Faults of a shorter first look for 1,000 nodes of a full one, 7 to 9 plies left: 0.53, 0.53,
+    // 0.48, 0.51 (+/- 0.07) for a correction up to 8, 16, 24, 32, but 0.36 +/- 0.05 beyond; 5 to 6
+    // plies 1.70, 1.43, 1.55, 1.30 and 0.71 +/- 0.28. 17 to 30% of these nodes lie beyond.
+    // (No like idea known to us.)
+    f_dr_cap = 0, 0, 1;
+    doubt_most = 28, 0, 128;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

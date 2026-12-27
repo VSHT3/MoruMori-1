@@ -4,7 +4,7 @@
   scripts/leanings.py run --engine target/tune/release/MoruMori-1 --out data/l.jsonl --sizes 25000:12,100000:6
       [--cost-share 0.2] [--tilt 0.2] [--widths count=8,plies=2] [--out-of-play f_a] [--cpus 0-3] [--seed 1] [--pairs N]
   scripts/leanings.py costs RUN_ID|DIRECTORY ...      what a step costs, and nothing about directions
-  scripts/leanings.py analyse RUN_ID|DIRECTORY ... [--bench 1276886]      directions, slopes, the best values for long games
+  scripts/leanings.py analyse RUN_ID|DIRECTORY ... [--bench 1276886] [--ends f_a=off]      directions, slopes, the best values for long games
   scripts/leanings.py power --sizes 25000:12,... --hours 280 [--cost-share 0.2]
   scripts/leanings.py simulate                        the fit on made-up games: does it find what was put in?
 
@@ -49,7 +49,10 @@ What is read, set on 27 December 2026 before the first game:
 - Riders: rules f_* that ride along are read at the same sizes, with a Holm (5%) over the riders alone. One that
   passes earns a match of its own; none goes into the set of the groups. Two are read beside groups too
   (RULE_AND_GROUP), from the pairs of costs, coarsely. A rider must not move the mean depth of the late looks: every
-  group is read with each rider on for half of the sides, and that would look like a wrong place of the group.
+  group is read with each rider on for half of the sides, and that would look like a wrong place of the group. One
+  does, knowingly (DECIDED_FIRST): the groups it leans on are read after it is decided, from c and their product with
+  it. Without the rule c is c - v, with it c + v, where v is what the rule is worth more where the group leans to less
+  effort than on average. That is known far worse than c. A group that does not pass so stays as it is.
 
 A chain deals its pairs over the sizes in the given shares from the first pair on, so a run may be
 broken off at any time. The hash grows with the nodes, 4 MB for each 25,000. All margins 95%.
@@ -93,7 +96,11 @@ PRODUCTS = {("count", "history"): (-1.8, 1), ("null", "test"): (1.2, 1), ("count
 
 
 # A rule that rides and the group it should be read with: its worth where the group leans to either side.
-RULE_AND_GROUP = [("f_s7_loud_out", "history"), ("f_v_known_near", "test"), ("f_v_known_near", "plies")]
+RULE_AND_GROUP = [("f_s7_loud_out", "history"), ("f_v_known_near", "test"), ("f_v_known_near", "plies"), ("f_v_known_near", "margin")]
+
+# Riders that lean on a group by far more than a fifth of its step. They are decided first, and the group is then read in
+# the state in which the rider ends (`analyse --ends f_v_known_near=off`, or on). Until then the group stays as it is.
+DECIDED_FIRST = {"f_v_known_near": ("plies", "test", "margin")}
 
 # How far a rider moves what a group moves, in steps of the group (4 quarters), above zero as less effort does: mean of
 # 400,000 and 1,600,000 nodes, counted before the games, by looks. Every group is read with each rider on for half of the
@@ -450,7 +457,7 @@ def analyse(a):
         size = (w * x ** 2).sum(0)
         return (w * x * values).sum(0) / size, 1 / np.sqrt(size)
 
-    long_games(names, effort, fits, widths)
+    long_games(names, effort, fits, widths, ends_of(a.ends))
     several = len(fits) > 1
     if several:
         steep, steep_se = slope(b, var)
@@ -508,9 +515,9 @@ def believed(worth, se, mean, off):
     return (worth / se ** 2 + mean / off ** 2) / (1 / se ** 2 + 1 / off ** 2)
 
 
-def own_best(c, c_se, cost, cost_se, products=()):
+def own_best(c, c_se, cost, cost_se, products=(), stay=()):
     """For every group: how far to move, in steps (above zero: less effort), what that promises in Elo, and how far it
-    would go by itself. `products` (i, j, worth): the best values are looked for together with them."""
+    would go by itself. `products` (i, j, worth): the best values are looked for together with them. `stay` do not move."""
     import numpy as np
     c, spread = shrink(c, c_se)
     cost = np.maximum(shrink(cost, cost_se)[0], 1)
@@ -521,9 +528,10 @@ def own_best(c, c_se, cost, cost_se, products=()):
     for i, j, worth in products:
         # Two steps never lose or win more by their company than three quarters of what makes the hill a ridge.
         link[i, j] = link[j, i] = np.clip(worth, *(1.5 * math.sqrt(cost[i] * cost[j]) * np.array([-1, 1])))
+    alone[list(stay)] = 0
     move = alone.copy()
     for _ in range(500):
-        for i in range(len(c)):
+        for i in set(range(len(c))) - set(stay):
             move[i] = np.clip((c[i] / 2 + link[i] @ move) / (2 * cost[i]), -1, 1)
     return move, c * move / 2 - cost * move ** 2 + move * (link @ move) / 2, spread, alone
 
@@ -541,7 +549,18 @@ def moved_values(moves, widths):
     return {name: (now, round(now + step)) for name, (now, step) in by.items()}
 
 
-def long_games(names, effort, fits, widths):
+def ends_of(text):
+    """f_a=off,f_b=on as {f_a: -1, f_b: 1}."""
+    out = {}
+    for item in filter(None, text.split(",")):
+        name, _, state = item.partition("=")
+        if name not in DECIDED_FIRST or state not in ("off", "on"):
+            sys.exit(f"--ends {item}: one of {', '.join(DECIDED_FIRST)}, =off or =on")
+        out[name] = 1 if state == "on" else -1
+    return out
+
+
+def long_games(names, effort, fits, widths, ends={}):
     import numpy as np
     k = len(names)
     at = [n for n in fits if n >= LONG]
@@ -550,8 +569,16 @@ def long_games(names, effort, fits, widths):
     c = np.array([fits[n]["b"][:k] for n in at])
     var = np.array([np.diag(fits[n]["cov"])[:k] for n in at])
     mean, se = c.mean(0), np.sqrt(var.sum(0)) / len(at)
+    # Rule and group: what the rule is worth more where the group leans to less effort, so c + v with it and c - v without.
+    beside = [(i, j, mean[j], se[j], *(2 * x for x in pooled(*zip(*(f["together"][n] for f in fits.values())))))
+              for n, (i, j) in enumerate(rules_of(names), len(pairs_of(names)))]
+    after = {j: (names[i], ends.get(names[i], 0)) for i, j, *_ in beside if names[j][5:] in DECIDED_FIRST.get(names[i], ())}
+    for i, j, _, _, v, e in beside:
+        if j in after and after[j][1]:
+            c[:, j] += after[j][1] * v
+            mean[j], se[j] = mean[j] + after[j][1] * v, math.hypot(se[j], e)
     z = mean / se
-    p = np.array([two_sided(v) for v in z])
+    p = np.array([1 if after.get(i, (0, 1))[1] == 0 else two_sided(v) for i, v in enumerate(z)])
     # Sums set before the games: both of a pair to less effort, and one to less and the other to more.
     sums = []
     for i, j in pairs_of(names, SUMS):
@@ -578,15 +605,18 @@ def long_games(names, effort, fits, widths):
         steps = widths.get(names[i][5:], 4) * widths.get(names[j][5:], 4) / 16
         expected = [v * steps for v in PRODUCTS[names[i][5:], names[j][5:]]]
         linked.append((where[i], where[j], worth, e, *expected, believed(worth, e, *expected)))
+    passed = [p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1 for i in range(k)]
     move, gain, spread, alone = own_best(mean[those], se[those], *(np.array([d[i] for i in those]) for d in (cost, cost_se)),
-                                         [(i, j, v) for i, j, *_, v in linked])
+                                         [(i, j, v) for i, j, *_, v in linked], [where[j] for j in after if not passed[j]])
     print(f"\nLONG GAMES, the plain mean of {' and '.join(f'{n:,}' for n in at)} nodes: less effort over more, and each group's own best"
           f" (in steps, above zero: less effort; 'alone': without the products)\n{'group':<18}{'c':>16}{'z':>6}{'p':>6}{'cost':>16}{'alone':>9}{'best at':>9}{'promise':>9}")
     for j in np.argsort(-np.abs(z[those])):
         i = those[j]
-        passes = p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1
+        rule, state = after.get(i, ("", 0))
+        note = (f"  read with {rule} {'on' if state > 0 else 'off'}" + ("" if passed[i] else ": does not pass, stays as it is") if state else
+                (f"  WAITS: {rule} is decided first, then --ends {rule}=off or =on" if rule else "") + leaned_on(names[i][5:], names, widths.get(names[i][5:], 4)))
         print(f"{names[i][5:]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{cost[i]:>+9.1f} +/-{1.96 * cost_se[i]:>3.1f}"
-              f"{alone[j]:>+9.2f}{move[j]:>+9.2f}{gain[j]:>+9.2f}" + (f"  WRONG SIDE: {'less' if mean[i] > 0 else 'more'} effort is better" if passes else "") + leaned_on(names[i][5:], names, widths.get(names[i][5:], 4)))
+              f"{alone[j]:>+9.2f}{move[j]:>+9.2f}{gain[j]:>+9.2f}" + (f"  WRONG SIDE: {'less' if mean[i] > 0 else 'more'} effort is better" if passed[i] else "") + note)
     print("(WRONG SIDE says that the two sides of the step differ. A hill that falls faster on one side reads the same way though today's"
           " value is its top: only a match of the set decides.)")
     for i in np.flatnonzero(~effort & ~riders):
@@ -600,10 +630,9 @@ def long_games(names, effort, fits, widths):
         for i, j, worth, e, was, off, v in linked:
             print(f"{names[those[i]][5:] + ' x ' + names[those[j]][5:]:<34}{worth:>+9.1f} +/-{1.96 * e:>3.1f}{was:>+9.1f} +/-{1.96 * off:>3.1f}{v:>+8.1f}")
     if riders.any():
-        for n, (i, j) in enumerate(rules_of(names), len(pairs_of(names))):
-            v, e = (2 * x for x in pooled(*zip(*(f["together"][n] for f in fits.values()))))
+        for i, j, was, was_se, v, e in beside:
             print(f"RULE AND GROUP: {names[i]} is worth {v:+.1f} +/- {1.96 * e:.1f} Elo more where {names[j][5:]} leans to less effort than on average, as much"
-                  f" less where to more (all sizes); without the rule c of {names[j][5:]} is {mean[j] - v:+.1f} +/- {1.96 * math.hypot(se[j], e):.1f}")
+                  f" less where to more (all sizes); c of {names[j][5:]} is {was - v:+.1f} without the rule and {was + v:+.1f} with it, +/- {1.96 * math.hypot(was_se, e):.1f}")
         print(f"\nRIDERS, on over off in the company of half the others, the same sizes, less their price in time (the sizes one by one are without it); p corrected for {riders.sum()} riders"
               f"\n{'rule':<18}{'worth':>16}{'z':>6}{'p':>6}{'price':>7}" + "".join(f"{n:>17,}" for n in fits))
         for i in sorted(np.flatnonzero(riders), key=lambda i: -z[i]):
@@ -704,6 +733,7 @@ def main():
         s.add_argument("sources", nargs="+", help="runs on GitHub, or directories with the files of `run`")
         s.add_argument("--bench", type=int, help="the bench every chain must have")
         s.set_defaults(do=what)
+    s.add_argument("--ends", default="", metavar="f_a=off", help="how a rule of DECIDED_FIRST was decided: its groups are read so")
     w = sub.add_parser("power")
     w.add_argument("--sizes", required=True)
     w.add_argument("--hours", type=float, required=True, help="machine hours of games")

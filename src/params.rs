@@ -476,8 +476,8 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Before the test of the hash move against the others searches them, the hash table is asked
     // about the positions they lead to: one that already reaches the bar answers it. (Counted
-    // at 1,600,000 nodes a move: 45 of 100 tests, 7.7% of all nodes, and the test
-    // says the same in 98 of 100.)
+    // at 1,600,000 nodes a move: it acts in 31 of 100 tests, and such a node takes 0.70 of
+    // its nodes. Its answer turns in 1 of 700 cases, as often rightly as wrongly.)
     f_v_replies = 0, 0, 1;
     // A late move gets half a ply less for its first look if one reply has refuted two moves before
     // it and is still possible after it, and half a ply more if two replies were

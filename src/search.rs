@@ -421,6 +421,9 @@ struct Stack {
     /// Searched again at its whole depth or a ply deeper, as the node did not
     /// answer as expected (`f_dr_broken`, `f_dr_surprise`). Told to the next search of this ply alone.
     whole: bool,
+    /// The last answer from this ply comes from a second search of its node, or rests on
+    /// a reply that does (`f_dr_surprise`).
+    again: bool,
     /// Row of the continuation-history table for the move made at this ply.
     cont: usize,
     /// Plies the singular test has added on the path to this node.
@@ -451,6 +454,7 @@ const EMPTY_STACK: Stack = Stack {
     excluded: Move::NONE,
     must_move: false,
     whole: false,
+    again: false,
     cont: CONT_NONE,
     extended: 0,
     threats: 0,
@@ -2078,6 +2082,9 @@ impl Worker {
         // What the move into this node left here, for a second search of it. (Before
         // anything is taken from it: `f_v_carry` takes its fraction of a ply next.)
         let door = (f_dr_broken() + f_dr_surprise() != 0).then(|| self.stack[ply + SS]);
+        if f_dr_surprise() != 0 {
+            self.stack[ply + SS].again = false;
+        }
         let asked = depth;
         if depth <= 0 {
             return self.qsearch(pos, alpha, beta, ply);
@@ -2139,7 +2146,8 @@ impl Worker {
             // whatever it finds with it is told to the table a ply less deep: so
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
-            let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move;
+            // (Nor in a second search: it asks what the first one has just told.)
+            let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move && !(whole && f_dr_surprise() != 0);
             if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if borrows {
                     self.borrowed += 1;
@@ -2577,6 +2585,7 @@ impl Worker {
         let owed_before = self.borrowed;
         let mut owed_last = owed_before;
         let cutoffs_below = self.stack[s + 1].cutoffs;
+        let mut first_again = false;
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(at)) {
@@ -2879,6 +2888,9 @@ impl Worker {
                 self.keys.pop();
                 return 0;
             }
+            if tried == 1 {
+                first_again = self.stack[s + 1].again;
+            }
             // After more than a small subtree what was asked for before it has
             // been pushed out of the near caches again.
             if self.nodes - nodes_before > 64 {
@@ -2946,9 +2958,15 @@ impl Worker {
         // anything is learned or told: the second search does that.)
         if f_dr_broken() != 0 && promised && best_score <= alpha_before && asked >= broken_from() && !pv_node && !testing && !root {
             self.once_more(s, door, cutoffs_below);
-            return self.search(pos, alpha_before, beta, asked, ply, cut_node);
+            let score = self.search(pos, alpha_before, beta, asked, ply, cut_node);
+            self.stack[s].again = true;
+            return score;
         }
-        // An answer nobody expected: a ply more, before it is believed.
+        // An answer nobody expected: a ply more, before it is believed. (Not where
+        // the reply it rests on was itself searched twice, or rests on such a one:
+        // the same surprise, some plies on, has been paid for. And not without end
+        // along a line.)
+        let paid = if best_score >= beta { self.stack[s + 1].again } else { first_again };
         if f_dr_surprise() != 0
             && asked >= surprise_from()
             && !promised
@@ -2956,11 +2974,24 @@ impl Worker {
             && !pv_node
             && !testing
             && !root
+            && (ply as i32) < self.root_depth * 2
             && best_score.abs() < MATE_IN_MAX
             && if cut_node { best_score <= alpha_before && previous.spared < PLY } else { best_score >= beta }
+            && !paid
         {
+            if best_score >= beta {
+                // The move that cut is to be the first one tried.
+                let score = (best_score * depth * 128 + beta * beta_weight()) / (depth * 128 + beta_weight());
+                self.sh.tt.store(pos.table_key(), best_move, score, raw_eval, self.signed(depth, owed_last), BOUND_LOWER, former_pv, ply);
+            }
             self.once_more(s, door, cutoffs_below);
-            return self.search(pos, alpha_before, beta, asked + 1, ply, cut_node);
+            let score = self.search(pos, alpha_before, beta, asked + 1, ply, cut_node);
+            self.stack[s].again = true;
+            return score;
+        }
+
+        if f_dr_surprise() != 0 && paid && !testing && !root {
+            self.stack[s].again = true;
         }
 
         // Moves were left out for not beating the draw at hand, so that is all

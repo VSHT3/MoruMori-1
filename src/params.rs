@@ -521,9 +521,11 @@ params! {
     broken_from = 5, 2, 16;
     // A node that answers against its expectation (no move cut where a cut was expected, or
     // one did where none was) is searched once more, a ply deeper, before it is believed.
-    // A ply more turned 15 and 11% of such answers at 8 to 10 plies and 14 and 12% at 11 to 14, but 3%
-    // of the expected ones: 0.67 and 0.69 turned for 1,000 nodes against 0.28, deeper 0.25 against 0.14.
-    // (Not where the move before looks again by itself. 100,000 nodes a move, tables carried.)
+    // Not where the reply it rests on was itself asked twice, there or further down: asked all
+    // the same, such answers turned in 1% (cuts) and 4% (no cut) at 8 to 10 plies.
+    // As it plays, with tables carried, a ply more turns 12% of the missing cuts and 8 to 10% of the
+    // unexpected ones at 8 to 10 plies, 10 to 11 and 14 to 17% at 11 to 14: 0.7 to 0.8 and 0.2 to 0.4
+    // turned for 1,000 nodes (100,000 and 400,000 nodes a move), for 12% of all nodes.
     // (No like idea known to us.)
     f_dr_surprise = 0, 0, 1;
     surprise_from = 8, 2, 16;

@@ -85,7 +85,8 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | A second result in the hash table, skipped evaluations, a small network beside the large one | `exp/long-think-beside` -4.3 +/- 7.2, though deeper; `exp/skip-eval` -8.2 +/- 7.5, with the price of speed on v4 -3.0 +/- 7.6; small network reckoned at -7 (-14 to -1) | For the small network the one gate named in its record |
 | `exp/square-holders`, additive tactical heads, threat rows 384 wide, `exp/correction-net` | What they gain at equal nodes is less than their speed costs | A much cheaper form |
 | 32-byte hash clusters (`tt/cluster`) | -2.7 +/- 5.5; even a crowded table loses at most 3.5% of the nodes to entries pushed out | A store of our own that costs no speed: the first form lost -6.7 +/- 5.7, the second reads -2.5 +/- 5.9 (Hash 8, 10+0.1) |
-| Warm-up over 2% of the steps, `--min-ply 16`, loss power, `explore 20` | Level, or no more than two seeds differ | Nothing. A climb of the rate over the first tenth or fifth is open: "Five gentler beginnings of a training" |
+| Warm-up over 2% of the steps, `--min-ply 16`, loss power, `explore 20` | Level, or no more than two seeds differ | Nothing |
+| A climb of the rate over the first fifth or tenth, as the runs are now | inputs at 1e-3: +0.17% error over two seeds. It had won 0.98% at 2e-3, a rate we have left ("Five gentler beginnings of a training") | A run whose inputs learn at 2e-3 or more |
 | Endgame tables of our own | Under +1 Elo, counted | Games won by endings, see the record |
 | `tune/v3-step`, `tune/v3-half`, `test/sing-first`, `test/sing-clean`, `test/sing-long`, `test/sib-gap`, `search/cuckoo`, `search/cuckoo-qs`, `f_capt_fut`, `f_rfp_ttpv`, `f_qs_exact`, `f_nmp_cut` | Their search or their constants are gone, and none was shown above zero on a clock | The same question to the new search |
 
@@ -517,7 +518,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Copies laid together on the way, and the best products of two networks (offline, 2026-12-26) |  | rejected |
 | Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) |  | rejected |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) |  | open |
-| Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27) |  | open |
+| Five gentler beginnings of a training, and what a control has to be (`--warmup`, 2026-12-27) |  | rejected |
 | Where the error lies that all our networks share (2026-12-26) |  | measured |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) |  | measured |
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
@@ -9762,7 +9763,7 @@ Recipe, loss, schedule.
   | plain | 0 | 0 | 22% |
   | `sp2a`: two halves to the end | +0.68 +/- 0.40% | **+2.7 +/- 1.1%** | 27% |
   | `sj16`: joined into one ordinary network half way, seed 1 | **-0.87 +/- 0.42%** | -0.5 +/- 1.2% | 23% |
-  | `sj16b`: the same, seed 2 | **-1.27 +/- 0.43%** | -1.4% | |
+  | `sj16b`: the same, seed 2 | **-1.27 +/- 0.43%** | -1.4 +/- 1.3% | 23% |
 
 - **Never joined: dead.** The halves do stand as far apart as strangers and their mean takes 4.2% off,
   but each half alone errs 7.2% more than the whole width. A quarter more blocks have to be multiplied.
@@ -9806,14 +9807,25 @@ Recipe, loss, schedule.
 - **At double length the climb holds** (146,484 steps, seed 1, against a plain training of that length; the line was
   0.5%): over the first fifth, 29,297 steps, -1.39%, ruler +8.0; over 14,648 steps, a tenth, -1.54%, +8.7. Share or
   number of steps cannot be told apart.
-- **The gains do not add:** the climb and the small first weights together read -1.39%, where the better one alone read
-  -1.19%; 0.5% more was asked for. One effect, and the climb is its cheapest form.
-- Doubt: a climb also lowers the sum of the rate by a fifth. Inputs at half the peak rate had won 1.4% in one look and
-  a quarter of that in long runs. It may be the same gain, and the full runs stand at that rate already; these did not.
-- Verdict: open. The climb goes into the next full run (`pp1024g8j`), over 178,000 steps, a tenth of its base; the others are not pursued.
-  No games.
-- Limits: runs of a fortieth and a twentieth of the full length; `f033`, `f015`, `cp300`, `qs1` and all of the
-  double length have one seed.
+- **The climb and the small first weights are one effect:** together -1.39%, where the better one alone read
+  -1.19%; 0.5% more was asked for. With the two halves of the record before this one on top: -2.07%, ruler
+  +13.8 +/- 3.4 (`wfs`, one seed, against the weak throw of seed 1).
+- **At the rate of the full runs the climb is worth nothing.** All of the above had inputs at 2e-3. At 1e-3 (the layers
+  behind at 1.6e-3 as before), 73,242 steps, each against the plain training of its seed:
+
+  | Network | Seed 1 | Seed 2 | Together | Ruler, together |
+  |---|---|---|---|---|
+  | climb over the first fifth, against plain, both at 1e-3 | +0.08% | +0.25% | **+0.17%** | +2.3 |
+  | plain at 1e-3 against plain at 2e-3 | -1.00% | -0.39% | -0.70% | +5.7 |
+
+  The likeliest reading: the gentler start repaired a rate that was too high, and half the rate had
+  repaired most of it already. Two readers of game rows disagree on the second line (exam rows -0.18, the
+  other -1.21%), so its size is uncertain.
+- Verdict: rejected for our runs, the climb and with it the small first weights; the others are not pursued. No games.
+  The base of `pp1024g8j` was started with a climb over 178,000 steps before this was read. It has another seed than
+  `pp1024g8i`, so it is no test of the climb.
+- Limits: runs of a fortieth and a twentieth of the full length; `f033`, `f015`, `cp300`, `qs1`, the sums and all of the
+  double length have one seed. At 1e-3 only the climb was tried, not the small first weights or the quiet label.
 
 ### Where the error lies that all our networks share (2026-12-26)
 

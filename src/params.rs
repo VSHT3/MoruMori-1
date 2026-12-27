@@ -540,6 +540,11 @@ params! {
     near_from = 5, 3, 16;
     near_lead = 10, 0, 100;
     near_look = 60, 20, 100;
+    // Which threads follow the three rules above. A second look costs the thread that
+    // takes it depth; what a helper finds by it reaches the first thread through the hash
+    // table for nothing, and there at the whole depth, so that it answers.
+    // 0: every thread. 1: the helpers. 2: every second helper (1, 3, ...). 3: the first thread.
+    f_dr_who = 0, 0, 3;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

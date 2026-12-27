@@ -2004,6 +2004,18 @@ impl Worker {
         true
     }
 
+    /// Whether this thread takes a second look where a node did not answer as
+    /// expected (`f_dr_who`).
+    #[inline(always)]
+    fn careful(&self) -> bool {
+        match f_dr_who() {
+            0 => true,
+            1 => self.id != 0,
+            2 => self.id % 2 == 1,
+            _ => self.id == 0,
+        }
+    }
+
     /// The node at `ply`, expected to be cut, where only a move may cut it.
     /// The node's own counters are left as they were.
     fn by_a_move(&mut self, pos: &Position, beta: i32, depth: i32, ply: usize) -> i32 {
@@ -2130,7 +2142,8 @@ impl Worker {
         // ----- What the hash table knows -----
         let excluded = self.stack[s].excluded;
         let must_move = self.stack[s].must_move;
-        let whole = f_dr_broken() + f_dr_surprise() != 0 && std::mem::take(&mut self.stack[s].whole);
+        let careful = self.careful();
+        let whole = careful && f_dr_broken() + f_dr_surprise() != 0 && std::mem::take(&mut self.stack[s].whole);
         let mut promised = false;
         let partial = root && !self.barred.is_empty();
         let testing = partial || !excluded.is_none();
@@ -2356,7 +2369,7 @@ impl Worker {
                     // (With little lead the pass is wrong more often: the same
                     // look, not so deep.)
                     let squeeze = f_null_check() != 0 && Self::squeezed(pos);
-                    let near = f_dr_near() != 0 && depth >= near_from() && static_eval < beta + near_lead();
+                    let near = careful && f_dr_near() != 0 && depth >= near_from() && static_eval < beta + near_lead();
                     if squeeze || near {
                         let look = (depth * if squeeze { nmp_look() } else { near_look() } / 100).max(1);
                         let real = self.by_a_move(pos, beta, look, ply);
@@ -2956,7 +2969,7 @@ impl Worker {
 
         // No move kept the promise that had cost the node its depth. (Before
         // anything is learned or told: the second search does that.)
-        if f_dr_broken() != 0 && promised && best_score <= alpha_before && asked >= broken_from() && !pv_node && !testing && !root {
+        if careful && f_dr_broken() != 0 && promised && best_score <= alpha_before && asked >= broken_from() && !pv_node && !testing && !root {
             self.once_more(s, door, cutoffs_below);
             let score = self.search(pos, alpha_before, beta, asked, ply, cut_node);
             self.stack[s].again = true;
@@ -2967,7 +2980,8 @@ impl Worker {
         // the same surprise, some plies on, has been paid for. And not without end
         // along a line.)
         let paid = if best_score >= beta { self.stack[s + 1].again } else { first_again };
-        if f_dr_surprise() != 0
+        if careful
+            && f_dr_surprise() != 0
             && asked >= surprise_from()
             && !promised
             && !whole

@@ -5,9 +5,8 @@
 ![Language](https://img.shields.io/badge/written%20in-Rust-orange)
 ![Protocol](https://img.shields.io/badge/speaks-UCI-green)
 
-MoruMori is a chess engine written from scratch in Rust by two friends from
-Slovakia, Damián and Alexander. We started it on 14 December 2026 from an empty
-folder.
+MoruMori is a chess engine written from scratch in Rust by Alexander and Damián,
+two friends from Slovakia. We started it on 14 December 2026.
 
 AI coding assistants write most of the code and run most of the experiments. We
 set the goals and the rules, provide the computers and decide what gets released.

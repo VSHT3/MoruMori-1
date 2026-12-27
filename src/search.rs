@@ -726,6 +726,8 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node:
     /// one is all it gets.
     check_spent: bool,
+    /// Where the search went over into quiescence, while that runs (`f_six`).
+    entered: usize,
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
@@ -1488,6 +1490,7 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            entered: usize::MAX,
             borrowed: 0,
             lot: LeafLot::default(),
             own_size: false,
@@ -1850,7 +1853,9 @@ impl Worker {
         if !near || pos.in_check() || std::mem::replace(asked, true) {
             return None;
         }
-        if self.check_spent || self.stack[ply + SS - 1].mv.is_noisy() {
+        // (`f_six`: also where a capture of the search led into quiescence.)
+        let after_quiet = !self.stack[ply + SS - 1].mv.is_noisy() || f_six() != 0 && ply == self.entered;
+        if self.check_spent || !after_quiet {
             return None;
         }
         self.quiet_check(pos, ply)
@@ -2242,7 +2247,13 @@ impl Worker {
         }
         let asked = depth;
         if depth <= 0 {
-            return self.qsearch(pos, alpha, beta, ply);
+            if f_six() == 0 {
+                return self.qsearch(pos, alpha, beta, ply);
+            }
+            self.entered = ply;
+            let score = self.qsearch(pos, alpha, beta, ply);
+            self.entered = usize::MAX;
+            return score;
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -2741,6 +2752,10 @@ impl Worker {
         // Nodes each of the `quiets` took, and the move that cut.
         let mut costs = [const { MaybeUninit::<u64>::uninit() }; 64];
         let mut cut_cost = 0;
+        // The depth at which each of the `quiets` was looked at last, and how far above beta
+        // the evaluation after the move that cut lies (`f_six`).
+        let mut looks = [const { MaybeUninit::<i32>::uninit() }; 64];
+        let mut foretold = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
@@ -2754,6 +2769,14 @@ impl Worker {
         // (Quanticade and Reckless have this idea too.)
         let few = few * lmp_few() / 128;
         let few = few * (128 + lmp_trend() * slope / 128) / 128;
+        let vain = f_six() != 0
+            && depth <= 3
+            && !cut_node
+            && !pv_node
+            && !in_check
+            && previous.number == 1
+            && alpha - static_eval >= 40;
+        let few = if vain { (few / 2).max(1) } else { few };
         // Up to three plies from the leaves the count does not leave out a quiet of good
         // history where the evaluation is above alpha, the table has no move and
         // nothing cheaper attacks a piece of ours. By our counts such a look gives 8.0 +/- 0.7
@@ -2849,7 +2872,9 @@ impl Worker {
                         own -= eff_road();
                     }
                 } else if ply >= 8 && pos.halfmove as usize >= ply {
-                    own += eff_idle();
+                    // With few men such lines are ten times as common, and a king or a
+                    // rook on its way needs the depth.
+                    own += if f_six() != 0 { eff_idle() * (4 - (4 - men(pos)).clamp(0, 4)) / 4 } else { eff_idle() };
                 }
                 // Part of our plan, the last main line.
                 if self.plan[pos.stm][mv.from()] >> mv.to() & 1 != 0 {
@@ -2968,6 +2993,7 @@ impl Worker {
                 self.stack[s].extended += 1;
             }
             let mut score = 0;
+            let mut looked = new_depth;
 
             // ----- How deep is the first look? -----
             let spared = own + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -3060,6 +3086,11 @@ impl Worker {
                         spared += if self.hist.new_here(pos.pawn_hash, i) { new_more() } else { -new_less() };
                     }
                 }
+                // Where a cut is expected everything is spared two plies: too
+                // much for a capture that loses nothing.
+                if f_six() != 0 && cut_node && !quiet && !in_check && pos.see_ge(mv, 0) {
+                    spared -= PLY;
+                }
                 let two = self.stack[s - 2];
                 // The second quiet step of a plan whose first step was a late
                 // move too, and the evaluation rises: two reductions in a
@@ -3108,6 +3139,7 @@ impl Worker {
                     d = plies(exact).max(1);
                     self.stack[s + 1].carried = (exact - d * PLY).max(-PLY / 2);
                 }
+                looked = d;
                 self.stack[s].spared = new_depth * PLY - judged;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -3125,6 +3157,7 @@ impl Worker {
                         new_depth -= (score < best_score + again_shallower() || expected) as i32;
                     }
                     if d < new_depth {
+                        looked = new_depth;
                         self.hand_on(ply, rest);
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                     }
@@ -3144,11 +3177,13 @@ impl Worker {
                         d = plies(d * PLY - less).max(d.min(1));
                     }
                 }
+                looked = d;
                 self.hand_on(ply, rest);
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 // Quiescence alone says that this quiet beats alpha, and by
                 // little: there it errs most, as it sees no quiet answer.
                 if d <= 0 && quiet && score > alpha && score <= alpha + again_leaf() && !self.stopped {
+                    looked = 1;
                     score = -self.search(&next, -alpha - 1, -alpha, 1, ply + 1, !cut_node);
                 }
             }
@@ -3192,6 +3227,10 @@ impl Worker {
                             self.stack[s].refuted_at = seen as i32;
                         }
                         cut_cost = self.nodes - nodes_before;
+                        if f_six() != 0 && quiet && !next.in_check() {
+                            let known = self.probe(&next, ply + 1).filter(|e| e.eval != NO_SCORE);
+                            foretold = known.map_or(0, |e| -e.eval - beta);
+                        }
                         break;
                     }
                 }
@@ -3222,6 +3261,9 @@ impl Worker {
                 }
                 if quiet && n_quiets < quiets.len() {
                     quiets[n_quiets].write(mv);
+                    if f_six() != 0 {
+                        looks[n_quiets].write(looked);
+                    }
                     costs[n_quiets].write(self.nodes - nodes_before);
                     n_quiets += 1;
                 } else if !quiet && n_noisies < noisies.len() {
@@ -3332,9 +3374,26 @@ impl Worker {
             let lesson = |mult, sub, max| lesson(depth + unforeseen as i32 * hist_surprise(), mult, sub, max);
             if !best_move.is_noisy() {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
+                // What the evaluation after the move said already, the tables need not
+                // hold; what it denied, they alone can say.
+                let bonus = match foretold {
+                    _ if f_six() == 0 => bonus,
+                    ..0 => bonus * 3 / 2,
+                    26.. => bonus * 3 / 4,
+                    _ => bonus,
+                };
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, at, bonus);
                 for (i, &q) in quiets.iter().enumerate() {
+                    // Blamed for the look it had, not for the depth of the node; a
+                    // quarter more in all, so that the sum of blame stays.
+                    let malus = if f_six() != 0 {
+                        // SAFETY: written together with the quiet itself.
+                        let depth = (unsafe { looks[i].assume_init() } + 1).clamp(1, depth.max(1));
+                        self::lesson(depth + unforeseen as i32 * hist_surprise(), malus_mult(), malus_sub(), malus_max()) * 5 / 4
+                    } else {
+                        malus
+                    };
                     // Order is to save nodes: what took more of them than the
                     // move that cut is blamed more.
                     let share = if costs[i] > cut_cost { malus_dear() } else { malus_cheap() };

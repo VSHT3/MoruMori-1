@@ -474,6 +474,29 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+
+    // ----- The match of twelve (28 December 2026), all off -----
+    // Six small rules as one question. The first five stood above zero in every night that played them,
+    // together at about +2.3 +/- 1.8 Elo, for 0.65% of the speed; the sixth read +2.4 +/- 2.0
+    // alone, for 0.13%.
+    // - A quiet that cuts though the evaluation after it lies below beta (one in four) earns half as
+    //   much history again, one after which it lies more than 25 above (one in two) a quarter
+    //   less, so that the sum of the lessons stays. (Like idea: Quanticade, Stormphrax, PlentyChess.)
+    // - A quiet that failed before the one that cut is blamed for the depth of the look it had, not
+    //   for that of the node (2.0 against 3.7 plies on average), a quarter more in all, so that the
+    //   sum of blame stays. (Like idea: Clover, PlentyChess, Obsidian.)
+    // - Quiescence tries its quiet check also where a capture of the search led into it, not only
+    //   after quiet moves. (Like idea: older Stockfish, Obsidian, Berserk.)
+    // - Where a cut is expected all moves are spared two plies: one less for a capture that loses
+    //   nothing. Reduced, they are wrong 6 and 4.6 times as often a node as others at depth 4 to
+    //   7 and from 8 on. (Like idea: RubiChess, Berserk, Incipit, Caissa, Hobbes.)
+    // - Half as many quiets, up to three plies from the leaves, against the first move of a node,
+    //   where no cut is expected and the evaluation lies 40 or more below alpha: one such node
+    //   in 80 finds a quiet that cuts. (Like idea: Quanticade.)
+    // - Idle lines keep the depth of their late piece moves (`eff_idle`) with sixteen men or fewer;
+    //   from twenty on nothing changes. With few men it strikes 5.8% of the late quiet moves,
+    //   with more than 25 men 0.6%.
+    f_six = 0, 0, 1;
     // A late move gets half a ply less for its first look if one reply has refuted two moves before
     // it and is still possible after it, and half a ply more if two replies were
     // needed or it makes that one impossible.

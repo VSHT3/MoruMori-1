@@ -49,6 +49,38 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ## Versions
 
+### 0.3.4 (a draft, not released)
+
+What the next version has so far, and what still waits for its numbers. Nothing here is out
+yet, and it has not played 0.3.3. The networks are those of 0.3.3.
+
+**In so far,** two steps that leave every move as it was (bench 1276886):
+
+- What the scores of all quiet moves share is read once and no longer for each move, with AVX2
+  (Damián's side): 0.54 +/- 0.24% less time for a position in a build with a profile, as the
+  files are released, and 0.35 +/- 0.28% in a plain one (EPYC 7763).
+- The Linux file for PCs stands at a fixed address in memory, so that its code names its
+  tables directly (Alexander's side). With a profile: 1.20 +/- 0.18% less time for a position
+  on an EPYC 7763 with AVX2, 0.79 +/- 0.08% on a Xeon 8488C with AVX-512 and 0.47 +/- 0.25% on
+  the slow cores of a 13900K. The files for Windows, for Android and for ARM Linux are built
+  as before.
+
+**Waiting for its numbers:**
+
+- Large pages on Windows, for users who already hold the right to lock pages in memory. One
+  reading on one machine: 9.1 +/- 2.4% more speed with one thread and Hash 256. Nearly
+  nobody has that right, so it goes in only if nothing changes without it: 0 +/- 0.5% on
+  the clock.
+- A search that begins a few depths below where the last one of the game ended. It read
+  +16.7 +/- 2.5 Elo at 10+0.1 on the node clock, before it had a guard. Its match at 60+0.6
+  on the real clock is playing; it goes in if that lies above zero with an LLR above zero.
+- A second network for half of the threads: +9.4 +/- 3.1 Elo with four threads at 10+0.1,
+  +4.3 +/- 6.1 at 60+0.6 (2,000 games). One more match decides. This version does not wait
+  for it.
+
+**Not taken:** networks that knew the castling rights from their first step: +1.2 +/- 6.4 at
+60+0.6 over those of 0.3.3 (2,000 games), level.
+
 ### 0.3.3 (2026-12-27)
 
 Three networks instead of two: one for boards with 22 men and more, and for emptier

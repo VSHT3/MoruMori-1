@@ -704,7 +704,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) |  | adopted |
 | The same marks written without a check of the bounds |  | rejected |
 | What a profile is worth to 0.3.2 and to 0.3.3 |  | measured |
-| Exact steps timed again with a profile (`speed/quiet-scoring`, `speed/set-a`) | `speed/told-near`, `f_h3_out` | inconclusive |
+| Exact steps timed again with a profile (`speed/quiet-scoring`, `speed/set-a`) | `speed/told-near`, `f_h3_out` | adopted |
 | What a network's width costs, 640 to 1,280 |  | measured |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
@@ -14128,7 +14128,7 @@ node count unchanged unless noted.
 | Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) | the same tree; CPU time -0.82 +/- 0.21% on EPYC 7763 | adopted |
 | The same marks written without a check of the bounds | the same tree; -0.28 +/- 0.38% beyond the tiles | not taken |
 | What a profile is worth to 0.3.2 and to 0.3.3 | time a node -6.3 +/- 0.3% and -7.7 +/- 0.3%; 0.3.3 over 0.3.2 +8.9% plain, +7.3% with it | a measurement |
-| Exact steps timed again with a profile (`speed/quiet-scoring`, `speed/set-a`) | quiet scoring -0.54 +/- 0.24%; the picker's short way -0.81% plain, +0.84% with a profile | the scoring is for 0.3.4, not adopted: the others |
+| Exact steps timed again with a profile (`speed/quiet-scoring`, `speed/set-a`) | quiet scoring -0.54 +/- 0.24%; the picker's short way -0.81% plain, +0.84% with a profile | the scoring and the static flag adopted for 0.3.4, the others not |
 | What a network's width costs, 640 to 1,280 | speed against 1,024 wide on EPYC 7763: 640 +11%, 768 +5%, 896 +4.5%, 1,280 -6% | a measurement |
 | NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
@@ -14468,8 +14468,8 @@ node count unchanged unless noted.
   addresses without a fixed place, from one register for all tables, would serve Windows.
 - Read later on an EPYC 7763 with a profile (AVX2, by the other side): the flag -1.20 +/- 0.18%, the two small steps
   together -0.15 +/- 0.17%, less than they are worth as code; the smaller tiles -0.71 +/- 0.20%.
-- Verdict: adopted for the version after 0.3.3: the flag, for the Linux file alone. The two small steps stay out.
-- Code: `f916be0`, `8f91ee2`, and the commit of this record.
+- Verdict: adopted for 0.3.4: the flag, for the Linux file alone. The two small steps stay out.
+- Code: `f916be0`, `8f91ee2`, and `d3e9ea2` with the flag.
 
 ### The same search tree once more, after 42 new rules (`speed/four`)
 
@@ -14770,8 +14770,8 @@ node count unchanged unless noted.
 - Learned: a gain in a plain build is not one in the file we release. The profile
   already gives the picker's common answers the short way, and doing it by hand
   then costs. Time exact steps in both kinds of build.
-- Verdict: the scoring and the static flag are for 0.3.4; the first layer and the
-  picker are not adopted.
+- Verdict: adopted for 0.3.4: the scoring and the static flag. The first layer, the
+  picker and the two small steps are left out.
 - Code: the scoring on `speed/quiet-scoring`; all three on `speed/set-a` `b4b4c89`.
 
 ### What a network's width costs, 640 to 1,280

@@ -52,6 +52,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 |---|---|---|
 | Reverse futility whose margin hardly grows with depth | `f_rfp_fit` -116.0 +/- 14.6 (25,000 nodes); `exp/v4-own-A` -76.5 +/- 5.5 (10+0.1, 4,000 games). A margin on the hash score was withdrawn before games † | A form with no more mistakes per visited node than today's rule at every depth the games reach. Such a count now exists; it fits this loss, but was made after it and has not been tried on a rule that won |
 | Rules for late moves fitted to sampled decisions | `f_lmr_table` -24.9 +/- 13.1 (10+0.1), quiet gate -0.9 +/- 3.8 (3+0.03), `f_look` -3.2 +/- 5.8 (10+0.1), one depth for every second look -9.2 +/- 6.1 (10+0.1, stopped early), a small network that prices every late move -15.8 +/- 18.2 (100,000 nodes, stopped early) | Labels that measure the effect on the root, or constants tuned by games on a clock |
+| A second look at a late quiet whose short look failed, ten plies and more from the leaves, picked by a gate | The best gate from 125 facts finds 0.58 [0.52, 0.64] wrong verdicts for 1,000 nodes at a quarter kept, line 1.0; the root shows no gain, but could not have seen one under 70 Elo | A gate of few facts above 1.0 on games it was not chosen on |
 | Single repairs of quiescence | Losing captures in check -8.1 +/- 8.1, move count -3.4 +/- 5.9, an exchange limit of -50 instead of 0 +0.3 +/- 5.5, a quiet hash move first -2.4 +/- 4.9 (10+0.1) and -0.04 +/- 2.4 (first night's factorial), one quiet evasion instead of two +1.09 +/- 2.4 there | A group of changes, judged inside a whole search. One repair is left: `f_qs_recapture`, see "Worth finishing, with prices" |
 | More or slower tables for the order of quiet moves | Counted: the best weights save 0.08 +/- 0.05 of 1.79 bad moves tried before the first good one | A new use. For reductions and pruning, separate weights per table save nothing either ("What the histories are taught"); only the size and the slope in depth looked wrong there |
 | Foretelling the evaluation after a quiet move, or dropping late quiets by it | With the true evaluation, free of charge, four uses together -34.2 +/- 8.8 at 400,000 nodes a move; a trained forecast finds a quarter of what it adds; dropping by an evaluation that is known already takes 0.83 of the nodes and as many instructions ("A forecast of the evaluation after every quiet move") | A clear win of the looks added alone, nothing dropped ("free-asks", not yet played) |
@@ -332,6 +333,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 |  | rejected |
 | What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27 |  | measured |
 | A ply less for the moves behind a raise on the main line (offline, 2026-12-27) |  | rejected |
+| Which failed late looks deserve a second one, ten plies and more from the leaves (2026-12-27) | `exp/deep-look-count` | rejected |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
@@ -936,6 +938,7 @@ marked *uncertain*.
 | Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 | the first is wrong in 0.26 and 0.20% of its cuts, in its worst corners up to 1.4%, never enough for the nodes; the second finds twice as much as other late looks and makes the tree 8% [1, 16] larger | rejected before games |
 | What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27 | four faults, none of which crashes: the count of cutoffs below, what rounding left, the same surprise asked at every ancestor, the first answer forgotten | a diagnosis; all four are mended |
 | A ply less for the moves behind a raise on the main line (offline, 2026-12-27) | keeps 72% [69, 74] of the later moves today's search ends with, at most 83% [81, 85] of the really better ones; another count had said 91% [87, 94]. Loses 0.18 cp a case, saves 42% of the nodes there | rejected, no games |
+| Which failed late looks deserve a second one, ten plies and more from the leaves (2026-12-27) | the best gate from 125 facts finds 0.58 [0.52, 0.64] wrong verdicts for 1,000 nodes at a quarter kept, on games it had not seen, line 1.0; the root shows no gain, but could not have seen one under 70 Elo | rejected, no game played |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -950,8 +953,8 @@ marked *uncertain*.
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | wrong verdicts on 73 squeezes of our own 298 of 1,314, with today's check 640; +0.6 [-7.0, +8.2] against it at 15,000 nodes a move (300 pairs) | open: waits for its match at 60+0.6, bounds -10 to 0 |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
-| What a search takes over from the one before it: marks of former main lines only from this search (`f_c6_marks`), the game's moves before the root, the last search's move and score first (2026-12-27) | marks: nodes to a depth x0.91 [0.87, 0.94] at 1,000,000 a move, answers level (+0.05 +/- 0.08% of winning chance); the others save nothing there | marks open, no game played; the others rejected by their counts |
 | What each part that a search takes over is worth, part by part (2026-12-27) | everything emptied costs the score as much as 1.19 [1.02, 1.40] halvings of the nodes, the table alone 0.30, all move histories 0.20, corrections 0.09 (not sure); no part does harm | no rule |
+| What a search takes over from the one before it: marks of former main lines only from this search (`f_c6_marks`), the game's moves before the root, the last search's move and score first (2026-12-27) | marks: nodes to a depth x0.91 [0.87, 0.94] at 1,000,000 a move, answers level (+0.05 +/- 0.08% of winning chance); the others save nothing there | marks open, no game played; the others rejected by their counts |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 
@@ -5689,6 +5692,38 @@ in 0.3.3 are rejected.
   other games, not a result.
 - Verdict: rejected, by counts and without a match. No rule was written.
 - Code: none in the engine.
+
+### Which failed late looks deserve a second one, ten plies and more from the leaves (2026-12-27)
+
+- Date: 2026-12-27. Damián's agent. Base 5157459.
+- What and why: a late quiet gets a short look first. Where that fails, the move is dropped unasked. Far from the leaves a full look at all of them finds about 0.1 wrong verdicts for 1,000 nodes, too few to pay.
+  Yet such moves are the largest single cause of our wrong moves that we have found ("Our own wrong moves followed down to the node where the right line was lost").
+  Is there a gate, from facts the search has at hand when the short look has failed, that finds at least 1.0 and keeps at least a fifth of the wrong ones? Line and forecast were written before the first count.
+- Measured: 100,000 nodes a move, hash 16 MB, tables carried from move to move, positions of our own games (0.3.1 against 0.3.0). At failed looks drawn by lot the process was copied; the copy searched the move
+  in full, the search itself went on untouched (bench 1276886). A verdict counts as wrong if the full look beats alpha and the node, as it was really searched, did not. NET is findings that a search four plies
+  deeper confirms, less those that it does not. Gates were learned on 260 games, one was fixed in writing, and 200 other games were read once. Margins 95%, by games.
+- Result:
+
+  | Ten plies and more | Wrong verdicts found for 1,000 nodes | Kept | NET for 1,000 |
+  |---|---|---|---|
+  | every failed look in full, 200 games | 0.091 [0.086, 0.097] | all | 0.016 [0.013, 0.019] |
+  | the best gate, trees on 125 facts, games it was learned on (crossed) | 0.579 [0.528, 0.633] | 20% | 0.147 [0.110, 0.184] |
+  | the same gate, 200 other games, read once | **0.577 [0.520, 0.638]** | 23% [21, 25] | 0.126 [0.083, 0.170] |
+  | a gate that knows the answer (60 games) | 2.22 [2.05, 2.39] | all | 0.56 [0.42, 0.71] |
+
+  One failed look in about 500 hides a wrong verdict; the gate hits once in 31. Learned on 121 games it had 0.578, so more games do not help it. A rule of three conditions reached 0.30.
+- **The root shows no gain, but it is a coarse instrument.** Where a turned answer was used and the search went on to its end (7,324 cases, one answer in each), another move was played in 10% [9, 11], against
+  2.2% [1.9, 2.7] after a look that found nothing. By a judge of eight times the nodes the new move was better 223 times and worse 232 times (from a difference of more than 8 centipawns): -0.5 [-1.1, 0.0] thousandths
+  of a game a case, control -0.1 [-0.3, 0.1]; -0.4 [-1.0, 0.3] where the deeper search had confirmed the finding. Turned less control is -0.41 +/- 0.56. With 16.6 turned looks a search and 40 moves a game, simply
+  added up, that excludes a gain above about 70 Elo and nothing smaller. The verdict rests on the yield, not on this.
+- Looked out for: the second look inherits the first one's count of cutoffs below; with the count put back 0.0930 against 0.0938. Findings counted once and only the outermost: 0.081.
+- What it cannot say: 8 and 9 plies were not asked by a gate. At 1,600,000 nodes only the gate that knows the answer was counted, 8 games: 1.25 [0.68, 2.13], no better than here. The judge is our own search and
+  leans to the first move, in the control too. At the root each answer was put in alone, not many in one search.
+  Both judges shared tables with the search they judged (the one four plies deeper with the running search, not with the look it judged), which can lean towards the answer already given; judges from an empty table
+  were not used here.
+- Verdict: rejected, no game played.
+- Code: `exp/deep-look-count` (a counter, no rule).
+- What would reopen it: a gate of few facts above 1.0 on games it was not chosen on.
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

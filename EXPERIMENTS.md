@@ -561,6 +561,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The labeller on one row in eight of every game, and on what a labeller says 16 plies later |  | rejected |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) |  | open |
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games |  | measured |
+| Dead draws that our label calls a win: bishops of the wrong shade with rook pawns, two knights, against the |  | adopted |
 | The search that checks an opening, used again for the game's first move |  | rejected |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against |  | rejected |
 | More nodes, more rows, results or exact tables for the endings (`datagen ... spend`) |  | rejected |
@@ -11031,6 +11032,7 @@ volume.
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games | the search has 21 to 32 men in 55% of its evaluations by clock time, the rows in 38%; variety, labels and v030b itself sound | a diagnosis |
 | Side positions by the men on the board, games won at 600 (`datagen ... sibmen 250 600 1000 win 600`, generation v030c) | rows with 21 to 32 men 38% -> 52%, labels level, rows a CPU second 0.99 (x86) and 0.95 (ARM) of v030b's; the mixture in training +6.8 +/- 5.1 and -6.4 +/- 11.0 in two seeds | the generator since 2026-12-24; its worth in Elo is open |
 | A first look before the search of a side position (`datagen ... siblook N`), an eighth of the nodes | 12.0 +/- 0.6% more rows for the same nodes, 13.9 +/- 1.4% for the same CPU time (ARM); label error on side rows +5 +/- 10%; men, scores and spread level, 1.8 points more of them three plies away | open: no net trained on them |
+| Dead draws that our label calls a win: bishops of the wrong shade with rook pawns, two knights, against the bare king (2026-12-27) | 1,638 of 1,639 such games of v031d to v035d drawn, labels +99 and +32 in the median; the only such kinds among 646 exact sets of pieces and 437 wide cells (DataInventor); 0.24% of the rows | adopted: the generator writes 0, the trainer reads 0 in older files and leaves out the form with blocked pawns; reckoned under 0.1 Elo, no match |
 | Games that begin at a leaf of our own search (`datagen ... leafstart N`, `data/leaf-start`) | one in 7 costs nothing (1.00 of the records for the same CPU time); men of the starts spread as real games ask; 357,000 results a day of positions nobody chose | open |
 | The search that checks an opening, used again for the game's first move | would save 1 of 109 searches of a game without side positions; the second search, with the table filled, gives another score in 98% of 163 games and another move in 13%, so nearly every game would change | not worth it, not built |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against `hl-midA`, two seeds, 2026-12-24) | -12.2 +/- 7.4 and -12.3 +/- 7.3 (25,000 nodes, 4,000 games each), at equal rows, small form | rejected |

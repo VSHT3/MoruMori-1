@@ -66,6 +66,9 @@ def whole(paths, args):
             trusted = quiet & ~explored & (np.abs(score.astype(np.int32)) <= args.max_score)
             k = train.fit_scale(score[trusted], (data[trusted, 26] & 3) / 2)
             score = np.clip(np.rint(score * (args.normalise / k)), -32767, 32767).astype("<i2")
+        dead = train.dead_kinds(data)
+        score = np.where(np.isin(dead, (1, 2)), 0, score).astype("<i2")
+        quiet &= dead != 3
         ahead = None
         ply = data[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32) if args.lookahead or args.min_ply else None
         if args.lookahead:
@@ -147,6 +150,40 @@ def check_leaf_starts(tmp, rng):
     print(f"games that began at a leaf: {len(rows):,} records, each game by itself")
 
 
+def board(men, stm=0, score=0, result=1, ply=0):
+    """A record of `men`, a letter and a square each ("Ke1 ph7")."""
+    r = np.zeros(RECORD, dtype=np.uint8)
+    on = sorted((ord(m[1]) - 97 + 8 * (int(m[2]) - 1), "PNBRQKpnbrqk".index(m[0])) for m in men.split())
+    r[:8] = np.array([sum(1 << sq for sq, _ in on)], dtype="<u8").view(np.uint8)
+    for i, (sq, code) in enumerate(on):
+        r[8 + i // 2] |= code << 4 * (i & 1)
+        if code in (5, 11):
+            r[28 + code // 11] = sq
+    r[24:26] = np.array([score], dtype="<i2").view(np.uint8)
+    r[26:28] = result, stm
+    r[30:32] = np.array([ply], dtype="<u2").view(np.uint8)
+    return r
+
+
+def check_dead_draws(tmp):
+    """Boards that the search takes for a lead and nobody can win are learned as 0, also with a fitted size; blocked ones not at all."""
+    men = ["Kb5 Pa6 Bd2 ka8", "Kb5 Pa6 Be2 ka8", "Kg5 Ph4 Ph5 Be2 kg7", "Kg5 Ph4 Ph5 Be2 kf7", "Ka1 kb3 pa4 be6",
+           "Ke1 Nc1 Ng1 ke5", "Kg5 Ph5 Be2 kh8 ph7", "Kg5 Ph5 Be2 kh8 pg7", "Ke1 Pe2 ke8"]
+    kinds = [1, 0, 1, 0, 1, 2, 3, 4, 0]
+    rows = np.stack([board(m, score=120, ply=i) for i, m in enumerate(men)])
+    assert train.dead_kinds(rows).tolist() == kinds
+    path = str(tmp / "dead.bin")
+    rows.tofile(path)
+    args = SimpleNamespace(normalise=0.0, max_score=4000, keep_noisy=False, no_siblings=False, lookahead=0.0, sigmoid_scale=400.0,
+                           min_ply=0, trust_results=True, score_input=False, held_out=0, labelled=[])
+    file = train.RecordFile(path, args)
+    got = np.concatenate([file.prepare(a, b) for _, a, b in file.pieces(4)])
+    assert got[:, 24:26].copy().view("<i2")[:, 0].tolist() == [0 if k in (1, 2) else 120 for k in kinds if k != 3]
+    file.factor = 1.5
+    assert file.classify(rows)[1].tolist() == [0 if k in (1, 2) else 180 for k in kinds]
+    print("dead draws: learned as 0, the blocked form left out")
+
+
 def plies_of(g):
     return g[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32)
 
@@ -159,6 +196,7 @@ def main():
         rng = np.random.default_rng(7)
         paths = [f"{tmp.name}/{i}.bin" for i in range(3)]
         check_leaf_starts(Path(tmp.name), rng)
+        check_dead_draws(Path(tmp.name))
         for i, p in enumerate(paths):
             synthetic(p, (300, 2000, 9000)[i], rng)
     rows = sum(Path(p).stat().st_size // RECORD for p in paths)

@@ -69,7 +69,9 @@ pub fn is_leaf_start(r: &[u8]) -> bool {
 ///   0..8    occupancy bitboard
 ///   8..24   one 4-bit piece code (colour * 6 + type) per occupied square,
 ///           in ascending square order, low nibble first
-///   24..26  search score in centipawns, from White's point of view
+///   24..26  search score in centipawns, from White's point of view; 0 where
+///           the search takes a dead draw for a lead (`label`, since
+///           2026-12-27)
 ///   26      game result for White: 0 loss, 1 draw, 2 win
 ///   27      bit 0: side to move (0 White, 1 Black)
 ///           bit 1: the move played from here was a capture or promotion,
@@ -154,6 +156,42 @@ fn back_rank(rng: &mut Rng) -> [u8; 8] {
         row[file] = piece;
     }
     row
+}
+
+/// What a record says of a position whose search scored `white_score`: 0 where
+/// the board is a dead draw that the search takes for a lead, as it does over
+/// and over in self-play (+99 and +32 in the median; 1,240 of 1,241 and 398 of
+/// 398 games drawn, DataInventor, 2026-12-27). The game plays on by the score.
+pub fn label(pos: &Position, white_score: i32) -> i32 {
+    if white_score.abs() < MATE_IN_MAX && dead_draw(pos) { 0 } else { white_score }
+}
+
+/// Two knights against the bare king, who cannot be mated by force; or bishops
+/// and pawns on one rook file against the bare king on the promotion square or
+/// next to it, with no bishop of that square's shade: he can always stay there
+/// or is stalemated. (Further from the corner such boards can be won.)
+fn dead_draw(pos: &Position) -> bool {
+    const DARK: u64 = 0xAA55_AA55_AA55_AA55;
+    if pos.pieces[ROOK] | pos.pieces[QUEEN] != 0 {
+        return false;
+    }
+    [WHITE, BLACK].into_iter().any(|us| {
+        let king = pos.king_sq(us ^ 1);
+        let [pawns, knights, bishops] = [PAWN, KNIGHT, BISHOP].map(|piece| pos.piece_bb(us, piece));
+        if pos.colors[us ^ 1] != 1 << king {
+            return false;
+        }
+        if knights != 0 {
+            return knights.count_ones() == 2 && pawns | bishops == 0;
+        }
+        let corner = if pawns & !FILE_A == 0 { 0 } else { 7 } + if us == WHITE { 56 } else { 0 };
+        let shade = if DARK >> corner & 1 != 0 { DARK } else { !DARK };
+        pawns != 0
+            && pawns & !(FILE_A << (corner & 7)) == 0
+            && bishops != 0
+            && bishops & shade == 0
+            && (crate::attacks::king_attacks(corner) | 1 << corner) >> king & 1 != 0
+    })
 }
 
 /// Deterministic paired-match openings, generated from our legal moves only.
@@ -585,7 +623,7 @@ fn sibling(
         }
         if !side.in_check() && !reply.is_noisy() {
             let white_score = if side.stm == WHITE { score } else { -score };
-            let mut record = pack(&side, white_score, history.len());
+            let mut record = pack(&side, label(&side, white_score), history.len());
             record[27] |= EXPLORED_FLAG | SIBLING_FLAG;
             found = Some((record, reply));
             break;
@@ -749,7 +787,7 @@ fn play_game(
         // about to change material. Positions with such a move pending are
         // kept too, marked, for studying where the evaluation is unreliable.
         if !pos.in_check() {
-            let mut record = pack(&pos, white_score, ply);
+            let mut record = pack(&pos, label(&pos, white_score), ply);
             if best.is_noisy() {
                 record[27] |= NOISY_FLAG;
             }
@@ -1124,6 +1162,34 @@ mod tests {
             price[k] = spent.side.nodes as f64 / rows as f64;
         }
         assert!(price[1] < 0.9 * price[0], "{price:?}");
+    }
+
+    /// The dead draws that a record calls 0, for both sides and both files,
+    /// and their neighbours that keep the score of the search.
+    #[test]
+    fn a_dead_draw_is_labelled_zero() {
+        crate::tests::init();
+        for (fen, dead) in [
+            ("k7/8/P7/1K6/8/8/4B3/8 w - - 0 1", false), // a bishop on light squares, and a8 is light
+            ("k7/8/P7/1K6/8/8/3B4/8 w - - 0 1", true),
+            ("7k/8/7P/6K1/8/8/3B4/8 b - - 0 1", false),
+            ("7k/8/7P/6K1/8/8/4B3/8 b - - 0 1", true),
+            ("8/6k1/8/6KP/7P/8/4B3/8 w - - 0 1", true),
+            ("8/5k2/8/6KP/7P/8/4B3/8 w - - 0 1", false), // the king too far away
+            ("8/8/4b3/8/p7/1k6/8/K7 w - - 0 1", true),
+            ("8/8/5b2/8/p7/1k6/8/K7 w - - 0 1", false),
+            ("7k/7p/8/6KP/8/8/4B3/8 w - - 0 1", false), // not bare
+            ("7k/8/8/6KP/8/6P1/4B3/8 w - - 0 1", false),
+            ("7k/8/7P/6K1/8/8/4B3/3N4 w - - 0 1", false),
+            ("7k/8/7P/6K1/8/8/8/8 w - - 0 1", false),
+            ("8/8/8/4k3/8/8/8/2N1K1N1 w - - 0 1", true),
+            ("8/8/8/4k3/8/8/4P3/2N1K1N1 w - - 0 1", false),
+            ("8/8/8/4k3/8/8/8/2N1K1B1 w - - 0 1", false),
+        ] {
+            let pos = Position::from_fen(fen).unwrap();
+            assert_eq!(label(&pos, -120), if dead { 0 } else { -120 }, "{fen}");
+            assert_eq!(label(&pos, MATE_IN_MAX), MATE_IN_MAX, "{fen}");
+        }
     }
 
     /// Games that begin at a leaf of our own search: the first record says so

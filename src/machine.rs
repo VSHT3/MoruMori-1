@@ -2,7 +2,7 @@
 //! to, and how the threads of a search spread over them.
 //!
 //! A server with several processors reaches the memory of its neighbours
-//! slowly. So a search that needs more threads than one of them has gives
+//! slowly. So a search that needs more threads than one of them has cores gives
 //! every thread a place, where its own tables and a copy of the network lie,
 //! and spreads the hash table over all. A smaller search, and any search on a
 //! machine with one memory, is left to the operating system; so is every
@@ -19,6 +19,9 @@ struct Place {
     /// The number of the node (Linux) or the processor group (Windows).
     id: usize,
     cpus: Vec<usize>,
+    /// How many cores these processors are: two threads on one core are little
+    /// more than one. (Windows: not asked, as many as processors.)
+    cores: usize,
 }
 
 /// The places of this machine, asked for once.
@@ -42,7 +45,7 @@ impl Crew {
     }
 
     fn on(places: &[Place], threads: usize) -> Crew {
-        let largest = places.iter().map(|p| p.cpus.len()).max().unwrap_or(0);
+        let largest = places.iter().map(|p| p.cores).max().unwrap_or(0);
         let spread = places.len() > 1 && threads > largest;
         Crew { threads, places: if spread { places.to_vec() } else { Vec::new() } }
     }
@@ -135,9 +138,16 @@ fn read_nodes(root: &Path, allowed: impl Fn(usize) -> bool) -> Vec<Place> {
     let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
     parse_list(&read("online"))
         .into_iter()
-        .map(|id| Place {
-            id,
-            cpus: parse_list(&read(&format!("node{id}/cpulist"))).into_iter().filter(|&cpu| allowed(cpu)).collect(),
+        .map(|id| {
+            let cpus: Vec<usize> =
+                parse_list(&read(&format!("node{id}/cpulist"))).into_iter().filter(|&cpu| allowed(cpu)).collect();
+            // A core is known by the first of its processors.
+            let first = |&cpu: &usize| {
+                let core = parse_list(&read(&format!("node{id}/cpu{cpu}/topology/thread_siblings_list")));
+                core.first().copied().unwrap_or(cpu)
+            };
+            let cores = cpus.iter().map(first).collect::<std::collections::HashSet<_>>().len();
+            Place { id, cpus, cores }
         })
         // Some machines have memory without processors.
         .filter(|place| !place.cpus.is_empty())
@@ -267,6 +277,7 @@ mod os {
             .map(|m| Place {
                 id: m.group as usize,
                 cpus: (0..usize::BITS as usize).filter(|cpu| m.mask >> cpu & 1 != 0).collect(),
+                cores: m.mask.count_ones() as usize,
             })
             .collect()
     }
@@ -308,7 +319,7 @@ pub fn imagined(cpus: &[usize], threads: usize) -> Crew {
         .enumerate()
         .map(|(id, &n)| {
             first += n;
-            Place { id, cpus: (first - n..first).collect() }
+            Place { id, cpus: (first - n..first).collect(), cores: n }
         })
         .collect();
     Crew::on(&places, threads)
@@ -332,15 +343,24 @@ mod tests {
     #[test]
     fn nodes_as_linux_tells_them() {
         let root = std::env::temp_dir().join(format!("morumori-nodes-{}", std::process::id()));
-        for (name, text) in
-            [("online", "0-2"), ("node0/cpulist", "0-1,4-5\n"), ("node1/cpulist", "2-3,6-7\n"), ("node2/cpulist", "\n")]
-        {
+        for (name, text) in [
+            ("online", "0-2"),
+            ("node0/cpulist", "0-1,4-5\n"),
+            ("node1/cpulist", "2-3,6-7\n"),
+            ("node2/cpulist", "\n"),
+            ("node1/cpu2/topology/thread_siblings_list", "2,6\n"),
+            ("node1/cpu3/topology/thread_siblings_list", "3,7\n"),
+            ("node1/cpu6/topology/thread_siblings_list", "2,6\n"),
+            ("node1/cpu7/topology/thread_siblings_list", "3,7\n"),
+        ] {
             let path = root.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
         let all = read_nodes(&root, |_| true);
-        assert_eq!(all, [Place { id: 0, cpus: vec![0, 1, 4, 5] }, Place { id: 1, cpus: vec![2, 3, 6, 7] }]);
+        // Of the first node's cores nothing is told: every processor is one.
+        let [zero, one] = [(0, vec![0, 1, 4, 5], 4), (1, vec![2, 3, 6, 7], 2)].map(|(id, cpus, cores)| Place { id, cpus, cores });
+        assert_eq!(all, [zero, one]);
         // Kept to four processors of the second node, there is one place.
         assert_eq!(read_nodes(&root, |cpu| cpu & 2 != 0), all[1..]);
         assert_eq!(read_nodes(&root.join("nothing"), |_| true), []);

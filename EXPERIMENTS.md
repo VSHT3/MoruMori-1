@@ -326,6 +326,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Whose bound, whose move, whose checks: three suspects of the hash table, 2026-12-27 |  | rejected |
 | Three places where our own rules might judge a late move or a capture twice (`f_pat_no_vote`), 2026-12-27 |  | open |
 | Do the null move and the test of the hash move stand in for each other? 2026-12-27 |  | measured |
+| Rules that were written and never played: what became of each, 2026-12-27 | `exp/root-window`, `rules/four-adapt`, `rules/night-four`, `rules/belief`, `rules/tactic` | measured |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
@@ -917,6 +918,7 @@ marked *uncertain*.
 | Whose bound, whose move, whose checks: three suspects of the hash table, 2026-12-27 | an entry whose bound and move come from different searches 0.25 to 0.46% of the singular tests, a wrong node 0.009%; a pass's bound beside an older move 5 to 8%, no fault; quiescence bounds without quiet checks 1.65% of its cuts | closed |
 | Three places where our own rules might judge a late move or a capture twice (`f_pat_no_vote`), 2026-12-27 | a bound of standing pat costs a late move its depth in 6 cases for 1,000 nodes; without it 0.5% of the looks turn, 240 of 316 rightly; the history of a capture is right the second time as well, an early lesson turns nothing | open: `f_pat_no_vote` is to ride in the long match, the two others rejected before games |
 | Do the null move and the test of the hash move stand in for each other? 2026-12-27 | without the test 3.3 to 4.5% of the null cuts fall where it would have been made, without the null move the test cuts x1.14 to x1.24 as often: they hardly do | a measurement; why both out cost more than the two single losses stays unexplained |
+| Rules that were written and never played: what became of each, 2026-12-27 | 71 switches: 16 were played after all, 28 left out for a reason, 27 never played, 14 of these for several threads; two late-move rules may be worth a seat | noted: no forgotten treasure |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -5395,6 +5397,54 @@ in 0.3.3 are rejected.
   the tree has a third of today's nodes. Empty tables and 24 positions; no margins were reckoned.
 - Verdict: a measurement, no rule.
 - Code: none in the repository.
+
+### Rules that were written and never played: what became of each, 2026-12-27
+
+- Date: 2026-12-27. Damián's agent. From our own records and branches only; no new games, no new counts.
+- What and why: hundreds of switches were written in a few days, and 71 of them have no result under their own name
+  in these records. Was something worth having lost?
+- Figures are Elo at 20+0.2, about +/- 2, unless something else stands there.
+
+  | Switches | What became of them |
+  |---|---|
+  | **Played after all** | |
+  | `f_y4_danger`, `f_y4_foreseen`, `f_y4_mark_share`, `f_y4_one_table` | round four: -0.4, -1.0, +0.1, -2.2 |
+  | `f_e4_loosens`, `f_e4_queens`, `f_e4_still` | 30,000 nodes, few men: -7.0, -4.1, -8.9, +/- 7 (the record of `f_e4_*`) |
+  | `f_l_evade`, `f_l_rival`, `f_l_restless`, `f_l_theirs` | as `f_v_*` in the second night: +0.3, +0.4 (both in 0.3.1), -0.6, -0.1 |
+  | `f_x_root_low` | as `exp/root-window`: +4.5 +/- 4.75 at 10+0.1, +0.2 +/- 6.4 at 60+0.6, closed |
+  | `f_b_void` | as `f_tt_failed`: +4.8 +/- 6.0 in the screen of 98 switches at 1+0.01; not in today's search |
+  | `f_x_closest`, `f_n_failed_move` | `f_p_closest` is the better form of both: -6.79 +/- 2.4 |
+  | `f_t_see_pin_now` | its plain form `f_t_see_pin` (+2.25 +/- 2.0) is in |
+  | **Left out on purpose** | |
+  | `f_c3_sunk`, `f_c3_sunk_early` | save nodes and no time; the early one hits the best moves. Kin: `f_a3_sunk_rest`, +3.3 |
+  | `f_v3_tip` | the tree exploded beside four other rules |
+  | `f_h4_how_low`; `f_g3_order_signs`; `f_v4_stood` | a later count took the reason away; its author's guess was 0; acts in 3% of the searches |
+  | `f_u4_narrow` | tree x1.5 at depth 30: needs a brake first |
+  | `f_u4_capture_word`, `f_u4_unanswered` | finds the zugzwang mate seven times as late, for 0.6 cases in 1,000 nodes |
+  | `f_u4_corr_even` | its author's guess was 0; probably cut for want of room |
+  | `f_g4_forgone`, `f_g4_swing`, `f_g4_lesson_capture` | the eleven `f_g4_*` together read 0.5 cp worse; the four best were played: -1.7 to +2.2 |
+  | `f_i4_two_answers`, `f_i4_two_held`, `f_y4_main_blind`, `f_y4_root_second` | too rare: 1.6, 0.4, 0.8 and 0.2 cases in 1,000 nodes |
+  | `f_y4_pass_all`, `f_b_razor` | the code they change is gone |
+  | `f_l3_number_margin`, `f_m3_leaves_hanging` | say what a rule in the search says already (`rfp_place`; `f_h3_out`, +4.8) |
+  | `f_rqs_calm`, `f_rqs_hang` | not our own form: closed whatever they measure |
+  | `f_z_swing`, `f_z_deeper`, `f_z_capture_hope` | would have silenced four other switches of that night |
+  | `f_e4_clock`, `f_k_period` | need a clock, the second one moves to go |
+  | **Truly never played** | |
+  | `f_d3_hard_won`, `f_d3_late_guest` | spare list of round three. Where no cut was expected, late moves get a ply back: if one before them was refuted only by the third reply or a later one; if the move that led here stood third or later. Pay 2.7 and 2.5 (1 is even) by their author's count at 300,000 nodes |
+  | `f_d3_next_in_line`, `f_d3_beside_best` | the same list: pay 1.7 to 1.8 and 0.4 to 1.7 |
+  | `f_d3_far_below`, `f_d3_raised`, `f_d3_after_late` | the same list: 0.2, 0.5, 0.6, cost more than they bring |
+  | `f_b_lift`, `f_b_refuted`, `f_b_owed`, `f_b_expected`, `f_b_against` | not carried into the second branch of that round; the reason is not recorded |
+  | `f_t_chain` | taken out when its branch was merged; the reason is not recorded |
+  | fourteen `f_h_*` for helper threads | **not to be used before it is settled where they come from** |
+
+- Learned: no forgotten treasure. `f_d3_hard_won` and `f_d3_late_guest` deserve a look, `f_u4_corr_even` is a distant third. A guess for
+  each: +0.5 Elo (-2 to +3), for the 39 rules of their kind in the first night scattered no more than chance.
+- Before one of the `f_d3_*` is taken up: `src/params.rs` notes a like idea beside five of the seven, all but `f_d3_hard_won` and
+  `f_d3_after_late`. Look at that first.
+- The rules of the rounds were read in long searches already (20+0.2 is some 400,000 to 500,000 nodes a move). A rule worth +5 there is hardly
+  hidden among them; one worth +1 or +2 may be, for in a round a rule fell for want of proof.
+- Verdict: noted.
+- Code: `rules/four-adapt` (`f_d3_*`), `rules/night-four` (`f_u4_corr_even`), `rules/belief` (`f_b_*`), `rules/tactic` (`f_t_chain`).
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

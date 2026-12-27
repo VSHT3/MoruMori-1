@@ -2425,7 +2425,7 @@ impl Worker {
                 let owed = self.borrowed;
                 // The table may still hold what the pass gave an iteration or two ago. If
                 // that was a cut it is one again in 94 of 100 cases, and in most others a move cuts.
-                // It counts for no more than the depth it was tested to.
+                // Quiescence alone counts as a test one or two plies shallower.
                 let known = |e: &TTEntry| e.bound & BOUND_UPPER != 0 && -e.score >= beta && (left - 2..left).contains(&e.depth);
                 let held = if f_y6_known_pass() != 0 && pos.halfmove < 90 { self.probe(&next, ply + 1).filter(known) } else { None };
                 let left = held.map_or(left, |e| e.depth);

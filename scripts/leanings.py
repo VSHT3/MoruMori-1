@@ -105,10 +105,14 @@ LEANS_ON = {
     "late_quiet_deep": {"f_same_reply": 0.15, "f_dr_cap": -0.04, "f_dr_lost": 0.005, "f_dr_new": 0.06, "f_v_graded": -0.015, "f_pat_no_vote": 0.01,
                         "f_d3_hard_won": -0.04, "f_p4_after": -0.09, "f_far_raise": 0.055},
     "history": {"f_s7_loud_out": 0.06},
+    # Asked of the searches with all rules on: every amount was balanced on late quiets.
+    "late_capture": {"f_p4_after": -0.1, "f_dr_lost": -0.1, "f_same_reply": -0.1},
 }
 
 # What a rider costs in time, in Elo at 60+0.6: games at fixed nodes do not charge it, so it is taken off before the line.
-PRICE = {"f_v_known_near": 1.7}
+# In percent of the speed, on an idle machine, times what a percent is worth (SPEED_ELO, measured on book v4; nobody has
+# measured it on v5). Set before any game of the long part. The others are not measured.
+PRICE = {"f_v_known_near": 2.6 * factorial.SPEED_ELO / 100}
 
 
 def pairs_of(names, pairs=tuple(PRODUCTS)):
@@ -155,9 +159,11 @@ def cuts(widths):
 
 def was_cut(row, names, widths):
     """Whether a side of this pair asked for a value past its bound."""
-    past = CUT.setdefault(tuple(sorted(widths.items())), [by for _, by, _, _ in cuts(widths)])
+    key = tuple(sorted(widths.items()))
+    if key not in CUT:
+        CUT[key] = [by for _, by, _, _ in cuts(widths)]
     sides = [{n[5:]: LEVEL[c] * widths.get(n[5:], 4) for n, c in zip(names, side) if n.startswith("lean_")} for side in row[4:6]]
-    return any(all(side.get(g, 0) == v for g, v in by.items()) for by in past for side in sides)
+    return any(all(side.get(g, 0) == v for g, v in by.items()) for by in CUT[key] for side in sides)
 
 
 CUT = {}
@@ -297,7 +303,9 @@ def run(a):
     cpus = spsa.parse_cpus(a.cpus) or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
-    out.write(json.dumps(dict(leanings=1, names=names, seed=a.seed, sizes=args.sizes, cost_share=a.cost_share, tilt=a.tilt, widths=widths, rivals=rivals,
+    # The bench is the same for every commit whose rules are off, so the commit tells the engines apart.
+    commit = subprocess.run(["git", "-C", str(spsa.ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    out.write(json.dumps(dict(leanings=1, commit=commit, names=names, seed=a.seed, sizes=args.sizes, cost_share=a.cost_share, tilt=a.tilt, widths=widths, rivals=rivals,
                               book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
     out.flush()
     print(f"{len(names)} groups, sizes {a.sizes}, {len(cpus)} workers", flush=True)
@@ -318,7 +326,7 @@ def run(a):
 # ----- Reading (needs numpy) -----
 
 def read(sources, bench):
-    """Pairs by nodes. Runs of other groups, widths, books or engines are refused."""
+    """Pairs by nodes. Runs of other commits, groups, widths, books or benches are refused."""
     first, sizes, chains = None, {}, 0
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
@@ -334,15 +342,15 @@ def read(sources, bench):
                 found = int(counted.read_text().split()[0]) if counted.exists() else None
                 if bench and found != bench:
                     sys.exit(f"{path}: bench {found}, not {bench}")
-                same = {k: head.get(k, []) for k in ("names", "widths", "rivals", "book")}
+                same = {k: head.get(k, []) for k in ("commit", "names", "widths", "rivals", "book")}
                 if (first := first or same) != same:
-                    sys.exit(f"{path}: other groups, widths or book than the files before (or other rivals)")
+                    sys.exit(f"{path}: another commit, other groups, widths or book than the files before (or other rivals)")
                 chains += bool(rows)
                 for row in rows:
                     sizes.setdefault(row[2], []).append(row)
     if not sizes:
         sys.exit("no pairs")
-    print(f"{chains} chains, book {first['book'][:16]}, widths {first['widths'] or 'all 4'}")
+    print(f"{chains} chains, commit {first['commit'][:9] if first['commit'] else 'not told'}, book {first['book'][:16]}, widths {first['widths'] or 'all 4'}")
     hurt = [sum(was_cut(row, first["names"], first["widths"]) for row in rows) for rows in sizes.values()]
     print(f"pairs in which the engine cut a value at its bound: {sum(hurt)} of {sum(map(len, sizes.values()))}")
     return first["names"], dict(sorted(sizes.items())), first["widths"]
@@ -399,14 +407,14 @@ def costs(a):
         at = len(names) + i
         found = [(f["b"][at], math.sqrt(f["cov"][at, at])) for f in fits.values()]
         cost, se = pooled(*zip(*found))
-        flat, dear = is_effort(name) and cost + se < 2, is_effort(name) and cost > 12
+        flat, dear = is_effort(name) and cost < 2, is_effort(name) and cost > 12
         print(f"{name[5:]:<18}" + "".join(f"{v:>+10.1f} +/-{1.96 * e:>3.1f}" for v, e in found) + f"{cost:>+10.1f} +/-{1.96 * se:>3.1f}"
               + ("  a wider step" if flat else "  half the step" if dear else ""))
         if flat or dear:
             widths[name[5:]] = MOST.get(name[5:], 8) if flat else 2
     fit_together = reined(widths)
     text = lambda w: ",".join(f"{k}={v}" for k, v in w.items() if v != 4) or "(none)"  # noqa: E731
-    print(f"\nBy the rule (twice the step, or the widest there is, if the cost and one standard error are under 2 Elo; half if it is over 12): {text(widths)}")
+    print(f"\nBy the rule (twice the step, or the widest there is, if it costs under 2 Elo; half if over 12): {text(widths)}")
     print("In company the engine would cut: " + ("; ".join(map(told, cuts(widths))) or "nothing"))
     print(f"--widths {text(fit_together)}")
 
@@ -463,7 +471,8 @@ def analyse(a):
 
 
 # So much of a step's cost is taken off c before a value moves. In made-up nights in which the two sides of every hill
-# fall by a fifth more or less, the set wins as much with it and is worth less than nothing less often (4.2 for 6.1%).
+# fall by a fifth more or less, the set wins as much with it and is worth less than nothing less often (7 for 11%, where
+# the best values lie near today's).
 LOPSIDED = 0.2
 
 # Sizes from here on speak for long games.
@@ -589,7 +598,7 @@ def long_games(names, effort, fits, widths):
               f"\n{'rule':<18}{'worth':>16}{'z':>6}{'p':>6}{'price':>7}" + "".join(f"{n:>17,}" for n in fits))
         for i in sorted(np.flatnonzero(riders), key=lambda i: -z[i]):
             passes = p[i] < 0.05 and len({v > price[i] for v in c[:, i]}) == 1
-            print(f"{names[i]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{price[i] or '-':>7}"
+            print(f"{names[i]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{f'{price[i]:.1f}' if price[i] else '-':>7}"
                   + "".join(f"{f['b'][i]:>+10.1f} +/-{1.96 * math.sqrt(f['cov'][i, i]):>3.1f}" for f in fits.values())
                   + (f"  PASSES: {'better' if mean[i] > 0 else 'worse'} with it" if passes else ""))
     print(f"\nspread of the true c between the groups {spread:.1f} Elo; the set of all own bests promises {gain.sum():+.1f} Elo (tunes have kept 0.4 to 1 of theirs)")

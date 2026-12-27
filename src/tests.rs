@@ -426,7 +426,7 @@ fn hash_table_keeps_what_matters() {
 fn hash_table_counts_steady_answers() {
     let tt = TT::new(1);
     let hash = 0x1234_5678_9ABC_DEF3;
-    let mut times = |depth: i32, bound: u8| {
+    let times = |depth: i32, bound: u8| {
         tt.store(hash, Move::NONE, 10, 20, depth, bound, false, 0);
         tt.probe(hash, 0).unwrap().times
     };

@@ -19,6 +19,7 @@ use crate::attacks::{
 };
 use crate::eval;
 use crate::hanging::Hanging;
+use crate::lab;
 use crate::machine::Crew;
 use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
@@ -626,6 +627,14 @@ pub struct Worker {
     node_time: u64,
     /// Quiescence has already tried a quiet check on the path to this node:
     /// one is all it gets.
+    lab_far: bool,
+    lab_why: bool,
+    lab_again: bool,
+    /// The node just searched did not answer as expected.
+    lab_ask: bool,
+    /// Second looks one inside the other here.
+    lab_looks: i32,
+    lab_inside: bool,
     check_spent: bool,
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
@@ -1383,6 +1392,12 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            lab_inside: false,
+            lab_looks: 0,
+            lab_again: false,
+            lab_ask: false,
+            lab_far: false,
+            lab_why: false,
             borrowed: 0,
         }
     }
@@ -2004,6 +2019,24 @@ impl Worker {
         true
     }
 
+    /// How far under its best score this thread first asks about a later move (`f_t8_lower`).
+    #[inline(always)]
+    fn lower(&self, pv_node: bool) -> i32 {
+        if f_t8_lower() != 0 && pv_node && self.id != 0 { f_t8_lower() } else { 0 }
+    }
+
+    /// Lab: a second look has ended.
+    fn lab_second(&self, pos: &Position, asked: i32, ply: usize, what: usize, before: u64, turned: bool) {
+        if !self.stopped {
+            lab::add(self.id, asked, ply, what, 1);
+            lab::add(self.id, asked, ply, 19, if self.lab_looks == 0 { self.nodes - before } else { 0 });
+            if turned {
+                lab::add(self.id, asked, ply, what + 1, 1);
+                lab::turn(pos.table_key());
+            }
+        }
+    }
+
     /// Whether this thread takes a second look where a node did not answer as
     /// expected (`f_dr_who`).
     #[inline(always)]
@@ -2081,8 +2114,106 @@ impl Worker {
         self.stack[s + 1].cutoffs = cutoffs_below;
     }
 
+    /// Lab: `search_node`, and whether another thread had searched it as deep.
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        let here = self.stack[ply + SS];
+        if depth < *lab::DEEP || ply == 0 || beta - alpha != 1 || !here.excluded.is_none() || here.whole || here.must_move {
+            return self.search_node(pos, alpha, beta, depth, ply, cut_node);
+        }
+        let known = lab::known(pos.table_key()).filter(|k| k.depth >= depth);
+        let another = known.as_ref().is_some_and(|k| k.threads & !(1 << self.id) != 0);
+        let (start, outer) = (self.nodes, !self.lab_inside);
+        let why = known.as_ref().filter(|_| self.id == 0 && !self.lab_why).map(|k| {
+            let why = match self.probe(pos, ply).filter(|e| e.bound != BOUND_NONE) {
+                None => 0,
+                Some(e) if e.depth < depth => 1,
+                Some(e) if e.settles(alpha, beta) => 5,
+                Some(e) => {
+                    let by = if e.bound & BOUND_LOWER != 0 { beta - e.score } else { e.score - alpha };
+                    2 + [15, 40].iter().filter(|&&m| by >= m).count()
+                }
+            };
+            let answers = k.bound & BOUND_LOWER != 0 && k.score >= beta || k.bound & BOUND_UPPER != 0 && k.score <= alpha;
+            &lab::WHY[!another as usize][why][!answers as usize]
+        });
+        self.lab_why |= why.is_some();
+        // A result that lacks one to four plies and clears the bar.
+        let far = self.probe(pos, ply).filter(|e| depth >= 8 && e.depth >= 4 && (1..=4).contains(&(depth - e.depth)) && e.settles(alpha, beta)).map(|e| {
+            let who = lab::known(pos.table_key()).filter(|k| k.depth == e.depth).is_some_and(|k| k.who != self.id) as usize;
+            let over = e.score >= beta;
+            let by = if over { e.score - beta } else { alpha - e.score };
+            let by = [15, 40, 80].iter().filter(|&&m| by >= m).count();
+            (&lab::FAR[who][[0, 1, 2, 2][(depth - e.depth) as usize - 1]][by][!over as usize], over)
+        });
+        let own = self.id == 0 && depth >= 8;
+        let last = if own { lab::visited(pos.table_key(), self.nodes) } else { None };
+        let again_outer = last.is_some() && !self.lab_again;
+        self.lab_again |= last.is_some();
+        let far_outer = far.is_some() && !self.lab_far && self.id == 0;
+        self.lab_far |= far.is_some();
+        self.lab_inside |= another;
+        let score = self.search_node(pos, alpha, beta, depth, ply, cut_node);
+        if let Some(why) = why {
+            self.lab_why = false;
+            if !self.stopped && self.nodes - start > 1 {
+                why[0].fetch_add(1, Relaxed);
+                why[1].fetch_add(self.nodes - start, Relaxed);
+            }
+        }
+        if far_outer {
+            self.lab_far = false;
+        }
+        if again_outer {
+            self.lab_again = false;
+        }
+        if own && !self.stopped && self.nodes - start > 1 {
+            let (d, doubted, spent) = (if depth <= 10 { 0 } else if depth <= 14 { 1 } else { 2 }, self.lab_ask, self.nodes - start);
+            let first = &lab::FIRST[d];
+            first[0].fetch_add(1, Relaxed);
+            first[1].fetch_add(doubted as u64, Relaxed);
+            first[2].fetch_add(last.is_none() as u64, Relaxed);
+            first[3].fetch_add((last.is_none() && doubted) as u64, Relaxed);
+            if let Some((then, was, since)) = last {
+                let deeper = (depth - then).clamp(0, 3) as usize;
+                let to = &lab::AGAIN[d][was as usize][deeper][if since < 10_000 { 0 } else if since < 100_000 { 1 } else { 2 }];
+                to[0].fetch_add(1, Relaxed);
+                to[1].fetch_add(if again_outer { spent } else { 0 }, Relaxed);
+            }
+            lab::visit(pos.table_key(), depth, doubted, self.nodes);
+        }
+        self.lab_ask = false;
+        if let Some((to, over)) = far
+            && self.id == 0
+            && !self.stopped
+            && self.nodes - start > 1
+        {
+            to[0].fetch_add(1, Relaxed);
+            to[1].fetch_add((over == (score >= beta)) as u64, Relaxed);
+            if far_outer {
+                to[2].fetch_add(self.nodes - start, Relaxed);
+            }
+        }
+        if outer {
+            self.lab_inside = false;
+        }
+        let spent = self.nodes - start;
+        if !self.stopped && spent > 1 {
+            lab::add(self.id, depth, ply, 6, 1);
+            if another {
+                lab::add(self.id, depth, ply, 7, 1);
+                if outer {
+                    lab::add(self.id, depth, ply, 9, spent);
+                }
+            } else if known.is_some() {
+                lab::add(self.id, depth, ply, 8, 1);
+            }
+        }
+        score
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn search_node(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -2150,6 +2281,10 @@ impl Worker {
         let entry = if testing { None } else { self.probe(pos, ply) };
         let tt_move = if partial { self.first } else { entry.map_or(Move::NONE, |e| e.mv) };
         let previous = self.stack[s - 1];
+        let mut refused = false;
+        if !testing && !pv_node && !must_move && !whole {
+            lab::add(self.id, depth, ply, 0, 1);
+        }
         if !testing {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
@@ -2161,6 +2296,24 @@ impl Worker {
             // (Not where only a move may cut: that look has to be made.)
             // (Nor in a second search: it asks what the first one has just told.)
             let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move && !(whole && f_dr_surprise() != 0);
+            if !pv_node && depth >= *lab::DEEP && !must_move && !whole {
+                let key = pos.table_key();
+                let cuts = (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta);
+                let known = lab::known(key).filter(|k| k.depth == e.depth && k.bound == e.bound);
+                match known {
+                    None => lab::add(self.id, depth, ply, 23, cuts as u64),
+                    Some(k) if cuts => {
+                        lab::add(self.id, depth, ply, 1 + (k.who != self.id) as usize, 1);
+                        if k.turned {
+                            lab::add(self.id, depth, ply, 4 - (k.who != self.id) as usize, 1);
+                        }
+                        if self.id == 0 && k.who != 0 && lab::read(key) {
+                            lab::add(1, k.depth, ply, 11, 1);
+                        }
+                    }
+                    Some(k) => lab::add(self.id, depth, ply, 5, (k.turned && k.who != self.id) as u64),
+                }
+            }
             if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if borrows {
                     self.borrowed += 1;
@@ -2370,9 +2523,21 @@ impl Worker {
                     // look, not so deep.)
                     let squeeze = f_null_check() != 0 && Self::squeezed(pos);
                     let near = careful && f_dr_near() != 0 && depth >= near_from() && static_eval < beta + near_lead();
+                    if !must_move && !whole && depth >= near_from() && static_eval < beta + near_lead() {
+                        lab::add(self.id, asked, ply, 22, 1);
+                    }
                     if squeeze || near {
                         let look = (depth * if squeeze { nmp_look() } else { near_look() } / 100).max(1);
+                        let before = self.nodes;
+                        self.lab_looks += 1;
                         let real = self.by_a_move(pos, beta, look, ply);
+                        self.lab_looks -= 1;
+                        if near && !squeeze {
+                            lab::add(self.id, asked, ply, 16, 1);
+                            lab::add(self.id, asked, ply, 19, if self.lab_looks == 0 { self.nodes - before } else { 0 });
+                            refused = real < beta;
+                            lab::add(self.id, asked, ply, 17, refused as u64);
+                        }
                         if self.stopped {
                             return 0;
                         }
@@ -2860,7 +3025,11 @@ impl Worker {
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
-                score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+                let bar = alpha - self.lower(pv_node);
+                score = -self.search(&next, -bar - 1, -bar, d, ply + 1, true);
+                if score > bar && bar != alpha && !self.stopped {
+                    score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+                }
                 self.stack[s].spared = 0;
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
@@ -2887,7 +3056,11 @@ impl Worker {
                         d = plies(d * PLY - less).max(d.min(1));
                     }
                 }
-                score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
+                let bar = alpha - self.lower(pv_node);
+                score = -self.search(&next, -bar - 1, -bar, d, ply + 1, !cut_node);
+                if score > bar && bar != alpha && !self.stopped {
+                    score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
+                }
                 // Quiescence alone says that this quiet beats alpha, and by
                 // little: there it errs most, as it sees no quiet answer.
                 if d <= 0 && quiet && score > alpha && score <= alpha + again_leaf() && !self.stopped {
@@ -2967,11 +3140,29 @@ impl Worker {
             };
         }
 
+        if !pv_node && !testing && !root && !must_move {
+            if promised && best_score <= alpha_before {
+                lab::add(self.id, asked, ply, 20, 1);
+                self.lab_ask = asked >= 8;
+            } else if asked >= surprise_from()
+                && !promised
+                && !whole
+                && best_score.abs() < MATE_IN_MAX
+                && if cut_node { best_score <= alpha_before && previous.spared < PLY } else { best_score >= beta }
+            {
+                lab::add(self.id, asked, ply, 21, 1);
+                self.lab_ask = asked >= 8;
+            }
+        }
         // No move kept the promise that had cost the node its depth. (Before
         // anything is learned or told: the second search does that.)
         if careful && f_dr_broken() != 0 && promised && best_score <= alpha_before && asked >= broken_from() && !pv_node && !testing && !root {
             self.once_more(s, door, cutoffs_below);
+            let before = self.nodes;
+            self.lab_looks += 1;
             let score = self.search(pos, alpha_before, beta, asked, ply, cut_node);
+            self.lab_looks -= 1;
+            self.lab_second(pos, asked, ply, 12, before, score > alpha_before);
             self.stack[s].again = true;
             return score;
         }
@@ -2999,7 +3190,11 @@ impl Worker {
                 self.sh.tt.store(pos.table_key(), best_move, score, raw_eval, self.signed(depth, owed_last), BOUND_LOWER, former_pv, ply);
             }
             self.once_more(s, door, cutoffs_below);
+            let before = self.nodes;
+            self.lab_looks += 1;
             let score = self.search(pos, alpha_before, beta, asked + 1, ply, cut_node);
+            self.lab_looks -= 1;
+            self.lab_second(pos, asked, ply, 14, before, (score > alpha_before) != (best_score > alpha_before));
             self.stack[s].again = true;
             return score;
         }
@@ -3087,6 +3282,9 @@ impl Worker {
             // A cut rests on the move that made it, anything else on all of them.
             let owed = if best_score >= beta { owed_last } else { owed_before };
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, self.signed(depth, owed), bound, keep_pv, ply);
+            let turned = refused && best_score < beta;
+            lab::add(self.id, asked, ply, 18, turned as u64);
+            lab::done(pos.table_key(), self.honest(depth.clamp(0, LENT - 1), owed), ply, bound, self.id, turned, best_score);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
@@ -3116,8 +3314,17 @@ impl Worker {
         self.widen(depth, guess, first, |w, alpha, beta, depth| w.search(pos, alpha, beta, depth, 0, false))
     }
 
-    /// The windows of `aspire`: `pass` searches the root in one of them, from
-    /// alpha to beta, to a depth.
+    /// Lab: an iteration at the root is over; it `fell` at that node count, if at all.
+    fn lab_root(&self, depth: i32, begun: u64, fell: u64, first: Move) {
+        if self.id == 0 && depth >= 10 {
+            let (low, other, all) = (fell != 0, self.root_best != first, self.nodes - begun);
+            let after = if low { self.nodes - fell } else { 0 };
+            for (to, n) in lab::ROOT.iter().zip([1, low as u64, other as u64, (low && other) as u64, low as u64 * all, after, all]) {
+                to.fetch_add(n, Relaxed);
+            }
+        }
+    }
+
     fn widen(&mut self, depth: i32, guess: i32, first: Move, pass: impl Fn(&mut Self, i32, i32, i32) -> i32) -> i32 {
         self.root_best = first;
         let mut delta = asp_delta();
@@ -3128,12 +3335,18 @@ impl Worker {
             beta = (guess + delta).min(INF);
         }
         let mut reduction = 0;
+        let begun = self.nodes;
+        let mut fell = 0;
         loop {
             let v = pass(self, alpha, beta, (depth - reduction).max(1));
             if self.stopped {
+                self.lab_root(depth, begun, fell, first);
                 return v;
             }
             if v <= alpha {
+                if fell == 0 {
+                    fell = self.nodes;
+                }
                 // No move is worth as much, so neither is one that an earlier
                 // pass found better than `first`: a stop may not play it.
                 self.root_best = first;
@@ -3153,11 +3366,13 @@ impl Worker {
                     && self.spent_ms() as f64 >= self.target_ms
                 {
                     self.over = true;
+                    self.lab_root(depth, begun, fell, first);
                     return v;
                 }
                 beta = (v + delta).min(INF);
                 reduction = (reduction + 1).min(3);
             } else {
+                self.lab_root(depth, begun, fell, first);
                 return v;
             }
             delta += delta * asp_grow() / 128;
@@ -3442,6 +3657,7 @@ pub fn workers(sh: &Arc<Shared>) -> Vec<Box<Worker>> {
 
 /// Forget everything the workers have learned (new game).
 pub fn clear(workers: &mut [Box<Worker>]) {
+    lab::forget();
     let sh = workers[0].sh.clone();
     for answer in &sh.told {
         answer.store(0, Relaxed);
@@ -3473,6 +3689,7 @@ pub fn go(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, answer: 
 fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: usize, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
+    lab::new_search();
     for n in &sh.nodes {
         n.store(0, Relaxed);
     }
@@ -3523,6 +3740,9 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
         answer(&SearchResult { nodes: sh.total_nodes(), ..result });
         result
     });
+    if !limits.silent {
+        lab::report(&sh.nodes.iter().map(|n| n.load(Relaxed)).collect::<Vec<_>>(), result.score, result.depth);
+    }
     SearchResult { nodes: sh.total_nodes(), ..result }
 }
 

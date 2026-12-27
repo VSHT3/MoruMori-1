@@ -545,6 +545,11 @@ params! {
     // table for nothing, and there at the whole depth, so that it answers.
     // 0: every thread. 1: the helpers. 2: every second helper (1, 3, ...). 3: the first thread.
     f_dr_who = 0, 0, 3;
+    // Helpers prove a little more than was asked: on its main line a helper first asks
+    // whether a later move beats a bar so many centipawns under its best score, and at the
+    // score itself only if it does. "No better than that" then still answers the first
+    // thread when its own bar stands a little lower. The first thread asks as ever.
+    f_t8_lower = 0, 0, 32;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

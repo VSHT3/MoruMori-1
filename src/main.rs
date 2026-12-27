@@ -17,6 +17,7 @@ mod eval;
 mod hanging;
 #[cfg(not(single))]
 mod journal;
+mod lab;
 mod machine;
 /// Only the PSP uses it; tested here, beside a C library.
 #[cfg(test)]

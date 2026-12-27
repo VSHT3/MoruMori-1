@@ -1989,6 +1989,9 @@ impl Worker {
         if let Some(score) = self.told(pos, e.mv, bar, beta, look) {
             return (bar - score, score);
         }
+        if lab_ghost() != 0 {
+            std::hint::black_box(self.known_rival(pos, e.mv, bar, beta, look, ply));
+        }
         if f_v_replies() != 0
             && let Some(score) = self.known_rival(pos, e.mv, bar, beta, look, ply)
         {
@@ -2016,6 +2019,24 @@ impl Worker {
         }
         let mut list = MoveList::new();
         pos.gen_moves(&mut list, true, true);
+        if lab_form() == 1 {
+            let mut keys = [const { MaybeUninit::<u64>::uninit() }; MAX_MOVES];
+            pos.table_keys_after(list.as_slice(), |i, key| {
+                self.sh.tt.prefetch(key);
+                keys[i].write(key);
+            });
+            for (i, &m) in list.as_slice().iter().enumerate() {
+                // SAFETY: one was written for each of the moves.
+                let key = unsafe { keys[i].assume_init() };
+                let Some(e) = self.sh.tt.probe(key, ply + 1) else { continue };
+                let score = -e.score;
+                let deep = e.depth >= look - 1 || e.depth >= (look - 3).max(1) && score < beta;
+                if e.bound & BOUND_UPPER != 0 && score >= bar && score < MATE_IN_MAX && deep && m != mv && pos.is_legal(m) {
+                    return Some(score);
+                }
+            }
+            return None;
+        }
         for &m in list.as_slice() {
             self.sh.tt.prefetch(pos.table_key_after(m));
         }

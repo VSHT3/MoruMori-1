@@ -479,6 +479,8 @@ params! {
     // at 1,600,000 nodes a move: it acts in 31 of 100 tests, and such a node takes 0.70 of
     // its nodes. Its answer turns in 1 of 700 cases, as often rightly as wrongly.)
     f_v_replies = 0, 0, 1;
+    lab_form = 0, 0, 3;
+    lab_ghost = 0, 0, 1;
     // A late move gets half a ply less for its first look if one reply has refuted two moves before
     // it and is still possible after it, and half a ply more if two replies were
     // needed or it makes that one impossible.

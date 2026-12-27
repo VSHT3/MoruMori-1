@@ -876,6 +876,37 @@ impl Position {
         self.key_after(mv) ^ counter_key(if resets { 0 } else { self.halfmove as usize + 1 })
     }
 
+    /// `table_key_after` for each of `moves`, told in turn. What is the same for all of them is worked
+    /// out once.
+    #[inline(always)]
+    pub fn table_keys_after(&self, moves: &[Move], mut tell: impl FnMut(usize, u64)) {
+        let mut same = self.hash ^ ZOBRIST.side;
+        if self.ep != NO_SQ {
+            same ^= ZOBRIST.ep[file_of(self.ep as usize)];
+        }
+        let reset = same ^ counter_key(0);
+        let goes_on = same ^ counter_key(self.halfmove as usize + 1);
+        for (i, &mv) in moves.iter().enumerate() {
+            let (from, to, flag) = (mv.from(), mv.to(), mv.flag());
+            let plain = flag == QUIET || flag == CAPTURE;
+            if !plain || self.apart != 0 {
+                tell(i, self.table_key_after(mv));
+                continue;
+            }
+            let piece = self.board[from] as usize;
+            let mut key = if flag == CAPTURE || type_of(piece) == PAWN { reset } else { goes_on };
+            key ^= ZOBRIST.piece[piece][from] ^ ZOBRIST.piece[piece][to];
+            if flag == CAPTURE {
+                key ^= ZOBRIST.piece[self.board[to] as usize][to];
+            }
+            if self.castling != 0 {
+                let rights = self.castling & CASTLE_MASK[from] & CASTLE_MASK[to];
+                key ^= ZOBRIST.castle[self.castling as usize] ^ ZOBRIST.castle[rights as usize];
+            }
+            tell(i, key);
+        }
+    }
+
     /// Pass the turn. Only valid when not in check.
     pub fn make_null(&mut self) {
         if self.ep != NO_SQ {

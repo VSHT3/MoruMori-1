@@ -298,6 +298,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What castling rights are worth beside the network (`f_t5_rights`, 2026-12-26) | `rules/night-five`, `exp/castle-rows`, `rules/t5-rights` | inconclusive |
 | A lead fades faster where nothing happens (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26) |  | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
+| What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
 
 **Time management**
 
@@ -4639,6 +4640,49 @@ none is left there under its old name.
 - Verdict: rejected before any clock match.
 - Code: `experiment/endings` (`8349250`), on `rules/night-three`; the counting and the three
   dropped switches on `exp/four-ending-count`.
+
+### What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27)
+
+- Date: 2026-12-27. Alex's agent (InventorMath), on `7853e39`, one thread, the bundled networks, whole
+  games of our own with the tables kept.
+- What and why: the network's answer for the side to move less its answer for the same board
+  with the other side to move (its "heat", after the temperature of games by Conway and
+  Berlekamp). An evaluation should err most where much hangs on whose move it is. The
+  offline test of 24 December ("The network asked for both sides to move") had given it 1%
+  and no games. Here it was judged where the search decides, by a search four plies deeper.
+- Measured at the node (286,000 cases at 100,000 nodes a move, 55,000 at 1,000,000): near the margin of reverse
+  futility one centipawn of heat weighs as much as 0.30 +/- 0.02 of the lead at one ply and at
+  two, the same at both sizes and in every band of men; it tells more than the size of the
+  correction. A constant error of the network about the worth of the move does no harm: 20
+  centipawns more or less change the count by at most a quarter.
+- Two rules: `f_j6_heat` moves the margin at one and two plies by it; a hot leaf that its evaluation
+  alone would cut gets a ply (`leaf`, dropped). At the node they looked worth 5% and 20% of all nodes.
+- Measured three plies and more above, whole subtrees with and without the rule, right answers more:
+
+  | Rule | 144,150 cases at 100,000 nodes | Nodes | 29,864 cases at 1,000,000 | Nodes |
+  |---|---|---|---|---|
+  | `f_j6_heat` | +23 +/- 32 | x1.006 | +20 +/- 13 | x0.999 |
+  | hot leaves | +28 +/- 39 | x1.026 | +5 +/- 16 | x1.026 |
+  | the margin 14 larger, blindly | +81 +/- 65 | x1.046 | +22 +/- 22 | x1.052 |
+
+- Speed: +0.44 +/- 0.36% cycles, +1.41 +/- 0.03% instructions a node (the same tree, the answer thrown
+  away). Asked also where the views are not computed yet, and in a wider band: up to 6%.
+- Games, `f_j6_heat` against the same build without, Hash 32, book v5: 100,000 nodes a move, 900 games, **-8.5 +/- 11.1**,
+  Ptnml [2, 111, 246, 89, 2]; 300,000 nodes, 242 games, -4.3 +/- 20.9; together -7.6 +/- 9.8.
+- Level endings to depth 22: worst x2.5; two locked endings worst x2.2; the lost zugzwang board 56 of
+  56 with warm tables under seven sets of constants. Tests pass with the switch on and off (ARM).
+- **Learned:** a price at the node is no price for the tree. Leaves cut by a hair are wrong in 30 to 40 of 100
+  cases, and mending them looked 3 to 15 times as good as any other use of nodes; three plies up
+  nothing of it was left. Wrong answers of leaves are mostly mended or never asked for above. So
+  judge a rule for the last plies by whole subtrees, beside a blind rule that spends as many nodes.
+- Also counted, not built: the next iteration's score foretold from the last five (1 to 2% less error than the
+  last score alone; to know it exactly would save 12% of an iteration); a ply more at the end
+  of the principal variation (at one ply no better than nodes elsewhere, at two to four plies worse);
+  whether a null move fails, foretold by the heat (43% of the uncertainty against 14% without, but
+  those that surely fail cost one node each).
+- Verdict: inconclusive, leaning to a loss; the leaf rule rejected. No match of its own.
+- Code: `rules/six-math`, off by default (bench 1276886). The message of `d8a84bd` names 40,000 cuts; there
+  were 22,000 at 1,000,000 nodes and 121,000 at 100,000.
 
 ## Time management
 

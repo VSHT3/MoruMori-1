@@ -3,6 +3,7 @@
 //! beside `data`, so a torn write simply fails verification.
 
 use crate::machine::Crew;
+use crate::params::*;
 use crate::types::*;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
@@ -410,6 +411,10 @@ impl TT {
             if e[0].load(Relaxed) ^ data == hash {
                 let mut entry = unpack(data);
                 entry.score = score_from_tt(entry.score, ply);
+                if f_c6_marks() != 0 {
+                    let since = self.age.load(Relaxed).wrapping_sub((data >> 59) as u8) & AGE_MASK;
+                    entry.pv &= (since as i32) < f_c6_marks();
+                }
                 return Some(entry);
             }
         }

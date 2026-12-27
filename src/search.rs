@@ -59,6 +59,9 @@ const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
+/// So many moves of the game before the root are looked at: the four that the first plies
+/// ask for, and the four that the evaluations of their positions ask for.
+pub const TRAIL: usize = 8;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
 /// Least depth at which the first thread borrows a ply: it takes a helper's
@@ -588,6 +591,22 @@ pub struct Worker {
     borrowed: u64,
     /// Depth of the last search of this game (`f_r2_snooze`).
     slept: i32,
+    /// The last moves of the game before the root, each with the position it was
+    /// played in, the oldest first. Whoever has none leaves it empty.
+    pub trail: Vec<(Position, Move)>,
+    /// What the last search of the game leaves to the next (`f_c6_low`, `f_c6_calm`).
+    last: LastSearch,
+}
+
+/// What a search knows of the one before it.
+#[derive(Clone, Copy, Default)]
+struct LastSearch {
+    /// The hash of its root.
+    root: u64,
+    /// The third move of its line, what it meant to play now, and how many iterations
+    /// in a row had ended with the first.
+    next: Move,
+    settled: i32,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1337,6 +1356,8 @@ impl Worker {
             check_spent: false,
             borrowed: 0,
             slept: 0,
+            trail: Vec::with_capacity(TRAIL),
+            last: LastSearch::default(),
         }
     }
 
@@ -1349,6 +1370,7 @@ impl Worker {
         self.hist.corr.fill(0);
         self.plan = [[0; 64]; 2];
         self.slept = 0;
+        self.last = LastSearch::default();
     }
 
     pub fn forget_network(&mut self) {
@@ -2937,6 +2959,51 @@ impl Worker {
         best_score
     }
 
+    /// Put the last moves of the game before the root, as if the search had made
+    /// them, with the evaluations of the positions they were played in. Then the
+    /// first plies know what came before, and the histories and corrections by
+    /// moves are asked where the last search taught them.
+    #[cold]
+    fn lead_in(&mut self, pos: &Position) {
+        let trail = std::mem::take(&mut self.trail);
+        // Only the game that led here.
+        let joined = |i: usize, next: &Position| {
+            let (mut after, mv) = trail[i];
+            after.make(mv);
+            after.hash == next.hash
+        };
+        let mut from = trail.len();
+        while from > 0 && joined(from - 1, trail.get(from).map_or(pos, |t| &t.0)) {
+            from -= 1;
+        }
+        let path = &trail[from..];
+        // The moves as if the search had begun with the first of them: so the
+        // corrections find what they ask for.
+        for (i, (at, mv)) in path.iter().enumerate() {
+            self.stack[i + SS].mv = *mv;
+            self.stack[i + SS].cont = cont_row(at, *mv);
+        }
+        let first = path.len().saturating_sub(SS - 1);
+        let mut noted = [EMPTY_STACK; SS - 1];
+        for (i, (at, mv)) in path.iter().enumerate().skip(first) {
+            let note = &mut noted[i - first];
+            (note.mv, note.cont) = (*mv, self.stack[i + SS].cont);
+            if !at.in_check() {
+                if let Some(net) = self.net {
+                    self.nnue.reset(net, at);
+                }
+                let raw = self.evaluate(at, 0);
+                note.static_eval = self.adjusted(at, raw, self.correction(at, i));
+            }
+        }
+        for s in &mut self.stack[SS..SS + path.len()] {
+            *s = EMPTY_STACK;
+        }
+        let count = path.len() - first;
+        self.stack[SS - count..SS].copy_from_slice(&noted[..count]);
+        self.trail = trail;
+    }
+
     /// One iteration at the root, in a window around `guess` that widens until
     /// the score is inside. `first` is the best move so far.
     fn aspire(&mut self, pos: &Position, depth: i32, guess: i32, first: Move) -> i32 {
@@ -3033,7 +3100,14 @@ impl Worker {
         self.nodes = 0;
         self.stopped = false;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-        self.hist.low.fill(0);
+        // One move of ours and one reply after the root of the last search.
+        let goes_on = self.keys.len() >= 2 && self.keys[self.keys.len() - 2] == self.last.root;
+        if f_c6_low() != 0 && goes_on {
+            self.hist.low.copy_within(2 * 4096.., 0);
+            self.hist.low[(LOW_PLIES - 2) * 4096..].fill(0);
+        } else {
+            self.hist.low.fill(0);
+        }
         self.null_floor = 0;
         if hist_keep() < 100 {
             for e in &mut self.hist.main {
@@ -3041,6 +3115,9 @@ impl Worker {
             }
         }
         self.net = self.sh.network(self.id);
+        if f_c6_before() != 0 {
+            self.lead_in(pos);
+        }
         if let Some(net) = self.net {
             self.nnue.reset(net, pos);
         }
@@ -3110,6 +3187,14 @@ impl Worker {
         let (mut summit, mut woken) = (0, false);
         // The score of the iteration before.
         let mut before = 0;
+        // What the last search left on this position, before depth 1 writes over it.
+        let known = if f_c6_word() != 0 && f_r2_snooze() != 0 && self.slept >= 12 && self.barred.is_empty() {
+            self.probe(pos, 0).filter(|e| {
+                e.depth >= 8 && e.bound != BOUND_NONE && e.score.abs() < MATE_IN_MAX && legal.as_slice().contains(&e.mv)
+            })
+        } else {
+            None
+        };
         let mut depth = 0;
         while depth < max_depth {
             depth += 1;
@@ -3232,6 +3317,15 @@ impl Worker {
                 if f_r2_snooze() != 0 && depth == 1 && self.slept >= 12 {
                     depth = (self.slept - 6).min(max_depth - 1).max(1);
                     woken = true;
+                    if let Some(e) = known {
+                        (result.best, result.score) = (e.mv, e.score);
+                        self.root_score = e.score;
+                        self.root_pv.clear();
+                        prev_best = e.mv;
+                    }
+                    if f_c6_calm() != 0 && goes_on && result.best == self.last.next {
+                        self.settled = self.last.settled;
+                    }
                 } else if f_r2_share() != 0 && (7..max_depth - 1).contains(&depth) && effort() >= 0.75 {
                     // Never the last one, and what looks back over the last
                     // iterations finds the score before the gap in it.
@@ -3244,6 +3338,11 @@ impl Worker {
             before = score;
         }
         self.slept = result.depth;
+        self.last = LastSearch {
+            root: pos.hash,
+            next: if self.root_pv.first() == Some(&result.best) { self.root_pv.get(2).copied().unwrap_or(Move::NONE) } else { Move::NONE },
+            settled: self.settled,
+        };
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
         if main {
@@ -3345,6 +3444,7 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
     sh.crew.settle(0);
     for h in helpers.iter_mut() {
         h.keys.clone_from(&main.keys);
+        h.trail.clone_from(&main.trail);
     }
     let sh = &sh;
     let result = std::thread::scope(|scope| {

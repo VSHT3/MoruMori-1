@@ -485,6 +485,23 @@ params! {
     // From depth 9 on, after a fall of the score by 8 centipawns, the iterations go back a
     // depth before they go on, once for each new depth.
     f_r2_stumble = 0, 0, 1;
+
+    // ----- What a search takes over from the game and the search before (CarryMind) -----
+    // The last moves of the game stand before the root, with their evaluations: the first
+    // plies ask the histories and corrections of moves after moves, and see the evaluation rise or fall.
+    f_c6_before = 0, 0, 1;
+    // With `f_r2_snooze`: the first deep iteration begins with the move and around the score that
+    // the last search left in the table for this position, not with those of depth 1.
+    f_c6_word = 0, 0, 1;
+    // The mark of a former main line counts only if a search left it that is less than so many
+    // searches old: 1 this one, 2 also the one before. 0: every mark.
+    f_c6_marks = 0, 0, 16;
+    // The histories of the third and fourth ply become those of the first and second when the
+    // game has gone on by two plies.
+    f_c6_low = 0, 0, 1;
+    // With `f_r2_snooze`: the count of iterations that the best move has stood goes on if the
+    // reply came that the last search's line expected and its next move is still the best.
+    f_c6_calm = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

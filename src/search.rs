@@ -61,12 +61,6 @@ const PAWN_HIST: usize = 512;
 const LOW_PLIES: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
-/// Least depth at which the first thread borrows a ply: it takes a helper's
-/// result that lacks one for its own, for searching on confirms it in 98 of 100
-/// deep nodes. What rests on such a result goes into the hash table a ply
-/// less deep, as it was tested, so that the threads cannot talk each other into a
-/// depth that none has searched. (Like idea: Coda, Cinder, Ethereal.)
-const BORROWS: i32 = 8;
 /// Answers of `Worker::singular` that several threads keep in common. Its tests
 /// take a seventh of all nodes, other threads have made four in ten of them
 /// already, and the answer is the one result that never reaches the hash table.
@@ -105,6 +99,14 @@ pub fn init_tables() {
                 SPARE[quiet][d][m].store((plies * PLY as f64) as i16, Relaxed);
             }
         }
+    }
+}
+
+/// So many threads are going to search: some constants may have another value
+/// for more than one.
+pub fn expect(threads: usize) {
+    if set_several(threads > 1) {
+        init_tables();
     }
 }
 
@@ -2066,7 +2068,7 @@ impl Worker {
             // whatever it finds with it is told to the table a ply less deep: so
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
-            let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move;
+            let borrows = self.id == 0 && e.lent && depth >= lend_from() && e.depth == depth - 1 && !must_move;
             if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if borrows {
                     self.borrowed += 1;
@@ -2431,6 +2433,7 @@ impl Worker {
         node += eff_men() * men(pos) / 8;
         node += eff_ply() * ((ply as i32).min(32) - PLIES) / 8;
         node += eff_place() * place(previous.number) / 8;
+        node += help_effort() * (self.id != 0) as i32;
 
         // (Put where it stays: a closure's answer was copied once more.)
         if at.is_none() {

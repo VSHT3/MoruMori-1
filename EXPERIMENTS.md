@@ -265,6 +265,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Four threads against one (a measurement for CCRL's 4-CPU lists) |  | measured |
 | `f_smp_vote`: threads vote on the move played | `exp/smp` | rejected |
 | What several threads are worth, and what is lost |  | measured |
+| What one thread finds otherwise when three others search beside it | `rules/threads-tune` | measured |
 | What several threads cost in nodes a second |  | measured |
 | All threads on one search at the root (`exp/team`) | `exp/threads` | rejected |
 | Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
@@ -3060,6 +3061,44 @@ none is left there under its old name.
 - Code: `lab/threads-count` (`MoruMori-1 smp`, `judge`), data on Nimue
   `~/threadlab`.
 
+### What one thread finds otherwise when three others search beside it
+
+- Date: 2026-12-26 (FourThreads, Damián's side).
+- What and why: every constant of the search was tuned with one thread. Which of them
+  meet other facts when four threads search? Asked before our first tune played with
+  four threads.
+- Measured: a counting build of `check/0.3.3-full-3` `311381f`, 30 of our own games walked
+  every sixth ply, 380 positions, tables kept, 64 MB; the first thread's counts, errors from
+  leaving out a game at a time (95%). One thread with three times the nodes reaches 1.8
+  plies more than four threads: what lies on the same side of both its columns is the work
+  of the threads and not of the depth.
+
+  | Of 100 | 1 thread, 200,000 nodes | 4 threads, 200,000 each | 1 thread, 600,000 | four against one |
+  |---|---|---|---|---|
+  | entries at depth 6 and more as deep as asked | 15.2 | 21.4 | 16.1 | 1.41 +/- 0.04 |
+  | nodes cut by the hash table | 9.6 | 12.4 | 10.2 | 1.29 +/- 0.04 |
+  | expected cut and main-line nodes without a hash move | 36.0 | 29.5 | 38.5 | 0.82 +/- 0.02 |
+  | deep nodes whose hash move is tested | 25.4 | 30.2 | 22.3 | 1.19 +/- 0.04 |
+  | tests that find it alone | 35.7 | 29.1 | 33.2 | 0.81 +/- 0.02 |
+  | tests that give it three plies | 12.2 | 9.0 | 11.9 | 0.74 +/- 0.03 |
+  | null moves that cut | 45.5 | 50.8 | 48.1 | 1.12 +/- 0.02 |
+  | ProbCut tries that cut | 61.0 | 69.2 | 60.9 | 1.13 +/- 0.01 |
+  | quiets left out for a bad history | 11.0 | 8.4 | 12.4 | 0.76 +/- 0.02 |
+  | reduced moves that beat alpha | 2.16 | 1.94 | 2.12 | 0.90 +/- 0.02 |
+  | step of the score between iterations, in centipawns | 10.5 | 8.6 | 9.7 | 0.82 +/- 0.05 |
+
+  Level within 3%: the cut at the first move, moves tried at a cut, late moves left out by
+  count, losing exchanges, second looks confirmed, plies spared; the error of the corrected
+  evaluation 1.04 +/- 0.03.
+  The clock multiplies by the root of the score's travel, so four threads take a little less of it.
+  With tables of 16 and 4 MB (12 games) the differences stay.
+- Verdict: a measurement. It names the 37 constants of `rules/threads-tune`: the hash move's
+  test, trust in the table, null move and ProbCut, history, reductions, the window, the clock, and
+  three of the threads alone. Move order, corrections, exchanges, counts of late moves
+  and quiescence stay out.
+- A constant can now have another value while several threads search
+  (`name = ... => other;`); one thread plays node for node as before and pays 0.3% of its
+  instructions for 38 of them.
 ### What several threads cost in nodes a second
 
 - Date: 2026-12-26 (LeanEight, Alex's side).

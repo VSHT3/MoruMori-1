@@ -54,13 +54,17 @@ on:
         required: false
         default: ""
       switches:
-        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock --threads N"
+        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock --threads N. Tune: --threads N --only and names (then exclude is not read)"
         required: false
         default: ""
       book:
         description: Opening book, a file of books/ at the ref this workflow runs from, without .epd
         required: false
         default: MoruMori-v4
+      bundles:
+        description: "Factorial: sets of UCI options dealt as one more switch each, NAME:OPTION=VALUE,... with spaces between; EvalFile=URL#SHA-256 (scripts/factorial.py)"
+        required: false
+        default: ""
 permissions:
   contents: read
 defaults:
@@ -93,6 +97,7 @@ jobs:
           FLIP: ${{ inputs.flip }}
           SWITCHES: ${{ inputs.switches }}
           BOOK: ${{ inputs.book }}
+          BUNDLES: ${{ inputs.bundles }}
         run: |
           [[ $BOOK =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "book must be the name of a file in books/, without .epd"; exit 1; }
           [[ -s books/$BOOK.epd ]] || { echo "there is no books/$BOOK.epd at the ref this workflow runs from"; exit 1; }
@@ -106,7 +111,11 @@ jobs:
           [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 340 ]] || { echo "minutes must be 1..340"; exit 1; }
           [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
           [[ -z $FLIP || $FLIP =~ ^(1|0?\.[0-9]+)$ ]] || { echo "flip must be above 0 and at most 1"; exit 1; }
-          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--threads\ [1-9][0-9]*\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --threads N, --on or --out-of-play and names"; exit 1; }
+          [[ -z $FLIP || $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--threads\ [1-9][0-9]*\ ?|--bundle-flip\ (1|0?\.[0-9]+)\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --threads N, --bundle-flip Q, --on or --out-of-play and names"; exit 1; }
+          bundle='[a-z][a-z0-9_]*:[A-Za-z0-9_]+=[A-Za-z0-9._/:#%+-]+(,[A-Za-z0-9_]+=[A-Za-z0-9._/:#%+-]+)*'
+          [[ -z $BUNDLES || $BUNDLES =~ ^$bundle(\ $bundle)*$ ]] || { echo "bundles: NAME:OPTION=VALUE,... with one space between"; exit 1; }
+          [[ -n $FLIP || $SWITCHES =~ ^(--threads\ [1-9][0-9]*\ ?)?(--only(\ [a-z0-9_]+)+\ ?)?$ ]] || { echo "switches of a tune: --threads N, then --only and names"; exit 1; }
+          [[ -z $BUNDLES || -n $FLIP ]] || { echo "bundles are dealt in a factorial: they need flip"; exit 1; }
           echo "chains=$(seq -s, 0 $((CHAINS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
   chain:
@@ -129,14 +138,17 @@ jobs:
       FLIP: ${{ inputs.flip }}
       SWITCHES: ${{ inputs.switches }}
       BOOK: ${{ inputs.book }}
+      BUNDLES: ${{ inputs.bundles }}
       OUT: ${{ github.workspace }}/out
     steps:
       # The book comes from where the workflow runs, so that a ref from before
-      # the book can be tuned on it.
+      # the book can be tuned on it; the scripts too when there are bundles.
       - uses: actions/checkout@v7
         with:
           path: lane
-          sparse-checkout: books
+          sparse-checkout: |
+            books
+            scripts
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
@@ -162,6 +174,13 @@ jobs:
           echo "$FASTCHESS_SHA256  $RUNNER_TEMP/fastchess.tar" | sha256sum -c -
           mkdir -p ~/fastchess
           tar -xf "$RUNNER_TEMP/fastchess.tar" -C ~/fastchess --strip-components=1 fastchess-linux-x86-64/fastchess
+      - name: Files of the bundles
+        if: inputs.bundles != ''
+        run: |
+          python3 lane/scripts/factorial.py fetch --files "$RUNNER_TEMP/bundles" $BUNDLES | tee "$OUT/files.txt"
+          # The network of both sides is built in: a build plays no file that parts the boards
+          # among its networks in another way than the one it was made with.
+          echo "MORUMORI_BUNDLE=$(sed -n 's/^both EvalFile \([^ ]*\) .*/\1/p' "$OUT/files.txt")" >> "$GITHUB_ENV"
       - name: Build
         run: |
           cd src
@@ -181,9 +200,14 @@ jobs:
           cd src
           SEED=$(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 ))
           if [[ -n $FLIP ]]; then
-            timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/factorial.py run --engine target/tune/release/MoruMori-1 \
+            factorial=scripts/factorial.py bundles=()
+            if [[ -n $BUNDLES ]]; then
+              factorial=$GITHUB_WORKSPACE/lane/scripts/factorial.py bundles=(--files "$RUNNER_TEMP/bundles")
+              for bundle in $BUNDLES; do bundles+=(--bundle "$bundle"); done
+            fi
+            timeout -k 2m -s TERM "${MINUTES}m" python3 "$factorial" run --engine target/tune/release/MoruMori-1 \
               --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --flip "$FLIP" --seed "$SEED" --cpus "0-$((NPROC - 1))" \
-              --nice 0 --out "$OUT/factorial.jsonl" $SWITCHES 2>&1 | tee "$OUT/factorial.log" || true
+              --nice 0 --out "$OUT/factorial.jsonl" $SWITCHES "${bundles[@]}" 2>&1 | tee "$OUT/factorial.log" || true
             # The time limit ends a chain and is no fault, but one that played no pair is:
             # its file is missing or has the header alone.
             lines=$(cat "$OUT/factorial.jsonl" 2>/dev/null | wc -l || true)
@@ -191,12 +215,13 @@ jobs:
             echo "$((lines - 1)) pairs"
             exit
           fi
+          [[ $SWITCHES != *--only* ]] || EXCLUDE=
           # spsa.py saves after every point and stops cleanly on TERM, so the
           # time limit only ends the chain; its state is the result.
           timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/spsa.py --engine target/tune/release/MoruMori-1 \
             --games "$GAMES" --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --r-end "$R_END" --c-scale "$C_SCALE" \
             --seed "$SEED" --cpus "0-$((NPROC - 1))" --nice 0 \
-            --state "$OUT/spsa.json" --pgn none --print-every 100 ${EXCLUDE:+--exclude $EXCLUDE} \
+            --state "$OUT/spsa.json" --pgn none --print-every 20 ${EXCLUDE:+--exclude $EXCLUDE} $SWITCHES \
             2>&1 | tee "$OUT/spsa.log" || true
           python3 scripts/spsa.py --state "$OUT/spsa.json" --report | tee "$OUT/report.txt"
           python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["points"] == 0)' "$OUT/spsa.json" ||

@@ -507,6 +507,16 @@ params! {
     // had a lesson under these pawns; at equal history it passes 0.5 to 0.6 times as often at 7 to 13 plies.
     // (The size of a table; what others give theirs we did not look up.)
     f_dr_rows = 0, 0, 1;
+    // A node that looked won (calm and ahead, no hash move at an expected cut, others as
+    // good as the hash move) is searched a ply or two less deep. When then no
+    // move keeps the promise, it is searched again at its whole depth.
+    // Such nodes were wrong, by a look at their whole depth, in 0.4 to 2.7% where they failed high
+    // but in 4 to 14% where they failed low: 1.0, 1.3 and 0.9 faults mended for 1,000 nodes at 8 to 10
+    // plies (calm, no hash move, hash move shortened), 0.3, 0.5 and 0.3 at 11 to 14. A deeper look at a
+    // late move mends 0.4 and 0.1. (100,000 nodes a move, tables carried through a game.)
+    // (No like idea known to us.)
+    f_dr_broken = 0, 0, 1;
+    broken_from = 5, 2, 16;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

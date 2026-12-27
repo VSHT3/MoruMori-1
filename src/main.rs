@@ -42,6 +42,7 @@ mod tests;
 mod chess960_tests;
 #[cfg(threats)]
 mod threats;
+mod tally;
 mod tt;
 mod types;
 mod uci;

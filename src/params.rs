@@ -473,6 +473,12 @@ params! {
     // taught several times, so they share the step as well.
     // (Like idea: Igel.)
     f_t4_common = 0, 0, 1;
+    // The same, but every thread goes whole steps (each counts by its own reading
+    // of what is left, so together they do not overshoot), in tables no larger
+    // than one thread's. With 1 the common tables alone are asked; with 2 also
+    // the thread's own, which learn as before, and the mean of both counts, so
+    // that the threads still differ.
+    f_t8_common = 0, 0, 2;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

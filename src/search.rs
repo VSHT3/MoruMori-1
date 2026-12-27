@@ -1511,7 +1511,7 @@ impl Worker {
                 // Together the threads go one thread's step. (Of two that write
                 // at once the slower one's step may be lost.)
                 let e = &c.corr[slot];
-                e.store(taught(e.load(Relaxed), step / c.threads), Relaxed);
+                e.store(taught(e.load(Relaxed), if f_t4_common() == 2 { step } else { step / c.threads }), Relaxed);
             } else {
                 let e = &mut self.hist.corr[slot];
                 *e = taught(*e, step);
@@ -2168,6 +2168,13 @@ impl Worker {
             self.adjusted(pos, raw_eval, correction)
         };
         self.stack[s].static_eval = own_eval;
+        let basis = if in_check || testing { 0 } else { self.adjusted(pos, raw_eval, 0) };
+        let shade = (!in_check && !testing).then(|| {
+            let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);
+            let pair = |n: usize| ((last + self.stack[ply + SS - n].cont) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let keys = [pos.pawn_hash as u64, pos.nonpawn_hash[WHITE] as u64, pos.nonpawn_hash[BLACK] as u64, pos.minor_hash as u64, pair(2), pair(4)];
+            crate::shadow::look(self.id, keys, pos.stm, pos.hash >> 44 & 3 == 0, self.correction(pos, ply))
+        });
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
         let swing = if in_check || previous.static_eval == NO_SCORE { 0 } else { own_eval + previous.static_eval };
@@ -2954,6 +2961,12 @@ impl Worker {
             let owed = if best_score >= beta { owed_last } else { owed_before };
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, self.signed(depth, owed), bound, keep_pv, ply);
 
+            if let Some(shade) = &shade
+                && !best_move.is_noisy()
+                && best_score.abs() < MATE_IN_MAX
+            {
+                crate::shadow::teach(self.id, shade, best_score - basis, bound, depth);
+            }
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
                 && !best_move.is_noisy()
@@ -3312,6 +3325,7 @@ pub fn clear(workers: &mut [Box<Worker>]) {
     for answer in &sh.told {
         answer.store(0, Relaxed);
     }
+    crate::shadow::clear();
     for entry in sh.common.iter().flat_map(|c| &c.corr) {
         entry.store(0, Relaxed);
     }

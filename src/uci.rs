@@ -617,6 +617,7 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 println!("readyok");
             }
             "ucinewgame" => engine.new_game(),
+            "shadow" => println!("{}", crate::shadow::report()),
             "setoption" => {
                 // The one option without a value; some apps send one all the same.
                 let words = tokens[1..].join(" ").to_ascii_lowercase();

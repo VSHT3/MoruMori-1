@@ -32,6 +32,7 @@ mod position;
 mod relabel;
 mod review;
 mod search;
+mod shadow;
 #[cfg(single)]
 mod single;
 #[cfg(test)]

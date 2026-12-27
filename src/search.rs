@@ -2485,6 +2485,7 @@ impl Worker {
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * behind / 256;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        let rivals = if root && f_d7_rivals() != 0 && depth >= 12 && !testing { self.rivals(pos, tt_move) } else { [Move::NONE; 2] };
         // What was borrowed before the moves, and before the last of them.
         let owed_before = self.borrowed;
         let mut owed_last = owed_before;
@@ -2737,7 +2738,8 @@ impl Worker {
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
-                    + eff_pv_first() * (pv_node && seen <= 5) as i32;
+                    + eff_pv_first() * (pv_node && seen <= 5) as i32
+                    + 2 * PLY * rivals.contains(&mv) as i32;
                 let d = plies(look).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
@@ -2755,6 +2757,10 @@ impl Worker {
                         // will do to confirm it.
                         let expected = !pv_node && stands >= alpha + again_expected();
                         new_depth -= (score < best_score + again_shallower() || expected) as i32;
+                    }
+                    // A rival at the root that was looked at deeper than the rest stays there.
+                    if rivals.contains(&mv) {
+                        new_depth = new_depth.max(d);
                     }
                     if d < new_depth {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
@@ -2936,6 +2942,25 @@ impl Worker {
             }
         }
         best_score
+    }
+
+    /// The two moves that took the most nodes after the `best`, once that one has
+    /// three quarters of all.
+    #[cold]
+    fn rivals(&self, pos: &Position, best: Move) -> [Move; 2] {
+        let mut most = [(0, Move::NONE); 2];
+        if best.is_none() || self.root_nodes[best.from_to()] * 4 < self.nodes * 3 {
+            return [Move::NONE; 2];
+        }
+        for &mv in pos.legal_moves().as_slice().iter().filter(|m| **m != best) {
+            let took = self.root_nodes[mv.from_to()];
+            if took > most[0].0 {
+                most = [(took, mv), most[0]];
+            } else if took > most[1].0 {
+                most[1] = (took, mv);
+            }
+        }
+        most.map(|m| m.1)
     }
 
     /// One iteration at the root, in a window around `guess` that widens until

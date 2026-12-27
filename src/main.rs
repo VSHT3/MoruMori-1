@@ -60,6 +60,10 @@ fn roots(a: &[String]) {
     use search::Limits;
     let n = |i: usize| a[i].parse::<u64>().unwrap();
     let text = std::fs::read_to_string(&a[1]).unwrap();
+    #[cfg(feature = "tune")]
+    if let Ok(name) = std::env::var("D_ON") {
+        assert!(params::set(&name, 1));
+    }
     let mut e = uci::Engine::new(256, 1);
     if a[0] == "worth" {
         for l in text.lines() {

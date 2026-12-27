@@ -150,6 +150,44 @@ Choices and reasons:
   Header word 13 says that a file has threat rows, word 14 how wide they are;
   they follow the format-3 body.
 
+### The squares about the kings, and material
+
+A network may have two more sets of rows, as wide as the threat rows and added
+into the same numbers (idea and form: NextRun, 27 December 2026, trained with
+`--ring 2 --material`). Bit 14 of its header word 13 says so; the 6,993 rows follow
+its pawn-pair rows, which it must have. A file without them is what it was, and in
+one file some networks may have them and others not ("Who answers"). The view is
+that of the threats: turned round for Black, mirrored when the viewer's king is on
+files e to h, no king buckets. In this order:
+
+- **Material, 5,184 rows and 81.** A side's pieces have one of 72 kinds: 2 x (3 x (4 x
+  knights + bishops) + rooks) + queens. Knights and rooks count up to 2 and queens
+  up to 1, more as that many; bishops is 1 for one on a light square of the view, 2 for one
+  on a dark square, 3 for both, 0 for none. The square a1 of the view is dark; turning
+  the board round for Black changes every shade, mirroring it changes it once more. One row
+  is active, 72 x own kind + the opponent's. Then one for the pawns, 9 x own number +
+  the opponent's. So every view has exactly two of these rows.
+- **The squares about the kings, 1,728 rows.** Of the five by five squares about each king,
+  its own left out and only those on the board, each that the other side attacks has one
+  row active: 36 x (24 x whose king + square) + 9 x how + 3 x guards + man.
+  - whose king: 0 the viewer's, 1 the opponent's.
+  - square: 0 to 23, from two ranks behind the king to two ahead of it, ahead
+    being away from that king's own first rank, and in a rank from two files
+    towards the a-file of the view to two towards its h-file.
+  - how: 1 if a queen of the other side is among the attackers, and 2 more if there
+    are at least two attackers. Its king counts as one.
+  - guards: how many of the king's own side attack the square too, 0, 1, or 2 for
+    more; the king does not count.
+  - man: 0 if the square is empty, 1 if a man of the king's side stands there, 2 if one
+    of the other's.
+
+  A man attacks what it could take: a pawn its two squares ahead, whether anything is
+  there or not, a slider up to the first man on the line, that one's square included.
+  Pins, whose move it is and en passant do not matter. At most 48 are active.
+
+The engine's side is `src/kings.rs`, the integer check's `train/kings.py`; the trainer's
+own is `ring.py` (form 2) and `material.py` beside the copy of `train.py` that trains them.
+
 ## Who answers
 
 A file may hold several networks of one shape, one whole network behind the
@@ -167,7 +205,7 @@ has one or none has.
 | 5-7 | zero |
 | 8-40 | the output layers for each number of men, 0 to 32 |
 | 41-43 | zero |
-| 44-47 | in the lean form (below) the bytes of this network in the file, else zero |
+| 44-47 | the bytes of this network in the file: always in the lean form (below); else where the networks differ in length, because some have the rows about the kings and others not; else zero |
 | 48-63 | zero |
 
 - "With a queen" means at least one, no matter whose, and so for rooks.
@@ -239,7 +277,9 @@ shape and the same boards always fits, and has the same size.
   - targets that are pawns on the first or the last rank: 2,896;
   - every row with a queen, or a rook, as attacker or target in a network that has
     no such boards.
-- **Pawn-pair rows, biases and layers** all stay.
+- **Material rows**, in a network that has them: those with a queen, or a rook, for boards
+  without any. Of 5,184 there stay 1,296 without queens, 144 without both.
+- **Pawn-pair rows, the rows about the kings, biases and layers** all stay.
 
 | Network for | piece rows | threat rows | bytes |
 |---|---|---|---|
@@ -249,7 +289,8 @@ shape and the same boards always fits, and has the same size.
 
 (with the table; in the full form 18,203,808). A file of three, for up to 21 men
 with and without a queen and for 22 and more, has 41,646,560 bytes instead of
-54,611,424. What the engine says does not change by a point, nor does what it needs
+54,611,424. With material and the squares about the kings a network has 1,342,656 bytes
+more, one for boards without a queen 596,160. What the engine says does not change by a point, nor does what it needs
 in memory: there the missing rows are zeros, for the layout of the rows is part of
 the speed.
 
@@ -278,14 +319,15 @@ centipawn per unit; the high 16 bits of word 3 hold the first layer's
 width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
 follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
 `HIDDEN`; bit 8 of word 13 is set if pawn-pair rows follow the threat rows,
-bits 9-11 are their rank distance R, 0 meaning 5; bits 12, 13 and 16-30: the
+bits 9-11 are their rank distance R, 0 meaning 5, bit 14 if the rows of "The squares about
+the kings, and material" follow those; bits 12, 13 and 16-30: the
 section above), then, if bit 12 is set, the table, then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases
 `i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`; then the threat rows
-`i8 [59,808][K]`; last, the pawn-pair rows `i8 [1,488][K]` (fewer for R below
-5, `docs/threats-v2.md`). The engine rearranges L1 and L2 into blocks of four inputs
+`i8 [59,808][K]`; the pawn-pair rows `i8 [1,488][K]` (fewer for R below
+5, `docs/threats-v2.md`); last, material and the squares about the kings `i8 [6,993][K]`. The engine rearranges L1 and L2 into blocks of four inputs
 at load. `build.rs` compiles for the format of the bundled network (cfg
 `sparse_net`, and `threats` with threat rows); format 2 is untouched.
 

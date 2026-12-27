@@ -33,7 +33,7 @@ use super::*;
 #[cfg(pawn_pairs)]
 use crate::pawn_pairs::{self, Skeletons};
 #[cfg(kings)]
-use crate::kings::{self, Rings};
+use crate::kings::{self, Facts};
 use crate::threats::{self, Deltas, MAX_ACTIVE, MAX_DELTAS};
 use std::mem::MaybeUninit;
 
@@ -73,10 +73,12 @@ pub(super) struct Ply {
     pawns: Skeletons,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
-    /// What the squares about the kings say after the move, once a view has
-    /// asked for it.
+    /// What the position after the move says to `kings`, if `told`: so it is
+    /// wherever a network with their rows has an accumulator.
     #[cfg(kings)]
-    rings: Option<Rings>,
+    facts: MaybeUninit<Facts>,
+    #[cfg(kings)]
+    told: bool,
 }
 
 impl Ply {
@@ -109,7 +111,18 @@ impl Ply {
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
         #[cfg(kings)]
         {
-            self.rings = None;
+            self.told = false;
+            self.tell(pos);
+        }
+    }
+
+    /// Work out the facts of `pos`, the position of this ply, if that is still to
+    /// be done.
+    #[cfg(kings)]
+    fn tell(&mut self, pos: &Position) {
+        if !std::mem::replace(&mut self.told, true) {
+            count!(FACTS, 1);
+            self.facts.write(Facts::of(men(pos)));
         }
     }
 }
@@ -305,14 +318,11 @@ pub(super) mod stats {
     pub static REFRESHES: AtomicU64 = AtomicU64::new(0);
     pub static REFRESH_ROWS: AtomicU64 = AtomicU64::new(0);
     pub static REBUCKETS: AtomicU64 = AtomicU64::new(0);
-    /// Positions whose squares about the kings were looked at, and the rows
-    /// that changed with them and with the material.
+    /// Positions that `kings` looked at, and the rows that changed with them.
     #[cfg(kings)]
-    pub static RINGS: AtomicU64 = AtomicU64::new(0);
+    pub static FACTS: AtomicU64 = AtomicU64::new(0);
     #[cfg(kings)]
-    pub static RING_ROWS: AtomicU64 = AtomicU64::new(0);
-    #[cfg(kings)]
-    pub static RING_PLIES: AtomicU64 = AtomicU64::new(0);
+    pub static KING_ROWS: AtomicU64 = AtomicU64::new(0);
     #[inline(always)]
     pub fn add(c: &AtomicU64, n: u64) {
         c.fetch_add(n, Relaxed);
@@ -345,9 +355,9 @@ pub fn print_stats() {
     println!("pawn pairs: {:.2} changes per push (in the threat rows above)", g(&PAIRS) / g(&PUSHES));
     #[cfg(kings)]
     println!(
-        "about the kings: {:.2} rows a ply for each view (in the threat rows above), {:.2} positions looked at a ply",
-        g(&RING_ROWS) / (2.0 * g(&RING_PLIES)),
-        g(&RINGS) / g(&RING_PLIES)
+        "about the kings: {:.2} rows per updated view (in the threat rows above), {} positions looked at",
+        g(&KING_ROWS) / g(&VIEWS),
+        g(&FACTS),
     );
 }
 
@@ -477,10 +487,10 @@ pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN],
     };
     #[cfg(kings)]
     let n = if net.kings {
-        let mut rows = [0u32; KING_ACTIVE];
-        let m = kings::active(&men(pos), persp, v.flip, &mut rows);
+        let mut rows = [std::ptr::null(); KING_ACTIVE + 1];
+        let m = Facts::of(men(pos)).active((persp, v.flip), king_rows(net), &mut rows);
         for i in 0..m {
-            add[n + i].write(king_row(net, rows[i] as usize));
+            add[n + i].write(rows[i]);
         }
         n + m
     } else {
@@ -536,8 +546,8 @@ fn threat_row(net: &Part, f: usize) -> *const i8 {
 
 #[cfg(kings)]
 #[inline(always)]
-fn men(pos: &Position) -> kings::Men {
-    kings::Men { pieces: pos.pieces, colors: pos.colors }
+fn men(pos: &Position) -> kings::Men<'_> {
+    kings::Men { pieces: &pos.pieces, colors: &pos.colors }
 }
 
 #[cfg(pawn_pairs)]
@@ -549,8 +559,8 @@ fn pair_row(net: &Part, f: usize) -> *const i8 {
 
 #[cfg(kings)]
 #[inline(always)]
-fn king_row(net: &Part, f: usize) -> *const i8 {
-    pair_row(net, pawn_pairs::FEATURES + f)
+fn king_rows(net: &Part) -> *const i8 {
+    net.pair_weights[pawn_pairs::FEATURES..].as_ptr().cast()
 }
 
 impl Accumulators {
@@ -562,7 +572,7 @@ impl Accumulators {
         e.th.prev.write(*prev);
         #[cfg(kings)]
         {
-            e.th.rings = None;
+            e.th.told = false;
         }
         count!(PUSHES, 1);
         let us = prev.stm;
@@ -591,8 +601,6 @@ impl Accumulators {
     #[inline(always)]
     pub(super) fn push_null_threats(&mut self, ply: usize) {
         let ksq = self.memory.stack[ply - 1].th.ksq;
-        #[cfg(kings)]
-        let rings = self.memory.stack[ply - 1].th.rings;
         let e = &mut self.memory.stack[ply];
         e.th.waiting = false;
         e.th.deltas.n = 0;
@@ -603,21 +611,21 @@ impl Accumulators {
         e.th.ksq = ksq;
         #[cfg(kings)]
         {
-            e.th.rings = rings;
+            e.th.told = false;
         }
     }
 
     /// Compute ply `ply` of the views `persps` from ply `ply - 1`; with
-    /// `fuse` (the products and the side to move), also the pairwise products
+    /// `fuse` (the products, and the position at `ply`), also the pairwise products
     /// of the result. Both views together turn the move's changes into rows
     /// in one pass.
     #[inline(always)]
-    fn step<const N: usize>(&mut self, net: &Part, ply: usize, persps: [usize; N], mut fuse: Option<(&mut sparse::Input, usize)>) {
+    fn step<const N: usize>(&mut self, net: &Part, ply: usize, persps: [usize; N], mut fuse: Option<(&mut sparse::Input, &Position)>) {
         let Accumulators { memory, part, .. } = self;
         let Memory { stack, cache } = &mut **memory;
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
-        let (before, e) = (&mut before[ply - 1], &mut after[0]);
+        let (before, e) = (&before[ply - 1], &mut after[0]);
         let views = persps.map(|p| view(&net.maps, p, e.th.ksq[p] as usize));
         if sparse::AHEAD > 0 {
             for k in 0..N {
@@ -684,38 +692,54 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
-        // The squares about the kings, and material: a null move changes neither.
+        // The squares about the kings, and material.
         #[cfg(kings)]
-        if net.kings && e.n_sub > 0 {
-            // SAFETY: not a null move, so `push_threats` wrote it.
-            let prev = men(unsafe { e.th.prev.assume_init_ref() });
-            let next = prev.after(&e.sub[..e.n_sub as usize], &e.add[..e.n_add as usize]);
-            count!(RINGS, before.th.rings.is_none() as usize + e.th.rings.is_none() as usize);
-            count!(RING_PLIES, 1);
-            let was = before.th.rings.get_or_insert_with(|| Rings::of(&prev));
-            let now = e.th.rings.get_or_insert_with(|| Rings::of(&next));
-            let mut seen = [(0, 0); N];
-            for k in 0..N {
-                seen[k] = (persps[k], views[k].flip);
-            }
-            let mut change = |k: usize, [gone, come]: [usize; 2], [was, is]: [bool; 2]| {
-                count!(RING_ROWS, was as usize + is as usize);
-                let (gone, come) = (king_row(net, gone), king_row(net, come));
-                sparse::prefetch_narrow(gone);
-                sparse::prefetch_narrow(come);
-                // Both, whether there is one or not, and the next over it.
-                subs[k][ns[k]].write(gone);
-                adds[k][na[k]].write(come);
-                ns[k] += was as usize;
-                na[k] += is as usize;
-            };
-            was.changes(now, seen, &mut change);
-            if e.n_sub > e.n_add || e.th.mv.is_promo() {
-                for (k, &(persp, flip)) in seen.iter().enumerate() {
-                    let (was, now) = (kings::material(&prev, persp, flip), kings::material(&next, persp, flip));
-                    for i in 0..2 {
-                        change(k, [was[i], now[i]], [was[i] != now[i]; 2]);
+        if net.kings {
+            // SAFETY: `before` has an accumulator of this network, so it was told.
+            let was = unsafe { before.th.facts.assume_init_ref() };
+            let told = std::mem::replace(&mut e.th.told, true);
+            if e.n_sub == 0 {
+                // A null move changes neither.
+                e.th.facts.write(*was);
+            } else {
+                count!(FACTS, !told);
+                // A position on the way to the one asked about is made of that before it.
+                let (mut pieces, mut colors);
+                let men = match &fuse {
+                    Some((_, pos)) => men(pos),
+                    None => {
+                        // SAFETY: not a null move, so `push_threats` wrote it.
+                        let prev = unsafe { e.th.prev.assume_init_ref() };
+                        (pieces, colors) = (prev.pieces, prev.colors);
+                        for &(piece, sq) in e.sub[..e.n_sub as usize].iter().chain(&e.add[..e.n_add as usize]) {
+                            pieces[piece as usize % 6] ^= bit(sq as usize);
+                            colors[piece as usize / 6] ^= bit(sq as usize);
+                        }
+                        kings::Men { pieces: &pieces, colors: &colors }
                     }
+                };
+                let mut seen = [(0, 0); N];
+                let mut ends = [[std::ptr::null_mut::<*const i8>(); 2]; N];
+                for k in 0..N {
+                    seen[k] = (persps[k], views[k].flip);
+                    ends[k] = [adds[k][na[k]..].as_mut_ptr().cast(), subs[k][ns[k]..].as_mut_ptr().cast()];
+                }
+                let starts = ends;
+                // SAFETY: the lists have room for `KING_ACTIVE` more, and one; the
+                // facts are numbers, and `step` writes them or finds them there.
+                unsafe { was.step(men, &mut *e.th.facts.as_mut_ptr(), told, &seen, king_rows(net), &mut ends) };
+                for k in 0..N {
+                    // SAFETY: `step` moved them on in the same lists.
+                    let [plus, minus] = [0, 1].map(|i| unsafe { ends[k][i].offset_from(starts[k][i]) as usize });
+                    count!(KING_ROWS, plus + minus);
+                    if sparse::AHEAD > 0 {
+                        for r in adds[k][na[k]..][..plus].iter().chain(&subs[k][ns[k]..][..minus]) {
+                            // SAFETY: written just now.
+                            sparse::prefetch_narrow(unsafe { r.assume_init() });
+                        }
+                    }
+                    na[k] += plus;
+                    ns[k] += minus;
                 }
             }
         }
@@ -746,8 +770,8 @@ impl Accumulators {
                     now[sq as usize] = piece;
                 }
                 rebucket(net, cache, out, &before.vals[own], [(&prev.board, rooks), (&now, rooks & !lost)], persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
-                if let Some((l1, stm)) = &mut fuse {
-                    sparse::transform(out, l1, (persp ^ *stm) * (HIDDEN / 2));
+                if let Some((l1, pos)) = &mut fuse {
+                    sparse::transform(out, l1, (persp ^ pos.stm) * (HIDDEN / 2));
                 }
                 continue;
             }
@@ -775,8 +799,8 @@ impl Accumulators {
             let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
             match &mut fuse {
                 // The side to move's products come first.
-                Some((l1, stm)) => {
-                    sparse::update_transform_rows(out, src, add, sub, threat, l1, (persp ^ *stm) * (HIDDEN / 2))
+                Some((l1, pos)) => {
+                    sparse::update_transform_rows(out, src, add, sub, threat, l1, (persp ^ pos.stm) * (HIDDEN / 2))
                 }
                 None => sparse::apply_rows(out, src, add, sub, threat),
             }
@@ -847,6 +871,10 @@ impl Accumulators {
         let e = &mut self.memory.stack[at];
         refresh(net, &mut self.memory.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[2 * self.part + persp], &pos, persp);
         e.computed[2 * self.part + persp] = true;
+        #[cfg(kings)]
+        if net.kings {
+            e.th.tell(&pos);
+        }
     }
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
@@ -867,7 +895,7 @@ impl Accumulators {
             for i in from[0] + 1..ply {
                 self.step(net, i, [WHITE, BLACK], None);
             }
-            self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
+            self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos)));
         } else {
             for persp in [WHITE, BLACK] {
                 self.evaluate_view(net, pos, ply, persp, from[persp], &mut l1);
@@ -891,7 +919,7 @@ impl Accumulators {
         for i in from + 1..ply {
             self.step(net, i, [persp], None);
         }
-        self.step(net, ply, [persp], Some((l1, pos.stm)));
+        self.step(net, ply, [persp], Some((l1, pos)));
     }
 
     /// The accumulator of one view at `ply`, for tests.
@@ -985,6 +1013,7 @@ mod tests {
             let start = crate::threats::tests::STARTS[game % crate::threats::tests::STARTS.len()];
             let mut pos = Position::from_fen(start).unwrap();
             acc.reset(&net, &pos);
+            let mut line = vec![pos];
             for ply in 1..=110 {
                 let legal = pos.legal_moves();
                 if legal.len == 0 {
@@ -1025,12 +1054,17 @@ mod tests {
                     hands += hand as usize;
                     back += (hand && mv.is_promo()) as usize;
                 }
-                // Evaluating only sometimes leaves chains of pending updates.
+                line.push(pos);
+                // Evaluating only sometimes leaves chains of pending updates; and one of
+                // the positions passed on the way may be asked about after all.
                 if rng.next() % 3 == 0 {
-                    assert_eq!(acc.evaluate(&net, &pos, ply), evaluate_fresh(&net, &pos), "{}", pos.fen());
-                    for persp in [WHITE, BLACK] {
-                        let got = acc.vals(ply, persp).unwrap();
-                        assert!(got[..] == scratch(&net.parts[Network::part_of(&pos)], &pos, persp)[..], "view {persp} at {}", pos.fen());
+                    for ply in [ply, ply - rng.next() as usize % ply.min(4)] {
+                        let pos = &line[ply];
+                        assert_eq!(acc.evaluate(&net, pos, ply), evaluate_fresh(&net, pos), "{}", pos.fen());
+                        for persp in [WHITE, BLACK] {
+                            let got = acc.vals(ply, persp).unwrap();
+                            assert!(got[..] == scratch(&net.parts[Network::part_of(pos)], pos, persp)[..], "view {persp} at {}", pos.fen());
+                        }
                     }
                     checked += 1;
                 }

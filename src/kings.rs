@@ -18,17 +18,18 @@
 //! or none, one on dark or none, rooks 0 to 2, a queen or none: 72 kinds. 72 x 72
 //! rows, then 9 x 9 for the numbers of pawns. Light and dark are the view's.
 //!
-//! How it is kept: what the first set says of a position (`Rings`) is seven sets
-//! of squares about each king, the same for both views. They are worked out when
-//! a view is brought up to date and stay with the ply, so a move's changes are
-//! where two of them differ. All lines are followed at once, in four numbers of
-//! 64 bits, without a loop over the men. Material changes only with a capture
-//! or a promotion.
+//! How it is kept: what the first set says of a position is seven sets of squares
+//! about each king, the same for both views (`Facts`). They are worked out when a
+//! view is brought up to date and stay with the ply, so a move changes the rows
+//! where two of them differ. All lines on the board are followed at once, in four
+//! numbers of 64 bits, without a loop over the men.
 
 use crate::answers::Heavy;
 use crate::attacks::king_attacks;
+use crate::nnue::THREAT_HIDDEN;
 use crate::types::*;
 use four::Four;
+use std::hint::select_unpredictable;
 
 const KINDS: usize = 72;
 const MATERIAL: usize = KINDS * KINDS + 81;
@@ -65,22 +66,9 @@ pub const fn count_asked(heavy: Heavy) -> usize {
 
 /// Where the men stand: all that is read of a position.
 #[derive(Clone, Copy)]
-pub struct Men {
-    pub pieces: [u64; 6],
-    pub colors: [u64; 2],
-}
-
-impl Men {
-    /// After a move that took the men `sub` from the board and put `add` on it.
-    #[inline(always)]
-    pub fn after(mut self, sub: &[(u8, u8)], add: &[(u8, u8)]) -> Men {
-        for &(piece, sq) in sub.iter().chain(add) {
-            let b = bit(sq as usize);
-            self.pieces[piece as usize % 6] ^= b;
-            self.colors[piece as usize / 6] ^= b;
-        }
-        self
-    }
+pub struct Men<'a> {
+    pub pieces: &'a [u64; 6],
+    pub colors: &'a [u64; 2],
 }
 
 /// Four sets of squares at once.
@@ -100,6 +88,11 @@ mod four {
         #[inline(always)]
         pub fn all(x: u64) -> Four {
             Four(unsafe { _mm256_set1_epi64x(x as i64) })
+        }
+        /// `a` twice, then `b` twice.
+        #[inline(always)]
+        pub fn pairs(a: u64, b: u64) -> Four {
+            Four(unsafe { _mm256_blend_epi32::<0xF0>(Four::all(a).0, Four::all(b).0) })
         }
         #[inline(always)]
         pub fn and(self, x: Four) -> Four {
@@ -130,21 +123,33 @@ mod four {
                 Four(_mm256_or_si256(up, _mm256_srl_epi64(self.0, _mm_cvtsi32_si128(64 - by as i32))))
             }
         }
-        /// (Squares in one of the eight sets of a pair at least, in two at
-        /// least), where `x` says the first and `y` the second for each four.
+        /// For White and Black each: the squares in one of its four sets
+        /// `once` or more, those in two of them or in one of `twice`, those in
+        /// one of `queens`, and its `men`.
         #[inline(always)]
-        pub fn count([x0, x1]: [Four; 2], [y0, y1]: [Four; 2]) -> ([u64; 2], [u64; 2]) {
+        pub fn sides(once: [Four; 2], twice: [Four; 2], queens: Option<[Four; 2]>, men: &[u64; 2]) -> [Four; 2] {
             unsafe {
-                let (a, b) = (_mm256_unpacklo_epi64(x0.0, x1.0), _mm256_unpackhi_epi64(x0.0, x1.0));
-                let twice = _mm256_or_si256(_mm256_unpacklo_epi64(y0.0, y1.0), _mm256_unpackhi_epi64(y0.0, y1.0));
-                let twice = _mm256_or_si256(twice, _mm256_and_si256(a, b));
+                let low = |x: [Four; 2]| _mm256_unpacklo_epi64(x[0].0, x[1].0);
+                let high = |x: [Four; 2]| _mm256_unpackhi_epi64(x[0].0, x[1].0);
+                let or = |x: __m256i| _mm_or_si128(_mm256_castsi256_si128(x), _mm256_extracti128_si256::<1>(x));
+                let (a, b) = (low(once), high(once));
+                let twice = or(_mm256_or_si256(_mm256_or_si256(low(twice), high(twice)), _mm256_and_si256(a, b)));
                 let once = _mm256_or_si256(a, b);
                 let (a, b) = (_mm256_castsi256_si128(once), _mm256_extracti128_si256::<1>(once));
-                let twice = _mm_or_si128(_mm256_castsi256_si128(twice), _mm256_extracti128_si256::<1>(twice));
-                let twice = _mm_or_si128(twice, _mm_and_si128(a, b));
-                let two = |x: __m128i| [_mm_cvtsi128_si64(x) as u64, _mm_extract_epi64::<1>(x) as u64];
-                (two(_mm_or_si128(a, b)), two(twice))
+                let (once, twice) = (_mm_or_si128(a, b), _mm_or_si128(twice, _mm_and_si128(a, b)));
+                let queens = queens.map_or(_mm_setzero_si128(), |q| or(_mm256_or_si256(low(q), high(q))));
+                let men = _mm_loadu_si128(men.as_ptr().cast());
+                let join = |a, b| Four(_mm256_inserti128_si256::<1>(_mm256_castsi128_si256(a), b));
+                [
+                    join(_mm_unpacklo_epi64(once, twice), _mm_unpacklo_epi64(queens, men)),
+                    join(_mm_unpackhi_epi64(once, twice), _mm_unpackhi_epi64(queens, men)),
+                ]
             }
+        }
+        /// The first set four times.
+        #[inline(always)]
+        pub fn first(self) -> Four {
+            Four(unsafe { _mm256_broadcastq_epi64(_mm256_castsi256_si128(self.0)) })
         }
         /// Squares in any of the four.
         #[inline(always)]
@@ -176,6 +181,11 @@ mod four {
         pub fn all(x: u64) -> Four {
             Four([x; 4])
         }
+        /// `a` twice, then `b` twice.
+        #[inline(always)]
+        pub fn pairs(a: u64, b: u64) -> Four {
+            Four([a, a, b, b])
+        }
         #[inline(always)]
         fn with(self, x: [u64; 4], f: impl Fn(u64, u64) -> u64) -> Four {
             Four([f(self.0[0], x[0]), f(self.0[1], x[1]), f(self.0[2], x[2]), f(self.0[3], x[3])])
@@ -206,16 +216,20 @@ mod four {
         pub fn round(self, by: usize) -> Four {
             self.with([0; 4], |a, _| a.rotate_left(by as u32))
         }
-        /// (Squares in one of the eight sets of a pair at least, in two at
-        /// least), where `x` says the first and `y` the second for each four.
+        /// For White and Black each: the squares in one of its four sets
+        /// `once` or more, those in two of them or in one of `twice`, those in
+        /// one of `queens`, and its `men`.
         #[inline(always)]
-        pub fn count(x: [Four; 2], y: [Four; 2]) -> ([u64; 2], [u64; 2]) {
-            let two = |x: Four, y: Four| {
-                let ([a, b, c, d], [e, f, g, h]) = (x.0, y.0);
-                (a | b | c | d, e | f | g | h | a & b | c & d | (a | b) & (c | d))
-            };
-            let (white, black) = (two(x[0], y[0]), two(x[1], y[1]));
-            ([white.0, black.0], [white.1, black.1])
+        pub fn sides(once: [Four; 2], twice: [Four; 2], queens: Option<[Four; 2]>, men: &[u64; 2]) -> [Four; 2] {
+            [0, 1].map(|c| {
+                let [a, b, d, e] = once[c].0;
+                Four([a | b | d | e, twice[c].any() | a & b | d & e | (a | b) & (d | e), queens.map_or(0, |q| q[c].any()), men[c]])
+            })
+        }
+        /// The first set four times.
+        #[inline(always)]
+        pub fn first(self) -> Four {
+            Four::all(self.0[0])
         }
         /// Squares in any of the four.
         #[inline(always)]
@@ -231,19 +245,14 @@ mod four {
     }
 }
 
-/// What both sides attack, their kings left out: the squares at all, those more
-/// than once, those by a queen.
-struct Attacks {
-    once: [u64; 2],
-    more: [u64; 2],
-    queens: [u64; 2],
-}
-
+/// For White and Black each: the squares that its men attack, the king left out;
+/// those that two or more attack; those that a queen attacks; and its men.
+///
 /// Every line and leap for itself: a square is hit from each side by one man at
 /// most, the first that stands there. So the men of a side that hit a square are
 /// as many as the sets it is in.
 #[inline(always)]
-fn attacks(men: &Men) -> Attacks {
+fn attacks(men: Men) -> [Four; 2] {
     const NOT_A: u64 = !FILE_A;
     const NOT_H: u64 = !FILE_H;
     const NOT_AB: u64 = NOT_A & !(FILE_A << 1);
@@ -262,44 +271,50 @@ fn attacks(men: &Men) -> Attacks {
     let down1 = empty.and(ends_down);
     let down2 = down1.and(down1.down(BY));
     let down4 = down2.and(down2.down(TWICE));
-    let reach_up = |x: Four| {
+    // The squares before the last step from `x` over empty ones.
+    let far_up = |x: Four| {
         let x = x.or(up1.and(x.up(BY)));
         let x = x.or(up2.and(x.up(TWICE)));
         x.or(up4.and(x.up(FOUR)))
     };
-    let reach_down = |x: Four| {
+    let far_down = |x: Four| {
         let x = x.or(down1.and(x.down(BY)));
         let x = x.or(down2.and(x.down(TWICE)));
         x.or(down4.and(x.down(FOUR)))
     };
+    let step_up = |x: Four| x.up(BY).and(ends_up);
+    let step_down = |x: Four| x.down(BY).and(ends_down);
     const LEAP: [u64; 4] = [17, 15, 10, 6];
     let (leaps_up, leaps_down) = (Four::of([NOT_A, NOT_H, NOT_AB, NOT_GH]), Four::of([NOT_H, NOT_A, NOT_GH, NOT_AB]));
 
-    let any_queen = men.pieces[QUEEN] != 0;
-    let mut queens = [0; 2];
-    let side = |colour: usize, queens: &mut u64| {
-        let own = men.colors[colour];
-        let [pawns, knights, bishops, rooks, queen] = [PAWN, KNIGHT, BISHOP, ROOK, QUEEN].map(|kind| men.pieces[kind] & own);
-        let lines = Four::of([rooks, rooks, bishops, bishops]);
-        // Pawns take one step, their way.
-        let (white, black) = if colour == WHITE { (pawns, 0) } else { (0, pawns) };
-        let mut up = reach_up(lines).or(Four::of([0, 0, white, white])).up(BY).and(ends_up);
-        let mut down = reach_down(lines).or(Four::of([0, 0, black, black])).down(BY).and(ends_down);
-        if any_queen {
-            let queen = Four::all(queen);
-            let (u, d) = (reach_up(queen).up(BY).and(ends_up), reach_down(queen).down(BY).and(ends_down));
-            *queens = u.or(d).any();
-            (up, down) = (up.or(u), down.or(d));
-        }
-        let knights = Four::all(knights);
+    let own = [WHITE, BLACK].map(|c| Four::all(men.colors[c]));
+    let lines = Four::pairs(men.pieces[ROOK], men.pieces[BISHOP]);
+    // Pawns take one step, along two of the lines and their way.
+    let pawns = Four::pairs(0, men.pieces[PAWN]);
+    let knights = Four::all(men.pieces[KNIGHT]);
+    let mut up = own.map(|own| far_up(lines.and(own)));
+    let mut down = own.map(|own| far_down(lines.and(own)));
+    up[WHITE] = up[WHITE].or(pawns.and(own[WHITE]));
+    down[BLACK] = down[BLACK].or(pawns.and(own[BLACK]));
+    (up, down) = (up.map(step_up), down.map(step_down));
+    let queens = (men.pieces[QUEEN] != 0).then(|| {
+        let queens = Four::all(men.pieces[QUEEN]);
+        [WHITE, BLACK].map(|c| {
+            let queens = queens.and(own[c]);
+            let (u, d) = (step_up(far_up(queens)), step_down(far_down(queens)));
+            // On no line both a queen and another are the first.
+            (up[c], down[c]) = (up[c].or(u), down[c].or(d));
+            u.or(d)
+        })
+    });
+    let counted = [WHITE, BLACK].map(|c| {
+        let knights = knights.and(own[c]);
         let (leap_up, leap_down) = (knights.up(LEAP).and(leaps_up), knights.down(LEAP).and(leaps_down));
-        let (once, more) = (up.or(down), up.and(down));
+        let (once, more) = (up[c].or(down[c]), up[c].and(down[c]));
         let (once, more) = (once.or(leap_up), more.or(once.and(leap_up)));
         (once.or(leap_down), more.or(once.and(leap_down)))
-    };
-    let (white, black) = (side(WHITE, &mut queens[0]), side(BLACK, &mut queens[1]));
-    let (once, more) = Four::count([white.0, black.0], [white.1, black.1]);
-    Attacks { once, more, queens }
+    });
+    Four::sides(counted.map(|c| c.0), counted.map(|c| c.1), queens, &men.colors)
 }
 
 /// The squares at most two files and two ranks from each.
@@ -324,123 +339,213 @@ static NEAR: [u64; 64] = {
 /// from the corner.
 const CENTRE: usize = 18;
 
-/// First row of each square about a king: whether it is the other side's king,
-/// whether it is Black's, whether the view is mirrored, and the square.
-static PLACES: [[[[u16; 64]; 2]; 2]; 2] = {
+/// Where the rows of each square about a king begin, in bytes: whose view, whether
+/// it is mirrored, whether it is Black's king, and the square.
+static PLACES: [[[[u32; 64]; 2]; 2]; 2] = {
     let mut t = [[[[0; 64]; 2]; 2]; 2];
     let mut i = 0;
     while i < 8 * 25 {
-        let (other, black, mirror, rank, file) = (i / 100, i / 50 % 2, i / 25 % 2, i / 5 % 5, i % 5);
+        let (persp, mirror, black, rank, file) = (i / 100, i / 50 % 2, i / 25 % 2, i / 5 % 5, i % 5);
         let ahead = if black == 1 { 4 - rank } else { rank };
         let place = ahead * 5 + if mirror == 1 { 4 - file } else { file };
         // The king itself has none.
         let place = place - (place > SQUARES / 2) as usize;
-        t[other][black][mirror][rank * 8 + file] = (MATERIAL + (other * SQUARES + place) * CODES) as u16;
+        t[persp][mirror][black][rank * 8 + file] = ((MATERIAL + ((black ^ persp) * SQUARES + place) * CODES) * THREAT_HIDDEN) as u32;
         i += 1;
     }
     t
 };
 
-/// The number of what a square says, by the sets it is in (`Rings`).
-static CODE: [u8; 128] = {
-    let mut t = [0; 128];
+/// Which of these rows it is, in bytes too, by the sets of `Facts` that the
+/// square is in.
+static CODE: [u16; 256] = {
+    let mut t = [0; 256];
     let mut i = 0;
-    while i < 128 {
+    while i < 256 {
         let how = (i >> 1 & 1) * 2 + (i >> 2 & 1);
-        let guards = (i >> 3 & 1) + (i >> 4 & 1);
+        let guards = (i >> 4 & 1) + (i >> 5 & 1);
         // Both kinds of men on one square there never are.
-        let man = (i >> 5) % 3;
-        t[i] = (how * 9 + guards * 3 + man) as u8;
+        let man = ((i >> 7 & 1) + 2 * (i >> 3 & 1)) % 3;
+        t[i] = ((how * 9 + guards * 3 + man) * THREAT_HIDDEN) as u16;
         i += 1;
     }
     t
 };
 
-/// What a position says of the squares about White's king and Black's, as sets
-/// of the squares that the other side attacks: all of them, twice, by a queen,
-/// guarded | guarded twice, with a man of the king's side, with one of the
-/// other's.
+/// What a position says to these inputs, whoever looks at it.
 #[derive(Clone, Copy)]
-pub struct Rings([[Four; 2]; 2]);
+pub struct Facts {
+    /// Of the squares about White's king and Black's, with the king at `CENTRE`:
+    /// those that the other side attacks, twice, with a queen, and has a man on;
+    /// then of the same squares those that the king's side guards, twice, nothing,
+    /// and has a man on.
+    rings: [[Four; 2]; 2],
+    /// `material`, and what tells whether it is still that: the men and the pawns.
+    kinds: [u8; 8],
+    men: u32,
+}
 
-impl Rings {
+impl Facts {
     #[inline(always)]
-    pub fn of(men: &Men) -> Rings {
-        let by = attacks(men);
-        let king = [WHITE, BLACK].map(|c| (men.pieces[KING] & men.colors[c]).trailing_zeros() as usize & 63);
-        Rings([WHITE, BLACK].map(|side| {
-            let (sq, foe) = (king[side], side ^ 1);
-            let step = king_attacks(king[foe]);
-            let hit = Four::all((by.once[foe] | step) & NEAR[sq]);
-            let turn = CENTRE.wrapping_sub(sq) & 63;
-            let first = Four::of([!0, by.more[foe] | by.once[foe] & step, by.queens[foe], by.once[side]]);
-            let second = Four::of([by.more[side], men.colors[side], men.colors[foe], 0]);
-            [first.and(hit).round(turn), second.and(hit).round(turn)]
-        }))
+    pub fn of(men: Men) -> Facts {
+        Facts { rings: rings(men), kinds: material(men), men: count(men) }
     }
 
-    /// What the square says of the king of `side`: its first set tells whether
+    /// The facts of a position with these `men`, one move after that of `self`, to
+    /// `now` unless they are `told` already, and the rows in which the two differ,
+    /// as `changes` gives them. By itself, for it needs all registers.
+    ///
+    /// # Safety
+    /// As for `changes`.
+    #[inline(never)]
+    pub unsafe fn step<const N: usize>(
+        &self,
+        men: Men,
+        now: &mut Facts,
+        told: bool,
+        views: &[(usize, usize); N],
+        weights: *const i8,
+        ends: &mut [[*mut *const i8; 2]; N],
+    ) {
+        if !told {
+            let count = count(men);
+            // Neither men nor pawns ever grow in number.
+            *now = Facts { rings: rings(men), kinds: if count == self.men { self.kinds } else { material(men) }, men: count };
+        }
+        unsafe { self.changes(now, views, weights, ends) }
+    }
+
+    /// What the square says of the king of `side`: the lowest bit tells whether
     /// anything.
     #[inline(always)]
     fn at(&self, side: usize, sq: usize) -> usize {
-        self.0[side][0].at(sq) | self.0[side][1].at(sq) << 4
+        self.rings[side][0].at(sq) | self.rings[side][1].at(sq) << 4
     }
 
-    /// The rows in which `self` and `now` differ, for each of `views` (side and
-    /// orientation): for every square one call of `each` for each view, with
-    /// the row that goes, the one that comes, and which of them there is.
+    /// The rows in which `self` and `now` differ, as addresses in the weights
+    /// that start at `weights`, for each of `views` (side and orientation): those
+    /// that come to the first of its two `ends` of lists, those that go to the
+    /// second, and both are moved on.
+    ///
+    /// # Safety
+    /// Each list must have room for `MAX_ACTIVE` and one more.
     #[inline(always)]
-    pub fn changes<const N: usize>(&self, now: &Rings, views: [(usize, usize); N], mut each: impl FnMut(usize, [usize; 2], [bool; 2])) {
+    unsafe fn changes<const N: usize>(
+        &self,
+        now: &Facts,
+        views: &[(usize, usize); N],
+        weights: *const i8,
+        lists: &mut [[*mut *const i8; 2]; N],
+    ) {
+        let mut ends = *lists;
         let differ = |side: usize| {
-            let ([a, b], [c, d]) = (self.0[side], now.0[side]);
+            let ([a, b], [c, d]) = (self.rings[side], now.rings[side]);
             a.xor(c).or(b.xor(d)).any()
         };
-        let mut left = [differ(WHITE), differ(BLACK)];
-        // One loop for both kings: its end is hard enough to foretell once.
-        for _ in 0..left[0].count_ones() + left[1].count_ones() {
-            let side = (left[0] == 0) as usize;
-            let sq = pop_lsb(&mut left[side]);
-            let says = [self.at(side, sq), now.at(side, sq)];
-            for (k, &(persp, flip)) in views.iter().enumerate() {
-                let place = PLACES[side ^ persp][side][flip >> 1 & 1][sq & 63] as usize;
-                each(k, says.map(|x| place + CODE[x & 127] as usize), says.map(|x| x & 1 != 0));
+        let (mut white, mut black) = (differ(WHITE), differ(BLACK));
+        let places = views.map(|(persp, flip)| &PLACES[persp & 1][flip >> 1 & 1]);
+        // SAFETY: at most 24 squares of each king differ, and the caller's room.
+        unsafe {
+            // One loop for both kings: its end is hard enough to foretell once.
+            for _ in 0..white.count_ones() + black.count_ones() {
+                let side = (white == 0) as usize;
+                let left = select_unpredictable(side == WHITE, white, black);
+                let sq = left.trailing_zeros() as usize & 63;
+                black = select_unpredictable(side == WHITE, black, black & black.wrapping_sub(1));
+                white &= white.wrapping_sub(1);
+                let (gone, come) = (self.at(side, sq), now.at(side, sq));
+                let (from, to) = (CODE[gone] as usize, CODE[come] as usize);
+                for k in 0..N {
+                    // Both, whether there is one or not, and the next over it.
+                    let place = weights.wrapping_add(places[k][side][sq] as usize);
+                    let [add, sub] = &mut ends[k];
+                    add.write(place.wrapping_add(to));
+                    *add = add.add(come & 1);
+                    sub.write(place.wrapping_add(from));
+                    *sub = sub.add(gone & 1);
+                }
+            }
+            if self.kinds != now.kinds {
+                for (k, &(persp, flip)) in views.iter().enumerate() {
+                    let [add, sub] = &mut ends[k];
+                    for (gone, come) in self.material_rows(persp, flip).into_iter().zip(now.material_rows(persp, flip)) {
+                        add.write(weights.wrapping_add(come * THREAT_HIDDEN));
+                        *add = add.add((gone != come) as usize);
+                        sub.write(weights.wrapping_add(gone * THREAT_HIDDEN));
+                        *sub = sub.add((gone != come) as usize);
+                    }
+                }
             }
         }
+        *lists = ends;
     }
+
+    /// The two rows of material for the side `persp` with view orientation `flip`.
+    #[inline(always)]
+    fn material_rows(&self, persp: usize, flip: usize) -> [usize; 2] {
+        // Flipping the ranks turns light into dark, mirroring the files does it again.
+        let turned = (persp == BLACK) ^ (flip & 7 != 0);
+        let kind = |side: usize| self.kinds[2 * side + turned as usize] as usize;
+        let pawns = |side: usize| self.kinds[4 + side] as usize;
+        [kind(persp) * KINDS + kind(persp ^ 1), KINDS * KINDS + pawns(persp) * 9 + pawns(persp ^ 1)]
+    }
+
+    /// All rows of one view, as `changes` gives them. Returns how many.
+    pub fn active(&self, view: (usize, usize), weights: *const i8, out: &mut [*const i8; MAX_ACTIVE + 1]) -> usize {
+        let nothing = Facts { rings: [[Four::all(0); 2]; 2], ..*self };
+        let mut none = [std::ptr::null(); MAX_ACTIVE + 1];
+        let mut ends = [[out.as_mut_ptr(), none.as_mut_ptr()]];
+        // SAFETY: the room is there.
+        let n = unsafe {
+            nothing.changes(self, &[view], weights, &mut ends);
+            ends[0][0].offset_from(out.as_ptr()) as usize
+        };
+        for (i, row) in self.material_rows(view.0, view.1).into_iter().enumerate() {
+            out[n + i] = weights.wrapping_add(row * THREAT_HIDDEN);
+        }
+        n + 2
+    }
+}
+
+/// `Facts::rings`.
+#[inline(always)]
+fn rings(men: Men) -> [[Four; 2]; 2] {
+    let by = attacks(men);
+    let king = [WHITE, BLACK].map(|c| (men.pieces[KING] & men.colors[c]).trailing_zeros() as usize & 63);
+    [WHITE, BLACK].map(|side| {
+        let (sq, foe) = (king[side], side ^ 1);
+        // With the other king: what it attacks, and twice where others do.
+        let step = Four::all(king_attacks(king[foe]));
+        let once = by[foe].first();
+        let foes = by[foe].or(step.and(once.and(Four::of([0, !0, 0, 0])).or(Four::of([!0, 0, 0, 0]))));
+        let hit = once.or(step).and(Four::all(NEAR[sq]));
+        let turn = CENTRE.wrapping_sub(sq) & 63;
+        [foes.and(hit).round(turn), by[side].and(hit).and(Four::of([!0, !0, 0, !0])).round(turn)]
+    })
+}
+
+#[inline(always)]
+fn count(men: Men) -> u32 {
+    (men.colors[0] | men.colors[1]).count_ones() << 8 | men.pieces[PAWN].count_ones()
 }
 
 /// Light squares are those whose rank and file add up to an odd number.
 const LIGHT: u64 = 0x55AA_55AA_55AA_55AA;
 
-/// The two rows of material for the side `persp` with view orientation `flip`.
+/// White's kind of pieces, in a view that keeps the shades of the squares and in
+/// one that turns them round, then Black's two; and the pawns of each.
 #[inline(always)]
-pub fn material(men: &Men, persp: usize, flip: usize) -> [usize; 2] {
-    // Flipping the ranks turns light into dark, mirroring the files does it again.
-    let light = if (persp == BLACK) ^ (flip & 7 != 0) { !LIGHT } else { LIGHT };
-    let [(own, pawns), (other, others)] = [persp, persp ^ 1].map(|side| {
-        let of = |kind: usize| men.pieces[kind] & men.colors[side];
-        let many = |kind: usize, most: u32| of(kind).count_ones().min(most) as usize;
-        let bishops = (of(BISHOP) & light != 0) as usize + 2 * (of(BISHOP) & !light != 0) as usize;
-        (((many(KNIGHT, 2) * 4 + bishops) * 3 + many(ROOK, 2)) * 2 + many(QUEEN, 1), many(PAWN, 8))
-    });
-    [own * KINDS + other, KINDS * KINDS + pawns * 9 + others]
-}
-
-/// The active rows of one view. Returns how many were written to `out`.
-pub fn active(men: &Men, persp: usize, flip: usize, out: &mut [u32; MAX_ACTIVE]) -> usize {
-    let [a, b] = material(men, persp, flip);
-    (out[0], out[1]) = (a as u32, b as u32);
-    let mut n = 2;
-    let rings = Rings::of(men);
+fn material(men: Men) -> [u8; 8] {
+    let mut out = [0; 8];
     for side in [WHITE, BLACK] {
-        let mut left = rings.0[side][0].any();
-        while left != 0 {
-            let sq = pop_lsb(&mut left);
-            out[n] = PLACES[side ^ persp][side][flip >> 1 & 1][sq] as u32 + CODE[rings.at(side, sq)] as u32;
-            n += 1;
-        }
+        let of = |kind: usize| men.pieces[kind] & men.colors[side];
+        let many = |kind: usize, most: u32| of(kind).count_ones().min(most);
+        let (light, dark) = ((of(BISHOP) & LIGHT != 0) as u32, (of(BISHOP) & !LIGHT != 0) as u32);
+        let kind = |bishops: u32| (((many(KNIGHT, 2) * 4 + bishops) * 3 + many(ROOK, 2)) * 2 + many(QUEEN, 1)) as u8;
+        (out[2 * side], out[2 * side + 1]) = (kind(light + 2 * dark), kind(dark + 2 * light));
+        out[4 + side] = many(PAWN, 8) as u8;
     }
-    n
+    out
 }
 
 #[cfg(test)]
@@ -499,6 +604,13 @@ pub mod tests {
         out
     }
 
+    /// The active rows of a view by their numbers.
+    fn numbers(facts: &Facts, persp: usize, flip: usize) -> Vec<usize> {
+        let mut out = [std::ptr::null(); MAX_ACTIVE + 1];
+        let n = facts.active((persp, flip), std::ptr::null(), &mut out);
+        out[..n].iter().map(|row| row.addr() / THREAT_HIDDEN).collect()
+    }
+
     /// The rows found with all lines at once are those of the definition, for
     /// both sides and both ways round.
     #[test]
@@ -521,9 +633,7 @@ pub mod tests {
                 }
                 pos.make(legal.get(next() % legal.len));
                 for (persp, mirror) in [(WHITE, 0), (WHITE, 7), (BLACK, 0), (BLACK, 7)] {
-                    let mut out = [0; MAX_ACTIVE];
-                    let n = active(&Men { pieces: pos.pieces, colors: pos.colors }, persp, persp * 56 ^ mirror, &mut out);
-                    let mut rows: Vec<usize> = out[..n].iter().map(|&f| f as usize).collect();
+                    let mut rows = numbers(&Facts::of(Men { pieces: &pos.pieces, colors: &pos.colors }), persp, persp * 56 ^ mirror);
                     rows.sort();
                     assert_eq!(rows, plain(&pos, persp, mirror != 0), "view {persp}, mirror {mirror} of {}", pos.fen());
                     rows.iter().for_each(|&f| seen[f] = true);

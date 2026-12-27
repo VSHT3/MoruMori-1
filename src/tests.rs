@@ -225,6 +225,7 @@ fn legality_matches_make() {
             assert_eq!(pos.key_after(m), next.hash, "{} in {}", m.to_uci(), pos.fen());
             assert_eq!(pos.table_key_after(m), next.table_key(), "{} in {}", m.to_uci(), pos.fen());
         }
+        pos.table_keys_after(all.as_slice(), |i, key| assert_eq!(key, pos.table_key_after(all.get(i)), "{}", pos.fen()));
     }
 }
 

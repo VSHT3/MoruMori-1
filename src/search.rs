@@ -2008,6 +2008,7 @@ impl Worker {
     /// less will do for a score below `beta`: it only says how deep to search `mv`, while
     /// one from beta on may end the node. (Asking the table about the replies is a known idea,
     /// "enhanced transposition cutoffs"; there it is asked of a node, not of this test.)
+    #[inline(never)]
     fn known_rival(&self, pos: &Position, mv: Move, bar: i32, beta: i32, look: i32, ply: usize) -> Option<i32> {
         // An entry knows nothing of the path: neither of a repetition at hand nor
         // of the end of the fifty moves.
@@ -2016,14 +2017,20 @@ impl Worker {
         }
         let mut list = MoveList::new();
         pos.gen_moves(&mut list, true, true);
-        for &m in list.as_slice() {
-            self.sh.tt.prefetch(pos.table_key_after(m));
-        }
-        for &m in list.as_slice() {
-            let Some(e) = self.sh.tt.probe(pos.table_key_after(m), ply + 1) else { continue };
+        let mut keys = [const { MaybeUninit::<u64>::uninit() }; MAX_MOVES];
+        pos.table_keys_after(list.as_slice(), |i, key| {
+            self.sh.tt.prefetch(key);
+            keys[i].write(key);
+        });
+        // (What is too shallow for either use is no answer at all.)
+        let least = (look - 1).min((look - 3).max(1));
+        for (&m, key) in list.as_slice().iter().zip(&keys) {
+            // SAFETY: one was written for each move of the list.
+            let key = unsafe { key.assume_init() };
+            let Some(e) = self.sh.tt.probe_at_most(key, least, ply + 1) else { continue };
             let score = -e.score;
-            let deep = e.depth >= look - 1 || e.depth >= (look - 3).max(1) && score < beta;
-            if e.bound & BOUND_UPPER != 0 && score >= bar && score < MATE_IN_MAX && deep && m != mv && pos.is_legal(m) {
+            let deep = e.depth >= look - 1 || score < beta;
+            if score >= bar && score < MATE_IN_MAX && deep && m != mv && pos.is_legal(m) {
                 return Some(score);
             }
         }

@@ -161,9 +161,16 @@ def level_book():
     return {" ".join(line.split()[:4]) for line in open(path)} if os.path.exists(path) else set()
 
 
+# How a game ends that both engines played by the rules, in fastchess's words, and
+# the share of others (an illegal move, a disconnect, a stall) that an opponent may have.
+PLAYED = ("", "normal", "adjudication", "time forfeit")
+BROKEN_LIMIT = 0.02
+
+
 def games(runs, book=None):
-    """{opponent: [(points, draws) of each pair of games]}, time losses."""
-    level, pairs, late, seen, played = level_book(), {}, [0, 0], set(), set()
+    """{opponent: [(points, draws) of each pair of games]}, time losses. An
+    opponent with too many broken games is left out: they say nothing about strength."""
+    level, pairs, late, seen, played, ends = level_book(), {}, [0, 0], set(), set(), {}
     for run in runs:
         for s in shards(run):
             played.add((s["cand"]["sha"], s["cand"]["net"], s.get("release", "-"), s["tc"], s.get("threads", 1)))
@@ -176,6 +183,8 @@ def games(runs, book=None):
                 seen.update((opp, fen) for fen in r["openings"])
                 if r["w"] + r["l"] + r["d"] != 2 * len(r["openings"]):
                     sys.exit(f"{run}, shard {s['shard']}, {opp}: not two games on every opening")
+                for how, n in r["terminations"].items():
+                    ends.setdefault(opp, [0, 0])[how in PLAYED] += n
                 late[0] += r["time_losses"]
                 late[1] += r["opp_time_losses"]
                 for fen, points in r["openings"].items():
@@ -186,6 +195,13 @@ def games(runs, book=None):
                         pairs.setdefault(opp, []).append((points, drawn))
     if len(played) > 1:
         sys.exit("runs of different builds, clocks or threads are not read together")
+    for opp, (broken, whole) in ends.items():
+        out = broken > BROKEN_LIMIT * (broken + whole)
+        if out:
+            pairs.pop(opp, None)
+        if broken and book is None:
+            print(f"!!! {broken} of {broken + whole} games against {opp} ended by an illegal move, a disconnect or a stall: "
+                  + ("LEFT OUT, read its PGNs first" if out else "they count as lost by whoever broke them"))
     return pairs, late
 
 

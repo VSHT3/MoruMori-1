@@ -38,7 +38,7 @@ What is read, set on 27 December 2026 before the first game:
   only when both move, each alone at a loss. So in the same Holm stand two sums set before the games: both to less
   effort, and one to less and the other to more. A step's own cost cancels in them as in every c.
 - What cancels too is how much better two groups go the same way than opposite ways, V(++) + V(--) - V(+-) - V(-+)
-  over 4, their product. It decides how far the set may go: where two rules stand in for each other and both
+  over 4, their product. It decides how far the set may go: where two rules leave out the same moves and both
   want to act more, each at its own best is too much. The pairs of costs in which both lean on one side show it,
   but only to about +/- 3.4 Elo, more than what is looked for. So seven products named before the games (PRODUCTS)
   are read, pulled hard towards what older games let expect of them (the games keep a quarter of the weight), and all
@@ -57,10 +57,12 @@ broken off at any time. The hash grows with the nodes, 4 MB for each 25,000. All
 
 import argparse
 import glob
+import itertools
 import json
 import math
 import os
 import random
+import re
 import signal
 import subprocess
 import sys
@@ -91,7 +93,20 @@ PRODUCTS = {("count", "history"): (-1.8, 1), ("null", "test"): (1.2, 1), ("count
 
 
 # A rule that rides and the group it should be read with: its worth where the group leans to either side.
-RULE_AND_GROUP = [("f_s7_loud_out", "history"), ("f_full_looks", "plies")]
+RULE_AND_GROUP = [("f_s7_loud_out", "history"), ("f_v_known_near", "test")]
+
+# How far a rider moves what a group moves, in steps of the group (4 quarters), above zero as less effort does: mean of
+# 100,000 and 400,000 nodes, counted before the games. Every group is read with each rider on for half of the sides, so
+# a sum far from zero means that its best value is read from a wrong place. At most a fifth each, a tenth together.
+LEANS_ON = {
+    "late_quiet": {"f_same_reply": -0.015, "f_dr_cap": -0.015, "f_dr_lost": 0.015, "f_v_graded": 0.01, "f_pat_no_vote": -0.005, "f_p4_after": 0.015},
+    "late_quiet_deep": {"f_same_reply": 0.11, "f_dr_cap": 0.01, "f_dr_lost": -0.015, "f_dr_new": 0.055, "f_v_graded": -0.03, "f_pat_no_vote": 0.01,
+                        "f_d3_hard_won": -0.015, "f_p4_after": 0.03, "f_far_raise": 0.025},
+    "history": {"f_s7_loud_out": 0.06},
+}
+
+# What a rider costs in time, in Elo at 60+0.6: games at fixed nodes do not charge it, so it is taken off before the line.
+PRICE = {"f_v_known_near": 1.7}
 
 
 def pairs_of(names, pairs=tuple(PRODUCTS)):
@@ -102,6 +117,73 @@ def pairs_of(names, pairs=tuple(PRODUCTS)):
 def rules_of(names):
     """The places of RULE_AND_GROUP among the names."""
     return [(names.index(f), names.index(f"lean_{n}")) for f, n in RULE_AND_GROUP if f in names and f"lean_{n}" in names]
+
+
+def shared():
+    """Every constant of src/params.rs that groups move: (today's value, its bounds, [(group, less, more)])."""
+    text = (Path(__file__).resolve().parents[1] / "src" / "params.rs").read_text()
+    out = {}
+    for group, constants in re.findall(r'^    \("(\w+)", &\[(.*)\]\),$', text, re.M):
+        for name, less, more in re.findall(r'\("(\w+)", (-?\d+), (-?\d+)\)', constants):
+            now, low, high = map(int, re.search(rf"^    {name} = (-?\d+), (-?\d+), (-?\d+)", text, re.M).groups())
+            out.setdefault(name, (now, low, high, []))[3].append((group, int(less), int(more)))
+    return out
+
+
+def asked(constant, by):
+    """Where the leanings (group: quarters) put a constant before its bounds, as `leaned` in src/params.rs does."""
+    now, _, _, groups = constant
+    quarters = sum((less - now if by.get(g, 0) > 0 else now - more) * by.get(g, 0) for g, less, more in groups)
+    return now + int(math.copysign(math.floor(abs(quarters) / 4 + 0.5), quarters))
+
+
+def cuts(widths):
+    """Where groups together ask a constant past its bounds, which the engine would cut without a word:
+    (constant, the leanings, the value asked for, the bound). Every company is tried."""
+    out = []
+    for name, constant in shared().items():
+        _, low, high, groups = constant
+        for ways in itertools.product((1, 0, -1), repeat=len(groups)):
+            by = {g: way * widths.get(g, 4) for (g, *_), way in zip(groups, ways)}
+            value = asked(constant, by)
+            if not low <= value <= high:
+                out.append((name, by, value, min(max(value, low), high)))
+    return out
+
+
+def was_cut(row, names, widths):
+    """Whether a side of this pair asked for a value past its bound."""
+    past = CUT.setdefault(tuple(sorted(widths.items())), [by for _, by, _, _ in cuts(widths)])
+    sides = [{n[5:]: LEVEL[c] * widths.get(n[5:], 4) for n, c in zip(names, side) if n.startswith("lean_")} for side in row[4:6]]
+    return any(all(side.get(g, 0) == v for g, v in by.items()) for by in past for side in sides)
+
+
+CUT = {}
+
+
+def told(cut):
+    name, by, value, bound = cut
+    return f"{name}: {' with '.join(f'{g} {v:+d}' for g, v in by.items() if v)} asks for {value}, the bound is {bound}"
+
+
+def reined(widths):
+    """These widths, or the widest below them at which nothing is cut: of the groups that share the constant the one with the widest step gives way."""
+    widths = dict(widths)
+    while found := cuts(widths):
+        name = max((g for g, v in found[0][1].items() if v), key=lambda g: widths.get(g, 4))
+        widths[name] = widths.get(name, 4) - 1
+    return widths
+
+
+def leaned_on(group, names, width):
+    """Who leans on a group, and the sum, as text. A step twice as wide is moved half as far."""
+    some = {f: v * 4 / width for f, v in LEANS_ON.get(group, {}).items() if f in names}
+    if not some:
+        return ""
+    total = sum(some.values())
+    # On for half of the sides, at a step that costs 4 Elo: c moves by 2 x 4 for a whole step.
+    return "  riders lean on it: " + ", ".join(f"{f} {v:+.2f}" for f, v in sorted(some.items(), key=lambda x: -abs(x[1]))) \
+        + f"; all {total:+.2f} of a step, which alone gives a c of about {-8 * total:+.1f}"
 
 
 def is_effort(name):
@@ -197,6 +279,8 @@ def run(a):
     widths = {k: int(v) for k, v in (part.split("=") for part in a.widths.split(",") if part)}
     if not {f"lean_{n}" for n in widths} <= set(names) or not all(1 <= w <= MOST.get(n, 8) for n, w in widths.items()):
         sys.exit(f"--widths: a group of this engine and its step in quarters, at most {MOST} or 8, not {a.widths}")
+    if found := cuts(widths):
+        sys.exit("--widths: the engine would cut a constant at its bound:\n" + "\n".join(map(told, found)))
     rivals = [part.split(":") for part in a.rivals.split(",") if part]
     named = [n for some in rivals for n in some]
     if not set(named) <= {n for n in names if n.startswith("f_")} or len(set(named)) < len(named) or any(len(some) < 2 for some in rivals):
@@ -257,6 +341,8 @@ def read(sources, bench):
     if not sizes:
         sys.exit("no pairs")
     print(f"{chains} chains, book {first['book'][:16]}, widths {first['widths'] or 'all 4'}")
+    hurt = [sum(was_cut(row, first["names"], first["widths"]) for row in rows) for rows in sizes.values()]
+    print(f"pairs in which the engine cut a value at its bound: {sum(hurt)} of {sum(map(len, sizes.values()))}")
     return first["names"], dict(sorted(sizes.items())), first["widths"]
 
 
@@ -306,16 +392,21 @@ def costs(a):
     fits = {n: fit(rows, names) for n, rows in sizes.items()}
     print("Cost of a step, both ways together, Elo; directions are not looked at here.\n")
     print(f"{'group':<18}" + "".join(f"{n:>17,}" for n in fits) + f"{'together':>17}")
-    widths = []
+    widths = {}
     for i, name in enumerate(leans):
         at = len(names) + i
         found = [(f["b"][at], math.sqrt(f["cov"][at, at])) for f in fits.values()]
         cost, se = pooled(*zip(*found))
+        flat, dear = is_effort(name) and cost + se < 2, is_effort(name) and cost > 12
         print(f"{name[5:]:<18}" + "".join(f"{v:>+10.1f} +/-{1.96 * e:>3.1f}" for v, e in found) + f"{cost:>+10.1f} +/-{1.96 * se:>3.1f}"
-              + ("  a wider step" if cost < 2 and is_effort(name) else "  half the step" if cost > 12 and is_effort(name) else ""))
-        if is_effort(name) and not 2 <= cost <= 12:
-            widths.append(f"{name[5:]}={MOST.get(name[5:], 8) if cost < 2 else 2}")
-    print(f"\nBy the rule (under 2 Elo twice the step or the widest there is, over 12 half): --widths {','.join(widths) or '(none)'}")
+              + ("  a wider step" if flat else "  half the step" if dear else ""))
+        if flat or dear:
+            widths[name[5:]] = MOST.get(name[5:], 8) if flat else 2
+    fit_together = reined(widths)
+    text = lambda w: ",".join(f"{k}={v}" for k, v in w.items() if v != 4) or "(none)"  # noqa: E731
+    print(f"\nBy the rule (twice the step, or the widest there is, if the cost and one standard error are under 2 Elo; half if it is over 12): {text(widths)}")
+    print("In company the engine would cut: " + ("; ".join(map(told, cuts(widths))) or "nothing"))
+    print(f"--widths {text(fit_together)}")
 
 
 def analyse(a):
@@ -369,6 +460,10 @@ def analyse(a):
     print(f"{'mean of effort':<18}" + "".join(f"{pick @ f['b'][k:]:>+10.1f} +/-{1.96 * math.sqrt(pick @ f['cov'][k:, k:] @ pick):>4.1f}" for f in fits.values()))
 
 
+# So much of a step's cost is taken off c before a value moves. In made-up nights in which the two sides of every hill
+# fall by a fifth more or less, the set wins as much with it and is worth less than nothing less often (4.2 for 6.1%).
+LOPSIDED = 0.2
+
 # Sizes from here on speak for long games.
 LONG = 400000
 
@@ -398,6 +493,8 @@ def own_best(c, c_se, cost, cost_se, products=()):
     import numpy as np
     c, spread = shrink(c, c_se)
     cost = np.maximum(shrink(cost, cost_se)[0], 1)
+    # A hill that falls faster on one side reads like a direction: a fifth of the cost is not followed.
+    c = np.sign(c) * np.maximum(np.abs(c) - LOPSIDED * cost, 0)
     alone = np.clip(c / (4 * cost), -1, 1)
     link = np.zeros((len(c), len(c)))
     for i, j, worth in products:
@@ -412,7 +509,7 @@ def own_best(c, c_se, cost, cost_se, products=()):
 
 def moved_values(moves, widths):
     """The constants of src/params.rs after these moves (group: steps)."""
-    import re
+    # A move is at most a step, and no company of steps meets a bound (`cuts`).
     text = (Path(__file__).resolve().parents[1] / "src" / "params.rs").read_text()
     by = {}
     for group, constants in re.findall(r'^    \("(\w+)", &\[(.*)\]\),$', text, re.M):
@@ -444,6 +541,9 @@ def long_games(names, effort, fits, widths):
     family = holm([*p[effort], *(two_sided(v.mean() / e) for _, v, e in sums)])
     p[effort] = family[:effort.sum()]
     riders = np.array([n.startswith("f_") for n in names])
+    price = np.array([PRICE.get(n, 0) for n in names])
+    mean, z = mean - price, (mean - price) / se
+    p[riders] = [two_sided(v) for v in z[riders]]
     p[riders] = holm(p[riders])
     # What a step costs is taken over all sizes: it is known far worse than c.
     leans = [i for i, n in enumerate(names) if n.startswith("lean_")]
@@ -465,7 +565,9 @@ def long_games(names, effort, fits, widths):
         i = those[j]
         passes = p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1
         print(f"{names[i][5:]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{cost[i]:>+9.1f} +/-{1.96 * cost_se[i]:>3.1f}"
-              f"{alone[j]:>+9.2f}{move[j]:>+9.2f}{gain[j]:>+9.2f}" + (f"  WRONG SIDE: {'less' if mean[i] > 0 else 'more'} effort is better" if passes else ""))
+              f"{alone[j]:>+9.2f}{move[j]:>+9.2f}{gain[j]:>+9.2f}" + (f"  WRONG SIDE: {'less' if mean[i] > 0 else 'more'} effort is better" if passes else "") + leaned_on(names[i][5:], names, widths.get(names[i][5:], 4)))
+    print("(WRONG SIDE says that the two sides of the step differ. A hill that falls faster on one side reads the same way though today's"
+          " value is its top: only a match of the set decides.)")
     for i in np.flatnonzero(~effort & ~riders):
         print(f"{names[i].removeprefix('lean_'):<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}  (p not corrected)")
     for (what, v, e), q in zip(sums, family[effort.sum():]):
@@ -481,11 +583,11 @@ def long_games(names, effort, fits, widths):
             v, e = (2 * x for x in pooled(*zip(*(f["together"][n] for f in fits.values()))))
             print(f"RULE AND GROUP: {names[i]} is worth {v:+.1f} +/- {1.96 * e:.1f} Elo more where {names[j][5:]} leans to less effort than on average, as much"
                   f" less where to more (all sizes); without the rule c of {names[j][5:]} is {mean[j] - v:+.1f} +/- {1.96 * math.hypot(se[j], e):.1f}")
-        print(f"\nRIDERS, on over off in the company of half the others, the same sizes; p corrected for {riders.sum()} riders"
-              f"\n{'rule':<18}{'worth':>16}{'z':>6}{'p':>6}" + "".join(f"{n:>17,}" for n in fits))
+        print(f"\nRIDERS, on over off in the company of half the others, the same sizes, less their price in time (the sizes one by one are without it); p corrected for {riders.sum()} riders"
+              f"\n{'rule':<18}{'worth':>16}{'z':>6}{'p':>6}{'price':>7}" + "".join(f"{n:>17,}" for n in fits))
         for i in sorted(np.flatnonzero(riders), key=lambda i: -z[i]):
-            passes = p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1
-            print(f"{names[i]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}"
+            passes = p[i] < 0.05 and len({v > price[i] for v in c[:, i]}) == 1
+            print(f"{names[i]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{price[i] or '-':>7}"
                   + "".join(f"{f['b'][i]:>+10.1f} +/-{1.96 * math.sqrt(f['cov'][i, i]):>3.1f}" for f in fits.values())
                   + (f"  PASSES: {'better' if mean[i] > 0 else 'worse'} with it" if passes else ""))
     print(f"\nspread of the true c between the groups {spread:.1f} Elo; the set of all own bests promises {gain.sum():+.1f} Elo (tunes have kept 0.4 to 1 of theirs)")

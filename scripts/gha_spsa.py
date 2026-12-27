@@ -51,6 +51,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def dispatch(a):
+    if a.flip == "lean":
+        import leanings
+        asked = re.search(r"--widths (\S+)", a.switches)
+        if found := leanings.cuts({k: int(v) for k, v in (p.split("=") for p in asked[1].split(","))} if asked else {}):
+            sys.exit("the engine would cut a constant at its bound:\n" + "\n".join(map(leanings.told, found)))
     fields = {"name": a.name, "ref": pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     if a.flip:

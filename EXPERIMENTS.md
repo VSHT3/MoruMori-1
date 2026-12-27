@@ -266,6 +266,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
 | Threads that tell each other more: four rules (`rules/threads-n`, `rules/threads-two`, 2026-12-26) | `rules/threads-sum`, `f_t4_told`, `f_t4_vouch`, `f_t4_voices`, `f_t4_common` | adopted |
 | Fifteen rules for four threads, and a second network for the helpers (`rules/threads-night`, 2026-12-27) | `exp/helper-net`, `f_t4_voices`, `f_t7_rivals`, `f_t6_drop`, `f_t4_told` | open |
+| Two networks by turns in one thread (`exp/two-by-turns`, 2026-12-27) | `experiment/two-by-turns`, `exp/helper-net`, `f_turns`, `f_turn_own` | rejected |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
 | `lmr_quiet_div` 270 (0.1.0 network) |  | inconclusive |
 | Static evaluation into the hash table at once (audit G2) | `search/tt-eval` | adopted |
@@ -3138,6 +3139,46 @@ none is left there under its old name.
   beside their switches.
 - Code: `rules/threads-night` (`8bff3f1`, all switches, off); `HelperFile` for 0.3.3 on `exp/helper-net` (`569f01a`); the match tool's
   `--new-helper` (`ff5e497`).
+
+### Two networks by turns in one thread (`exp/two-by-turns`, 2026-12-27)
+
+- What and why: helper threads that ask a second network gained +9.4 +/- 3.1 with four threads (the record above). Can one
+  thread have the same, if it searches some iterations with a second whole network and the rest with its own, and each reads
+  in the hash table what the other found? No node asks two networks, so no evaluation is paid twice.
+- Built (`f_turns`), first thread only, from depth 6: the second network has every second iteration (1); the iterations up to four
+  below the last search's depth (2); or, where the best move has held for three iterations, one iteration between
+  two of our own (3). Each network has its own correction tables; the evaluations in the hash table serve both. In a
+  pilot one common set of corrections saved 1% of the nodes, two sets 4%, and refusing the other's evaluations no more.
+  The window and the clock take off how far apart the two networks' scores lie. The deepest finished iteration
+  gives the move.
+- Counted, no game played: 503 stretches out of 151 of our own games, six positions each with warm tables, 60,000 nodes a search,
+  the network of 0.3.3 and `mm-g-queens`. The judges are two searches of 600,000 nodes, one with each network. Against
+  the mean of the two networks alone, margins by games; time on 100 other stretches, on a busy Apple M2:
+
+  | | Nodes to the same depth | Same move as the judges, equal nodes, points | Time for the same nodes |
+  |---|---|---|---|
+  | 1: every second iteration | 0.963 [0.943, 0.983] | +0.22 +/- 1.12 | 1.040 +/- 0.010 |
+  | 2: the early iterations | 0.972 [0.954, 0.990] | +0.36 +/- 1.08 | 1.012 +/- 0.011 |
+  | 3: one iteration of doubt | 0.959 [0.941, 0.978] | -1.04 +/- 1.15 | 1.022 +/- 0.012 |
+  | **control: form 1, our own network in both parts** | **0.941 [0.923, 0.960]** | -0.06 +/- 1.19 | 1.025 +/- 0.011 |
+
+  Twice the nodes bring one network +1.59 +/- 0.67 points, so a few Elo cannot be seen in this count.
+- **The saving is not the second network's.** Our own network by turns with itself saves as much: form 1 needs 1.023 [0.996,
+  1.050] of the control's nodes, form 2 1.032 [1.008, 1.057]. Nor does the second network find better moves:
+  a new best move after a turn is the judges' in 40 and 42 of 100 cases, with one network in 42. After three calm iterations
+  its change is right as often as wrong (+0.4 +/- 5.8 points).
+- The lines, set before the count: games if a form agrees better (lower end above 0), or if it needs fewer nodes (upper end below 1)
+  and agrees no worse (estimate at least 0). **By their letter forms 1 and 2 pass.** The control was thought of after the lines
+  and after the pilot; because of it we closed the idea against that letter, without games. The forecasts had been -4 and +1 Elo
+  at 10+0.1, and 1.08 of the nodes for form 1: that one was wrong.
+- Learned: a control that has everything but the idea itself belongs in the lines before the first count.
+- Left over: why does a network that takes turns with itself need fewer nodes? A second count (304 other stretches of the same
+  games, without judges): 0.964 [0.940, 0.988] with two sets of corrections, 0.979 [0.954, 1.004] with one. So it is the second
+  set, the window that knows the swing between odd and even depths, or both; that is not settled. After its price in
+  time 1 to 4% is left, the moves are no better, and fewer nodes to a depth is no Elo. To extend: part the two causes,
+  then a match on the node clock; other questions come first.
+- Verdict: rejected, by counts and without a match.
+- Code: `experiment/two-by-turns` (`0576f4b`, over `exp/helper-net` `ff5e497`; `f_turns` and `f_turn_own`, tune build, off by default).
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 

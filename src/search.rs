@@ -2959,7 +2959,7 @@ impl Worker {
         for (i, (at, mv)) in path.iter().enumerate().skip(first) {
             let note = &mut noted[i - first];
             (note.mv, note.cont) = (*mv, self.stack[i + SS].cont);
-            if !at.in_check() {
+            if f_c6_before() != 2 && !at.in_check() {
                 if let Some(net) = self.net {
                     self.nnue.reset(net, at);
                 }

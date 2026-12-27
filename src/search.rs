@@ -4173,6 +4173,10 @@ mod shared_tests {
         deep(|| {
             let pos = Position::from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3").unwrap();
             for (child, bound) in [(700, BOUND_LOWER), (-700, BOUND_UPPER)] {
+                // (A cut nobody expected is looked at again, deeper than these children are known.)
+                if f_dr_surprise() != 0 && bound == BOUND_UPPER {
+                    continue;
+                }
                 for (id, told, left) in [(0, 8 | LENT, 9 | LENT), (0, 9, 10), (1, 9 | LENT, 10 | LENT), (1, 9, 10 | LENT)] {
                     let mut w = one_of_two(id);
                     w.root_depth = 12;

@@ -483,6 +483,12 @@ params! {
     // move grow with the search, 6.5, 10, 14, 19% at 20,000 to 2,000,000, what it is worth does
     // not: +7, +16, +11 Elo. (Read before at 20+0.2 for the most part: -1.4 +/- 2.0.)
     f_t3_null_raw = 0, 0, 1;
+    // OLD RULE OFF: a node whose evaluation lies above beta with nothing hanging is no longer
+    // searched a ply shallower. Left out, the rule's worth read -8 +/- 9, -1 +/- 8 and -6 +/- 12
+    // at 20,000, 100,000 and 500,000 nodes (DeepSearch), and the tune at 20+0.2 has weakened it
+    // by itself. A further ply costs x1.67 the nodes at 20,000 and x1.28 at 8,000,000, so
+    // the ply that it saves is worth less the longer the search.
+    f_z_calm = 0, 0, 1;
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

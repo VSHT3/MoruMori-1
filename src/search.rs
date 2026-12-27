@@ -2732,7 +2732,11 @@ impl Worker {
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
-                    + eff_pv_first() * (pv_node && seen <= 5) as i32;
+                    + eff_pv_first() * (pv_node && seen <= 5) as i32
+                    // No move has raised alpha yet, so the window is about to fail here and what is
+                    // proved against it now is asked again in the next one. From sixteen plies on a
+                    // ply less loses next to nothing for its nodes, nearer the leaves it does.
+                    - f_l_unraised() * (pv_node && raised == 0 && depth >= 16 && !root) as i32;
                 let d = plies(look).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);

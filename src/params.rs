@@ -472,6 +472,15 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+
+    // Heat: what the right to move is worth, by the network's own answers for both
+    // sides (`Worker::heat`). With one or two plies left reverse futility asks for a larger
+    // lead where it is hot and a smaller one where it is cold: by rfp_heat / 128
+    // of the heat, up to rfp_heat_most, beyond rfp_heat_mid.
+    f_j6_heat = 0, 0, 1;
+    rfp_heat = 60, 0, 256, 12.0;
+    rfp_heat_mid = 60, 0, 200, 10.0;
+    rfp_heat_most = 100, 40, 600, 15.0;
 }
 
 #[cfg(feature = "tune")]

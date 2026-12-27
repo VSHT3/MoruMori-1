@@ -1306,6 +1306,13 @@ impl Accumulators {
         self.push_threats(ply, prev, mv);
     }
 
+    /// Whether both views of `pos`, the position at `ply`, are computed.
+    #[inline(always)]
+    pub fn ready(&self, pos: &Position, ply: usize) -> bool {
+        let own = 2 * Network::part_of(pos);
+        self.memory.stack[ply].computed[own..own + 2] == [true; 2]
+    }
+
     /// A null move changes no features.
     #[inline]
     pub fn push_null(&mut self, ply: usize) {

@@ -1367,6 +1367,18 @@ impl Worker {
         }
     }
 
+    /// What the right to move is worth at `ply`, by the network: its answer
+    /// `raw` for the side to move less that for the same board with the other side
+    /// to move. Both read the same accumulators, so only the layers after
+    /// them run once more. Where much hangs on whose move it is, an evaluation errs most
+    /// (the "temperature" of a game: Conway, Berlekamp).
+    #[inline(never)]
+    fn heat(&mut self, pos: &Position, raw: i32, ply: usize) -> i32 {
+        let mut passed = *pos;
+        passed.stm ^= 1;
+        raw + self.evaluate(&passed, ply)
+    }
+
     #[inline(always)]
     fn lookup(&self, pos: &Position, ply: usize) -> Lookup {
         Lookup {
@@ -2198,16 +2210,24 @@ impl Worker {
                     - rfp_place() * place(previous.number) / 8;
                 // Up to two pieces of ours under attack by cheaper ones move the
                 // margin; they are only looked for where that decides.
-                let beats = |more: i32| eval - beta >= (margin + more).max(depth * 4);
+                // With `f_j6_heat` the same holds for what the right to move is worth.
+                let warm = f_j6_heat() != 0 && depth <= 2 && self.nnue.ready(pos, ply);
+                let hottest = if warm { rfp_heat_most() } else { 0 };
+                let beats = |more: i32, heat: i32| {
+                    let heat = if warm { rfp_heat() * (heat - rfp_heat_mid()) / 128 } else { 0 };
+                    eval - beta >= ((margin + more).max(depth * 4) + heat).max(depth * 4)
+                };
                 let most = 2 * rfp_hung();
                 // A lead that only the correction makes does not cut: the
                 // network itself must reach beta, or the hash table say so. (An
                 // upper bound, which lowers the estimate, does not.)
                 if (eval > static_eval || raw_eval >= beta)
-                    && (beats(most.max(0))
-                        || most != 0
-                            && beats(most.min(0))
-                            && beats(rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32))
+                    && (beats(most.max(0), hottest)
+                        || (most != 0 || warm) && beats(most.min(0), 0) && {
+                            let hung = rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32;
+                            beats(hung, hottest)
+                                || warm && beats(hung, 0) && beats(hung, self.heat(pos, raw_eval, ply).clamp(0, hottest))
+                        })
                 {
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }

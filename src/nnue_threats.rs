@@ -458,8 +458,9 @@ pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN],
     };
     #[cfg(material)]
     let n = if net.material {
-        for (i, f) in Material::of(&pos.pieces, &pos.colors).rows(persp, v.flip).into_iter().enumerate() {
-            add[n + i].write(pair_row(net, pawn_pairs::FEATURES + f));
+        let material = Material::of(&pos.pieces, &pos.colors);
+        for (i, pawns) in [false, true].into_iter().enumerate() {
+            add[n + i].write(pair_row(net, pawn_pairs::FEATURES + material.row(persp, v.flip, pawns)));
         }
         n + MATERIAL_ROWS
     } else {
@@ -646,15 +647,16 @@ impl Accumulators {
         if net.material {
             let was = before.th.material;
             let mut now = was;
-            let mut change = |k: usize, (gone, come): (usize, usize)| {
-                let (minus, plus) = (pair_row(net, pawn_pairs::FEATURES + gone), pair_row(net, pawn_pairs::FEATURES + come));
-                sparse::prefetch_narrow(minus);
-                sparse::prefetch_narrow(plus);
+            let mut change = |now: &Material, k: usize, pawns: bool, differ: bool| {
+                let at = |of: &Material| pair_row(net, pawn_pairs::FEATURES + of.row(persps[k], views[k].flip, pawns));
+                let (gone, come) = (at(&was), at(now));
+                sparse::prefetch_narrow(gone);
+                sparse::prefetch_narrow(come);
                 // Both, though it may be one row, and then the next over it.
-                subs[k][ns[k]].write(minus);
-                adds[k][na[k]].write(plus);
-                ns[k] += (gone != come) as usize;
-                na[k] += (gone != come) as usize;
+                subs[k][ns[k]].write(gone);
+                adds[k][na[k]].write(come);
+                ns[k] += differ as usize;
+                na[k] += differ as usize;
             };
             // (After a null move the move that stands there is an old one.)
             if e.n_sub > 0 && e.th.mv.is_promo() {
@@ -667,17 +669,17 @@ impl Accumulators {
                 }
                 now = Material::of(&pieces, &colors);
                 for k in 0..N {
-                    let (gone, come) = (was.rows(persps[k], views[k].flip), now.rows(persps[k], views[k].flip));
-                    change(k, (gone[0], come[0]));
-                    change(k, (gone[1], come[1]));
+                    let differ = |pawns| was.row(persps[k], views[k].flip, pawns) != now.row(persps[k], views[k].flip, pawns);
+                    change(&now, k, false, differ(false));
+                    change(&now, k, true, differ(true));
                 }
             } else if e.n_sub > e.n_add {
                 // SAFETY: as above.
                 let prev = unsafe { e.th.prev.assume_init_ref() };
-                let them = prev.stm ^ 1;
-                now = was.after_capture(&prev.pieces, them, prev.colors[them] ^ bit(e.sub[1].1 as usize));
+                let (left, differ) = was.without(&prev.pieces, &prev.colors, e.sub[1]);
+                now = left;
                 for k in 0..N {
-                    change(k, now.row_changed(&was, persps[k], views[k].flip));
+                    change(&now, k, type_of(e.sub[1].0 as usize) == PAWN, differ);
                 }
             }
             e.th.material = now;

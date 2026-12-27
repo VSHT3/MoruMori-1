@@ -41,55 +41,84 @@ pub const fn count_asked(heavy: Heavy) -> usize {
 /// Light squares are those whose rank and file add up to an odd number.
 const LIGHT: u64 = 0x55AA_55AA_55AA_55AA;
 
-/// The pieces and pawns of White and of Black, whoever looks at them.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Material {
-    /// Kind of the pieces in a view that keeps the shades of the squares, and in
-    /// one that turns them round.
-    kinds: [[u8; 2]; 2],
-    pawns: [u8; 2],
-}
+/// Squares of either shade.
+const SHADES: [u64; 2] = [!LIGHT, LIGHT];
 
-/// The same for one side: its men are those of `pieces` on squares of `own`.
-#[inline(always)]
-fn of_side(pieces: &[u64; 6], own: u64) -> ([u8; 2], u8) {
-    let many = |kind: usize, most: u32| (pieces[kind] & own).count_ones().min(most);
-    let bishops = pieces[BISHOP] & own;
-    let (light, dark) = ((bishops & LIGHT != 0) as u32, (bishops & !LIGHT != 0) as u32);
-    let rest = (many(KNIGHT, 2) * 12 + many(ROOK, 2)) * 2 + (pieces[QUEEN] & own != 0) as u32;
-    ([(rest + 6 * light + 12 * dark) as u8, (rest + 6 * dark + 12 * light) as u8], many(PAWN, 8) as u8)
-}
+/// The rows of every view: White's, Black's from the fifth number on. Each has
+/// that of the pieces while the view keeps the shades of the squares, that of the
+/// pieces when it turns them round, and that of the pawns.
+#[derive(Clone, Copy)]
+#[repr(align(16))]
+pub struct Material([u16; 8]);
+
+/// The place of the pawns' row among a view's numbers.
+const PAWNS: usize = 2;
+
+/// What the row numbers lose when a man goes that counts: by its colour, its type
+/// and the shade of its square.
+static LOSS: [[[Material; 2]; 6]; 2] = {
+    let mut t = [[[Material([0; 8]); 2]; 6]; 2];
+    let mut i = 0;
+    while i < 2 * 6 * 2 * 2 {
+        let (colour, kind, light, view) = (i / 24, i / 4 % 6, i / 2 % 2, i % 2);
+        // In a side's kind of pieces, for a view that keeps the shades and one
+        // that does not.
+        let of_kind = match kind {
+            KNIGHT => [24, 24],
+            BISHOP => if light == 1 { [6, 12] } else { [12, 6] },
+            ROOK => [2, 2],
+            QUEEN => [1, 1],
+            _ => [0, 0],
+        };
+        let own = colour == view;
+        let times = if own { KINDS as u16 } else { 1 };
+        let pawns = if kind != PAWN { 0 } else if own { 9 } else { 1 };
+        let row = &mut t[colour][kind][light].0;
+        (row[4 * view], row[4 * view + 1], row[4 * view + PAWNS]) = (of_kind[0] * times, of_kind[1] * times, pawns);
+        i += 1;
+    }
+    t
+};
+
+/// So many of a type count, of bishops on squares of one shade.
+const MOST: [u32; 6] = [8, 2, 1, 2, 1, 1];
 
 impl Material {
-    #[inline(always)]
     pub fn of(pieces: &[u64; 6], colors: &[u64; 2]) -> Material {
-        let [white, black] = [of_side(pieces, colors[WHITE]), of_side(pieces, colors[BLACK])];
-        Material { kinds: [white.0, black.0], pawns: [white.1, black.1] }
+        let [white, black] = [WHITE, BLACK].map(|side| {
+            let many = |kind: usize, on: u64| (pieces[kind] & colors[side] & on).count_ones().min(MOST[kind]) as u16;
+            let bishops = SHADES.map(|shade| many(BISHOP, shade));
+            let kind = |light: usize| ((many(KNIGHT, !0) * 4 + bishops[light] + 2 * bishops[light ^ 1]) * 3 + many(ROOK, !0)) * 2 + many(QUEEN, !0);
+            (kind(1), kind(0), many(PAWN, !0))
+        });
+        let view = |own: (u16, u16, u16), other: (u16, u16, u16)| {
+            let kinds = KINDS as u16;
+            [own.0 * kinds + other.0, own.1 * kinds + other.1, kinds * kinds + own.2 * 9 + other.2, 0]
+        };
+        let ([a, b, c, d], [e, f, g, h]) = (view(white, black), view(black, white));
+        Material([a, b, c, d, e, f, g, h])
     }
 
-    /// The material when `side` has only the men of `pieces` on `own` left.
+    /// The material without the man `piece` that was taken on `sq` from the board
+    /// with these `pieces` and `colors`; and whether that changes a row of a view.
     #[inline(always)]
-    pub fn after_capture(mut self, pieces: &[u64; 6], side: usize, own: u64) -> Material {
-        (self.kinds[side & 1], self.pawns[side & 1]) = of_side(pieces, own);
-        self
+    pub fn without(&self, pieces: &[u64; 6], colors: &[u64; 2], (piece, sq): (u8, u8)) -> (Material, bool) {
+        let (kind, side) = (piece as usize % 6, piece as usize / 6 & 1);
+        let light = (LIGHT >> (sq & 63) & 1) as usize;
+        let on = if kind == BISHOP { SHADES[light] } else { !0 };
+        let counts = (pieces[kind] & colors[side] & on).count_ones() <= MOST[kind];
+        let loss = &LOSS[side][kind][light].0;
+        let counted = (counts as u16).wrapping_neg();
+        (Material(std::array::from_fn(|i| self.0[i].wrapping_sub(loss[i] & counted))), counts)
     }
 
-    /// The only row for a view that differs from that of `before`, a capture ago:
-    /// there and here, the same if none does.
+    /// The row for the side `persp` with view orientation `flip`, of the pawns or of
+    /// the pieces.
     #[inline(always)]
-    pub fn row_changed(&self, before: &Material, persp: usize, flip: usize) -> (usize, usize) {
-        let ([a, b], [c, d]) = (before.rows(persp, flip), self.rows(persp, flip));
-        std::hint::select_unpredictable(self.kinds == before.kinds, (b, d), (a, c))
-    }
-
-    /// The two rows for the side `persp` with view orientation `flip`.
-    #[inline(always)]
-    pub fn rows(&self, persp: usize, flip: usize) -> [usize; 2] {
+    pub fn row(&self, persp: usize, flip: usize, pawns: bool) -> usize {
         // Flipping the ranks turns light into dark, mirroring the files does it again.
-        let turned = (persp ^ flip & 1) & 1;
-        let kind = |side: usize| self.kinds[side & 1][turned] as usize;
-        let pawns = |side: usize| self.pawns[side & 1] as usize;
-        [kind(persp) * KINDS + kind(persp ^ 1), KINDS * KINDS + pawns(persp) * 9 + pawns(persp ^ 1)]
+        let turned = (persp ^ flip) & 1;
+        self.0[(persp & 1) * 4 + if pawns { PAWNS } else { turned }] as usize
     }
 }
 
@@ -126,7 +155,8 @@ pub mod tests {
             let kind = 2 - crate::answers::kind(pos.pieces[QUEEN] != 0, pos.pieces[ROOK] != 0);
             seen[kind] += 1;
             for (persp, mirror) in [(WHITE, 0), (WHITE, 7), (BLACK, 0), (BLACK, 7)] {
-                let rows = Material::of(&pos.pieces, &pos.colors).rows(persp, persp * 56 ^ mirror);
+                let of = Material::of(&pos.pieces, &pos.colors);
+                let rows = [false, true].map(|pawns| of.row(persp, persp * 56 ^ mirror, pawns));
                 assert_eq!(rows, plain(&pos, persp, mirror != 0), "view {persp}, mirror {mirror} of {}", pos.fen());
                 assert!(rows.iter().all(|&row| asked[kind][row]), "{}", pos.fen());
             }

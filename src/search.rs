@@ -2158,6 +2158,7 @@ impl Worker {
             self.stack[s + 1].cutoffs = 0;
         }
 
+        let asked = depth;
         if !root && !testing && !must_move && !in_check && previous.static_eval != NO_SCORE {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
@@ -2389,6 +2390,11 @@ impl Worker {
         // No hash move at a node expected to matter: search shallower first.
         if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
+        }
+        // Each of the three rules that have shortened the node by now says that a
+        // ply less will do. Together they would take two or three.
+        if f_y6_one_ply() != 0 && (6..=9).contains(&asked) && depth + 2 <= asked && !pv_node && !testing && !must_move {
+            depth = asked - 1;
         }
 
         // ----- The hash move against the others -----

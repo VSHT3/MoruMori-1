@@ -505,6 +505,12 @@ params! {
     //   (Like idea: Reckless, Coda, Gaia, Clover.)
     // (`f_p4_number`, `f_p4_known_low` by LongAuthor, `f_k6_low` by SixLong.)
     f_s7_deep_less = 0, 0, 1;
+    // At 6 to 9 plies a node loses one ply at most to the three rules that shorten it as a whole:
+    // after a move that was spared much and did harm, for a calm lead, for want of a hash
+    // move. Judged by a search four plies deeper, two or three plies at once were right and
+    // wrong in 9 and 9 of 1,898 such nodes at 100,000 nodes a move, and in 6 and 45 of 3,770 at
+    // 1,000,000. (SixFaults.) Each rule alone costs the same at both sizes.
+    f_y6_one_ply = 0, 0, 1;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

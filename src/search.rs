@@ -2872,6 +2872,7 @@ impl Worker {
                     }
                     if score >= beta {
                         cut_cost = self.nodes - nodes_before;
+                        deep::cut(ply, cut_cost);
                         break;
                     }
                 }

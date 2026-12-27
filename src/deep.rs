@@ -50,6 +50,8 @@ struct P {
     short: u8,
     start: u64,
     first: u64,
+    /// Nodes of the move that cut the node.
+    cut: u64,
     exit: u8,
     real: i32,
     rec: NodeRec,
@@ -63,6 +65,7 @@ const NO_P: P = P {
     short: 0,
     start: 0,
     first: 0,
+    cut: 0,
     exit: 0,
     real: 0,
     rec: NodeRec { gen_: 0, iter: 0, visits: 0, iters: 0, first: 0, high: false, score: 0, alpha: 0, turns: 0, refuters: [Move::NONE; 4] },
@@ -146,6 +149,11 @@ pub fn short(ply: usize, bit: u8) {
 pub fn guess(score: i32) {
     if on() {
         lab().guess = score;
+    }
+}
+pub fn cut(ply: usize, nodes: u64) {
+    if on() {
+        lab().p[ply].cut = nodes;
     }
 }
 pub fn first(ply: usize, nodes: u64) {
@@ -369,6 +377,16 @@ impl Worker {
             }
         }
         let same = p.replies[..(p.sib as usize).min(24)].iter().filter(|&&x| x == reply && !x.is_none()).count() as i32;
+        // How firmly the refutation stands: what the table knows of the position after it.
+        let (mut firm, mut heard) = (None, 0);
+        if !reply.is_none() && c.next.is_pseudo_legal(reply) && c.next.is_legal(reply) {
+            let mut then = *c.next;
+            then.make(reply);
+            firm = self.probe(&then, c.ply + 2);
+            if !reply.is_noisy() {
+                heard = self.quiet_history(c.next, reply, &self.lookup(c.next, c.ply + 1));
+            }
+        }
         let more: Vec<(&str, i32)> = vec![
             ("a_d", after.map_or(-9, |e| e.depth - c.d)),
             ("a_b", after.map_or(0, |e| e.bound as i32)),
@@ -424,6 +442,16 @@ impl Worker {
             ("cr_turns", child.rec.turns),
             ("cr_refs", child.rec.refuters.iter().filter(|x| !x.is_none()).count() as i32),
             ("cr_ref", child.rec.refuters.iter().position(|&x| x == reply && !x.is_none()).map_or(-1, |i| i as i32)),
+            ("g_d", firm.map_or(-20, |e| if e.bound == BOUND_NONE { -20 } else { e.depth - c.d })),
+            ("g_full", firm.map_or(-20, |e| if e.bound == BOUND_NONE { -20 } else { e.depth - c.full })),
+            ("g_b", firm.map_or(0, |e| e.bound as i32)),
+            ("g_s", firm.map_or(3000, |e| if e.bound == BOUND_NONE { 3000 } else { far(e.score - c.alpha) })),
+            ("g_e", firm.map_or(3000, |e| if e.eval == NO_SCORE { 3000 } else { far(e.eval - c.alpha) })),
+            ("rep_hist", heard),
+            ("c_cut", child.cut.min(1 << 30) as i32),
+            ("c_waste", if child.exit == 6 { c.nodes.saturating_sub(child.cut).min(1 << 30) as i32 } else { 0 }),
+            ("c_short", child.short as i32),
+            ("c_visits_same", (child.rec.gen_ == g && child.rec.iter == self.root_depth) as i32 * child.rec.visits),
             ("_at", self.nodes as i32),
             ("_key", (mix(c.pos.hash, c.mv) >> 34) as i32),
         ];

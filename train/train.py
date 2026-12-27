@@ -32,6 +32,7 @@ import torch.nn.functional as F
 import grow
 import own_drawers as OD
 from sparse_rows import BH as SPARSE_BH, ClippedAdamW, add_rows, gather_sum
+import kings as KG
 import pawn_pairs as PP
 import threats as TH
 
@@ -1081,6 +1082,9 @@ def integer_accumulators(net, ft_w, ft_b, rec, th_w=None, pp_w=None):
             # Pawn-pair rows, as wide as the threat rows.
             for f in PP.features({sq: code for code, sq in pieces}, persp, kings[persp], net.pawn_pairs):
                 a[: pp_w.shape[1]] += pp_w[f]
+            # Behind them those of kings.py, where the network has them.
+            for f in KG.features({sq: code for code, sq in pieces}, persp, kings[persp]) if getattr(net, "about_kings", False) else ():
+                a[: pp_w.shape[1]] += pp_w[PP.features_count(net.pawn_pairs) + f]
         assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
         acc.append(a)
     return acc, stm, net.heads[any(code % 6 == 4 for code, _ in pieces)][len(pieces)]

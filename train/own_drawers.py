@@ -23,7 +23,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 HEADER, TABLE = 64, 64
-HAS_TABLE, IS_LEAN = 1 << 12, 1 << 13  # in header word 13
+HAS_TABLE, IS_LEAN, HAS_KINGS = 1 << 12, 1 << 13, 1 << 14  # in header word 13; HAS_KINGS: the rows of kings.py come last
+LENGTH = HEADER + 44  # there the bytes of the network, in the lean form or where those of a file differ in length
 MEN = 33  # 0 to 32
 # Output layers by men, for a board without a queen and for one with at least
 # one: four numbers of men share a set, as in every file without a table.
@@ -101,21 +102,29 @@ def front(header, king, heads, answers=None):
     return bytes(header) + bytes([1 + by_queens, count, least, most, kinds, 0, 0, 0, *both]).ljust(TABLE, b"\0")
 
 
+def together(nets):
+    """One file of these networks with tables. Where some have the rows of kings.py and others not, each says its length."""
+    if len({len(net) for net in nets}) == 1:
+        return b"".join(nets)
+    return b"".join(net[:LENGTH] + struct.pack("<I", len(net)) + net[LENGTH + 4:] for net in nets)
+
+
 def read_front(net):
     """What the front of a network in a file says: size (bytes before the weights),
-    king, heads, and with a table answers as in `front`, else None; in the lean form
-    (train/lean_file.py) `lean` is the network's length, else 0."""
+    king, heads, and with a table answers as in `front`, else None; `length`, the
+    network's bytes where the table says them, else 0; and whether it is `lean`
+    (train/lean_file.py)."""
     word = struct.unpack("<I", net[56:60])[0]
     if not word & HAS_TABLE:
-        return SimpleNamespace(size=HEADER, king=list(net[20:52]), heads=OLD_HEADS, answers=None, lean=0)
+        return SimpleNamespace(size=HEADER, king=list(net[20:52]), heads=OLD_HEADS, answers=None, length=0, lean=False)
     table = net[HEADER: HEADER + TABLE]
-    lean = struct.unpack("<I", table[44:48])[0] if len(table) == TABLE else 0
+    length, lean = struct.unpack("<I", table[44:48])[0] if len(table) == TABLE else 0, bool(word & IS_LEAN)
     if len(table) != TABLE or table[0] not in (1, 2) or table[4] >= len(KINDS) or any(table[5:8]) or any(table[8 + MEN: 44]) or any(table[48:]) \
-            or bool(lean) != bool(word & IS_LEAN):
+            or lean and not length:
         sys.exit("a table behind the header that cannot be read")
     both = list(table[8: 8 + MEN])
     heads = [both, both] if table[0] == 1 else [[b & 15 for b in both], [b >> 4 for b in both]]
-    return SimpleNamespace(size=HEADER + TABLE, king=list(net[20:52]), heads=heads, answers=tuple(table[1:5]), lean=lean)
+    return SimpleNamespace(size=HEADER + TABLE, king=list(net[20:52]), heads=heads, answers=tuple(table[1:5]), length=length, lean=lean)
 
 
 def networks(data):
@@ -128,11 +137,11 @@ def networks(data):
     word = struct.unpack("<I", data[56:60])[0]
     borders = [2, *(word >> at & 31 for at in (16, 21, 26) if word >> at & 31), MEN]
     count = first.answers[0] if first.answers else len(borders) - 1
-    if not count or (not first.lean and len(data) % count):
+    if not count or (not first.length and len(data) % count):
         sys.exit(f"{len(data)} bytes are not {count} networks")
     at, out = 0, []
     for i in range(count):
-        size = read_front(data[at:]).lean or len(data) // count
+        size = read_front(data[at:]).length or len(data) // count
         net = to_full(data[at: at + size])
         at += size
         own = read_front(net)

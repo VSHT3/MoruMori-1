@@ -24,6 +24,8 @@ mod machine;
 mod maths;
 mod nnue;
 mod params;
+#[cfg(kings)]
+mod kings;
 #[cfg(pawn_pairs)]
 mod pawn_pairs;
 mod play;

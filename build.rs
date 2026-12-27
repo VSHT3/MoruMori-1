@@ -48,6 +48,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(threats)");
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
+    println!("cargo::rustc-check-cfg=cfg(kings)");
     println!("cargo::rustc-check-cfg=cfg(passenger)");
     host_without_threads();
     host_without_system();
@@ -74,6 +75,9 @@ fn main() {
     let mut pawn_pairs = false;
     // Bits 9-11: their rank distance, 0 for 5 (all).
     let mut pair_ranks = 0;
+    // Bit 14: the rows of src/kings.rs follow the pawn-pair rows. Each network
+    // of a file has them or not.
+    let mut kings = vec![false];
     // Header word 14: the width K of the threat rows, which reach the first K
     // numbers of each side's accumulator; 0 means all of them (HIDDEN), as in
     // every file written before the word existed.
@@ -101,9 +105,10 @@ fn main() {
         threat_set = word(13) & 0xFF;
         pawn_pairs = word(13) >> 8 & 1 == 1;
         pair_ranks = word(13) >> 9 & 7;
+        let about_kings = |net: &[u8]| net[57] >> 6 & 1 == 1;
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
         assert!(
-            word(13) >> 14 & 3 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
+            word(13) >> 15 & 1 == 0 && (!about_kings(&bytes) || pawn_pairs) && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
             "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11",
             path.display(),
             word(13)
@@ -115,8 +120,10 @@ fn main() {
         lean = answers::is_lean(&bytes);
         assert!(!lean || threat_set == 2, "{} leaves out rows, which only a network with threat rows can", path.display());
         let net = |i: usize| each[i];
-        // Magic, format, shape, and what follows the layers with its width.
-        let alike = |a: &[u8], b: &[u8]| a[..20] == b[..20] && a[56..58] == b[56..58] && a[60..64] == b[60..64];
+        kings = each.iter().map(|net| about_kings(net)).collect();
+        // Magic, format, shape, and what follows the layers with its width; but
+        // for the rows about the kings.
+        let alike = |a: &[u8], b: &[u8]| a[..20] == b[..20] && a[56] == b[56] && (a[57] ^ b[57]) & !(1 << 6) == 0 && a[60..64] == b[60..64];
         assert!(
             nets == 1 || threat_set == 2 && (1..nets).all(|i| alike(net(0), net(i))),
             "{} promises {nets} networks of one shape, which are not there",
@@ -154,6 +161,9 @@ fn main() {
     }
     if pawn_pairs || std::env::var_os("CARGO_FEATURE_PAWN_PAIRS").is_some() {
         println!("cargo::rustc-cfg=pawn_pairs");
+    }
+    if kings.contains(&true) {
+        println!("cargo::rustc-cfg=kings");
     }
 
     let (hidden, inputs, outputs) = shape;
@@ -221,6 +231,9 @@ fn main() {
          /// Whether the rows that no board can ask are missing in it.\n\
          #[cfg_attr(not(threats), allow(dead_code))]\n\
          pub const LEAN: bool = {lean};\n\
+         /// Which of them have the rows of src/kings.rs.\n\
+         #[cfg_attr(not(kings), allow(dead_code))]\n\
+         pub const ABOUT_KINGS: [bool; {nets}] = {kings:?};\n\
          /// Width of the threat rows: they add to the first THREAT_HIDDEN numbers\n\
          /// of each side's accumulator (header word 14; 0 there means HIDDEN).\n\
          #[cfg_attr(not(threats), allow(dead_code))]\n\

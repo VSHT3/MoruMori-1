@@ -32,14 +32,21 @@
 use super::*;
 #[cfg(pawn_pairs)]
 use crate::pawn_pairs::{self, Skeletons};
+#[cfg(kings)]
+use crate::kings::{self, Rings};
 use crate::threats::{self, Deltas, MAX_ACTIVE, MAX_DELTAS};
 use std::mem::MaybeUninit;
 
 /// Rows a ply's pawn-pair changes and a rebuild's active pawn pairs add at most.
 #[cfg(pawn_pairs)]
-const PAIR_CHANGES: usize = pawn_pairs::MAX_CHANGES;
+const PAIR_CHANGES: usize = pawn_pairs::MAX_CHANGES + KING_ACTIVE;
 #[cfg(pawn_pairs)]
-const PAIR_ACTIVE: usize = pawn_pairs::MAX_ACTIVE;
+const PAIR_ACTIVE: usize = pawn_pairs::MAX_ACTIVE + KING_ACTIVE;
+/// The same for the rows of `kings`.
+#[cfg(kings)]
+const KING_ACTIVE: usize = kings::MAX_ACTIVE;
+#[cfg(all(pawn_pairs, not(kings)))]
+const KING_ACTIVE: usize = 0;
 #[cfg(not(pawn_pairs))]
 const PAIR_CHANGES: usize = 0;
 #[cfg(not(pawn_pairs))]
@@ -66,6 +73,10 @@ pub(super) struct Ply {
     pawns: Skeletons,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
+    /// What the squares about the kings say after the move, once a view has
+    /// asked for it.
+    #[cfg(kings)]
+    rings: Option<Rings>,
 }
 
 impl Ply {
@@ -96,6 +107,10 @@ impl Ply {
             self.pawns = Skeletons::new();
         }
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
+        #[cfg(kings)]
+        {
+            self.rings = None;
+        }
     }
 }
 
@@ -174,7 +189,12 @@ pub(super) fn fill_rows(net: &mut Part, rows: Option<(&FileRows, &[u8])>, #[cfg(
     }
     net.castles = castling_rows(&net.ft_weights);
     let pieces = top_sums(&net.ft_weights, if net.castles { 32 + 4 } else { 32 });
-    let threats = top_sums(all_rows(), 256);
+    // 48 squares about the kings and two rows of material more.
+    #[cfg(kings)]
+    let most = if net.kings { 256 + 40 } else { 256 };
+    #[cfg(not(kings))]
+    let most = 256;
+    let threats = top_sums(all_rows(), most);
     for i in 0..HIDDEN {
         let threats = threats.get(i).copied().unwrap_or(0);
         if net.ft_bias[i].unsigned_abs() as u64 + pieces[i] + threats > i16::MAX as u64 {
@@ -285,6 +305,14 @@ pub(super) mod stats {
     pub static REFRESHES: AtomicU64 = AtomicU64::new(0);
     pub static REFRESH_ROWS: AtomicU64 = AtomicU64::new(0);
     pub static REBUCKETS: AtomicU64 = AtomicU64::new(0);
+    /// Positions whose squares about the kings were looked at, and the rows
+    /// that changed with them and with the material.
+    #[cfg(kings)]
+    pub static RINGS: AtomicU64 = AtomicU64::new(0);
+    #[cfg(kings)]
+    pub static RING_ROWS: AtomicU64 = AtomicU64::new(0);
+    #[cfg(kings)]
+    pub static RING_PLIES: AtomicU64 = AtomicU64::new(0);
     #[inline(always)]
     pub fn add(c: &AtomicU64, n: u64) {
         c.fetch_add(n, Relaxed);
@@ -315,6 +343,12 @@ pub fn print_stats() {
     );
     #[cfg(pawn_pairs)]
     println!("pawn pairs: {:.2} changes per push (in the threat rows above)", g(&PAIRS) / g(&PUSHES));
+    #[cfg(kings)]
+    println!(
+        "about the kings: {:.2} rows a ply for each view (in the threat rows above), {:.2} positions looked at a ply",
+        g(&RING_ROWS) / (2.0 * g(&RING_PLIES)),
+        g(&RINGS) / g(&RING_PLIES)
+    );
 }
 
 /// The squares on which two boards differ.
@@ -434,12 +468,23 @@ pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN],
     }
     #[cfg(pawn_pairs)]
     let n = {
-        let mut pairs = [0u32; PAIR_ACTIVE];
+        let mut pairs = [0u32; pawn_pairs::MAX_ACTIVE];
         let m = pawn_pairs::active(pos, persp, v.flip, &mut pairs);
         for i in 0..m {
             add[n + i].write(pair_row(net, pairs[i] as usize));
         }
         n + m
+    };
+    #[cfg(kings)]
+    let n = if net.kings {
+        let mut rows = [0u32; KING_ACTIVE];
+        let m = kings::active(&men(pos), persp, v.flip, &mut rows);
+        for i in 0..m {
+            add[n + i].write(king_row(net, rows[i] as usize));
+        }
+        n + m
+    } else {
+        n
     };
     count!(REFRESH_ROWS, n);
     let add = unsafe { add[..n].assume_init_ref() };
@@ -489,11 +534,23 @@ fn threat_row(net: &Part, f: usize) -> *const i8 {
     unsafe { net.threat_weights.get_unchecked(f).as_ptr() }
 }
 
+#[cfg(kings)]
+#[inline(always)]
+fn men(pos: &Position) -> kings::Men {
+    kings::Men { pieces: pos.pieces, colors: pos.colors }
+}
+
 #[cfg(pawn_pairs)]
 #[inline(always)]
 fn pair_row(net: &Part, f: usize) -> *const i8 {
-    debug_assert!(f < pawn_pairs::FEATURES);
+    debug_assert!(f < PAIR_ROWS);
     unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
+}
+
+#[cfg(kings)]
+#[inline(always)]
+fn king_row(net: &Part, f: usize) -> *const i8 {
+    pair_row(net, pawn_pairs::FEATURES + f)
 }
 
 impl Accumulators {
@@ -503,6 +560,10 @@ impl Accumulators {
         e.th.waiting = true;
         e.th.mv = mv;
         e.th.prev.write(*prev);
+        #[cfg(kings)]
+        {
+            e.th.rings = None;
+        }
         count!(PUSHES, 1);
         let us = prev.stm;
         let from = mv.from();
@@ -530,6 +591,8 @@ impl Accumulators {
     #[inline(always)]
     pub(super) fn push_null_threats(&mut self, ply: usize) {
         let ksq = self.memory.stack[ply - 1].th.ksq;
+        #[cfg(kings)]
+        let rings = self.memory.stack[ply - 1].th.rings;
         let e = &mut self.memory.stack[ply];
         e.th.waiting = false;
         e.th.deltas.n = 0;
@@ -538,6 +601,10 @@ impl Accumulators {
             e.th.pawns = Skeletons::new();
         }
         e.th.ksq = ksq;
+        #[cfg(kings)]
+        {
+            e.th.rings = rings;
+        }
     }
 
     /// Compute ply `ply` of the views `persps` from ply `ply - 1`; with
@@ -550,7 +617,7 @@ impl Accumulators {
         let Memory { stack, cache } = &mut **memory;
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
-        let (before, e) = (&before[ply - 1], &mut after[0]);
+        let (before, e) = (&mut before[ply - 1], &mut after[0]);
         let views = persps.map(|p| view(&net.maps, p, e.th.ksq[p] as usize));
         if sparse::AHEAD > 0 {
             for k in 0..N {
@@ -617,6 +684,41 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
+        // The squares about the kings, and material: a null move changes neither.
+        #[cfg(kings)]
+        if net.kings && e.n_sub > 0 {
+            // SAFETY: not a null move, so `push_threats` wrote it.
+            let prev = men(unsafe { e.th.prev.assume_init_ref() });
+            let next = prev.after(&e.sub[..e.n_sub as usize], &e.add[..e.n_add as usize]);
+            count!(RINGS, before.th.rings.is_none() as usize + e.th.rings.is_none() as usize);
+            count!(RING_PLIES, 1);
+            let was = before.th.rings.get_or_insert_with(|| Rings::of(&prev));
+            let now = e.th.rings.get_or_insert_with(|| Rings::of(&next));
+            let mut seen = [(0, 0); N];
+            for k in 0..N {
+                seen[k] = (persps[k], views[k].flip);
+            }
+            let mut change = |k: usize, [gone, come]: [usize; 2], [was, is]: [bool; 2]| {
+                count!(RING_ROWS, was as usize + is as usize);
+                let (gone, come) = (king_row(net, gone), king_row(net, come));
+                sparse::prefetch_narrow(gone);
+                sparse::prefetch_narrow(come);
+                // Both, whether there is one or not, and the next over it.
+                subs[k][ns[k]].write(gone);
+                adds[k][na[k]].write(come);
+                ns[k] += was as usize;
+                na[k] += is as usize;
+            };
+            was.changes(now, seen, &mut change);
+            if e.n_sub > e.n_add || e.th.mv.is_promo() {
+                for (k, &(persp, flip)) in seen.iter().enumerate() {
+                    let (was, now) = (kings::material(&prev, persp, flip), kings::material(&next, persp, flip));
+                    for i in 0..2 {
+                        change(k, [was[i], now[i]], [was[i] != now[i]; 2]);
+                    }
+                }
+            }
+        }
         // The rooks that may no longer castle.
         let lost = if net.castles && e.n_sub > 0 {
             // SAFETY: not a null move, so `push_threats` wrote it.
@@ -839,6 +941,13 @@ mod tests {
             for &f in &active[..n] {
                 assert!((f as usize) < pawn_pairs::FEATURES);
                 let r = &net.pair_weights[f as usize];
+                acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
+            }
+        }
+        #[cfg(kings)]
+        if net.kings {
+            for f in kings::tests::plain(pos, persp, v.flip & 7 != 0) {
+                let r = &net.pair_weights[pawn_pairs::FEATURES + f];
                 acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
             }
         }

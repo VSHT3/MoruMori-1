@@ -24,9 +24,10 @@ from pathlib import Path
 
 import numpy as np
 
+import kings as KG
 import own_drawers as OD
+from own_drawers import LENGTH
 
-LENGTH = OD.HEADER + 44  # there the bytes of the network, four of them
 PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING = range(6)
 TARGETS = {PAWN: (KNIGHT, ROOK), KNIGHT: (PAWN, KNIGHT, BISHOP, ROOK, QUEEN), BISHOP: (PAWN, KNIGHT, BISHOP, ROOK),
            ROOK: (PAWN, KNIGHT, BISHOP, ROOK), QUEEN: (PAWN, KNIGHT, BISHOP, ROOK, QUEEN)}
@@ -81,23 +82,25 @@ def shape(net):
 
 
 def rows_of(net, front):
-    """The rows that the lean form of `net` has; king buckets that no square asks count too."""
+    """The rows that the lean form of `net` has, those of pieces, of threats and of kings.py; king buckets that no
+    square asks count too."""
     inputs = shape(net)[1]
     pieces, threats = asked(front.king, front.answers[3])
     more = np.tile(np.concatenate((np.zeros(384, bool), pieces[384:768])), inputs - len(pieces) // 768)
     more.reshape(-1, 768)[:, :320] = pieces[:320]
-    return np.concatenate((pieces, more)), threats
+    about_kings = net[57] << 8 & OD.HAS_KINGS
+    return np.concatenate((pieces, more)), threats, KG.asked(OD.KINDS[front.answers[3]][1]) if about_kings else np.zeros(0, bool)
 
 
-def split(net, size, pieces, threats):
-    """(piece rows, biases and layers, threat rows, pawn-pair rows) of a network with so many rows."""
+def split(net, size, pieces, threats, kings):
+    """(piece rows, biases and layers, threat rows, pawn-pair rows, rows of kings.py) of a network with so many rows."""
     hidden, _, layers, width = shape(net)
     a = np.frombuffer(net, np.uint8, offset=size)
-    ends = np.cumsum([pieces * hidden, layers, threats * width])
-    if len(a) < ends[-1]:
+    ends = [*np.cumsum([pieces * hidden, layers, threats * width]), len(a) - kings * width]
+    if ends[3] < ends[2]:
         sys.exit("the network is cut off")
-    rows, middle, more, pairs = np.split(a, ends)
-    return rows.reshape(-1, hidden), middle, more.reshape(-1, width), pairs
+    rows, middle, more, pairs, last = np.split(a, ends)
+    return rows.reshape(-1, hidden), middle, more.reshape(-1, width), pairs, last.reshape(-1, width)
 
 
 def to_lean(net, answers):
@@ -105,14 +108,15 @@ def to_lean(net, answers):
     own = OD.read_front(net)
     own.answers = answers
     front = bytearray(OD.front(net, own.king, own.heads, answers))
-    pieces, threats = rows_of(net, own)
-    rows, middle, more, pairs = split(net, own.size, len(pieces), len(threats))
-    lost = [int(r[~a].any(1).sum()) for r, a in ((rows, pieces), (more, threats))]
-    body = rows[pieces].tobytes() + middle.tobytes() + more[threats].tobytes() + pairs.tobytes()
+    asks = rows_of(net, own)
+    rows, middle, more, pairs, last = split(net, own.size, *map(len, asks))
+    lost = [int(r[~a].any(1).sum()) for r, a in zip((rows, more, last), asks)]
+    body = rows[asks[0]].tobytes() + middle.tobytes() + more[asks[1]].tobytes() + pairs.tobytes() + last[asks[2]].tobytes()
     front[57] |= OD.IS_LEAN >> 8
     front[LENGTH: LENGTH + 4] = struct.pack("<I", len(front) + len(body))
-    print(f"  {answers[1]} to {answers[2]} men{OD.KINDS[answers[3]][0]}: {pieces.sum():,} of {len(pieces):,} piece rows and {threats.sum():,} of "
-          f"{len(threats):,} threat rows; of those left out {lost[0]:,} and {lost[1]:,} were not zero")
+    print(f"  {answers[1]} to {answers[2]} men{OD.KINDS[answers[3]][0]}: "
+          + ", ".join(f"{a.sum():,} of {len(a):,} {name} rows" for a, name in zip(asks, ("piece", "threat", "king and material")) if len(a))
+          + f"; of those left out {', '.join(f'{n:,}' for n in lost)} were not zero")
     return bytes(front) + body
 
 
@@ -121,11 +125,12 @@ def to_full(net):
     own = OD.read_front(net)
     if not own.lean:
         return net
-    pieces, threats = rows_of(net, own)
-    rows, middle, more, pairs = split(net, own.size, pieces.sum(), threats.sum())
-    whole = [np.zeros((len(a), r.shape[1]), np.uint8) for r, a in ((rows, pieces), (more, threats))]
-    whole[0][pieces], whole[1][threats] = rows, more
-    return OD.front(net, own.king, own.heads, own.answers) + whole[0].tobytes() + middle.tobytes() + whole[1].tobytes() + pairs.tobytes()
+    asks = rows_of(net, own)
+    rows, middle, more, pairs, last = split(net, own.size, *(a.sum() for a in asks))
+    whole = [np.zeros((len(a), r.shape[1]), np.uint8) for r, a in zip((rows, more, last), asks)]
+    for w, a, r in zip(whole, asks, (rows, more, last)):
+        w[a] = r
+    return OD.front(net, own.king, own.heads, own.answers) + whole[0].tobytes() + middle.tobytes() + whole[1].tobytes() + pairs.tobytes() + whole[2].tobytes()
 
 
 def make_lean(data):
@@ -134,9 +139,9 @@ def make_lean(data):
     nets = OD.networks(data)
     lean = b"".join(to_lean(net, own.answers) for net, own in nets)
     for (net, own), (back, _) in zip(nets, OD.networks(lean)):
-        pieces, threats = rows_of(net, own)
-        counts = len(pieces), len(threats)
-        for a, b, kept in zip(split(net, own.size, *counts), split(back, OD.HEADER + OD.TABLE, *counts), (pieces, ..., threats, ...)):
+        asks = rows_of(net, own)
+        counts = [len(a) for a in asks]
+        for a, b, kept in zip(split(net, own.size, *counts), split(back, OD.HEADER + OD.TABLE, *counts), (asks[0], ..., asks[1], ..., asks[2])):
             assert np.array_equal(a[kept], b[kept]) and (kept is ... or not b[~kept].any())
     return lean
 
@@ -191,7 +196,8 @@ def main():
         sys.exit("--engine and --records go together")
     data = Path(args.source).read_bytes()
     nets = OD.networks(data)  # in the full form, whichever the file has
-    out = b"".join(OD.front(net, own.king, own.heads, own.answers) + net[own.size:] for net, own in nets) if args.full else make_lean(data)
+    full = (OD.front(net, own.king, own.heads, own.answers) + net[own.size:] for net, own in nets)
+    out = OD.together(list(full)) if args.full else make_lean(data)
     with tempfile.NamedTemporaryFile(dir=Path(args.out).resolve().parent, delete=False) as f:
         f.write(out)
     try:

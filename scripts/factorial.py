@@ -176,7 +176,10 @@ def one_cpu_a_core(cpus):
 
 def run(a):
     engine = str(Path(a.engine).resolve())
-    names = [n for n, o in spsa.engine_params(engine)[0].items() if n.startswith("f_") and list(o.values()) == [0, 0, 1]]
+    options = spsa.engine_params(engine)[0]
+    names = (spsa.ROOT / "exam-rules.txt").read_text().split()  # throwaway: only these, at fixed nodes
+    if [n for n in names if list(options.get(n, {}).values()) != [0, 0, 1]]:
+        sys.exit("a rule of exam-rules.txt is not a switch of this build")
     if not names:
         sys.exit(f"{engine}: no switches f_<name> = 0, 0, 1")
     on, out_of_play = ([n for n in text.split(",") if n] for text in (a.on, a.out_of_play))
@@ -187,13 +190,13 @@ def run(a):
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
-    args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=100 if a.real_clock else 120000, hash=a.hash, nodes=None, nice=a.nice,
-                              seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={"NodeTime": str(a.node_time)})
+    args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=100 if a.real_clock else 120000, hash=a.hash, nodes=50000, nice=a.nice,
+                              seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={})
     cpus = spsa.parse_cpus(a.cpus)
     cpus = one_cpu_a_core(cpus) if a.real_clock else cpus or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
-    out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, hash=a.hash,
+    out.write(json.dumps(dict(names=names, nodes=50000, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, hash=a.hash,
                               book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
     out.flush()
     print(f"{len(names) - len(out_of_play)} switches around {len(on)} that are on, {a.tc} "

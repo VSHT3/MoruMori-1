@@ -12318,8 +12318,8 @@ node count unchanged unless noted.
   `next` 13 of the 29, `evaluate` 7, the hash table's probe and store about 2,
   `key_after` and `update_check_info` 9 between them, which `search` takes
   over. It is inlining. By hand (eight functions
-  always inlined, own profile, two boxes, 430 rounds) the plain build gains
-  0.4 +/- 0.2% and the one with a profile loses 0.6 +/- 0.2%: left alone.
+  always inlined, own profile, two boxes, 430 to 546 rounds) the plain build gains
+  0.5 +/- 0.2% and the one with a profile loses 0.6 +/- 0.2%: left alone.
 - Verdict: rejected, all of them; the recipe of the release stays as it is.
 - To extend: instructions scheduled for one processor (`-Z tune-cpu`), which
   needs nothing that others lack. Alder Lake: -1.2 +/- 0.4% on a 13900K's slow

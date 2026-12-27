@@ -5,7 +5,7 @@ the functions in another order each), on the same stretch of a game, tables carr
 Every pair has new processes in changing order and fresh copies of both files (a file keeps its place in the page cache, and its luck
 with it), the same order of functions by number, and equal large pages, or it does not count. A third side is A once
 more: it has to read 0. One lane for each processor."""
-import math, os, random, re, shutil, subprocess, sys, tempfile, threading, time
+import ctypes, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time
 d, a, b, layouts, seconds, cpus = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), float(sys.argv[5]), sys.argv[6].split(",")
 nodes = int(sys.argv[7]) if len(sys.argv) > 7 else 100000
 searches = max(3, 1000000 // nodes)
@@ -19,8 +19,10 @@ def run(file, stretch, cpu, copy):
     shutil.copyfile(file, copy)
     os.chmod(copy, 0o755)
     stat = copy + ".stat"
+    # PAGES=none: no large pages for anybody, where memory is too split up to give all of them the same.
+    small = (lambda: ctypes.CDLL(None).prctl(41, 1, 0, 0, 0)) if os.environ.get("PAGES") == "none" else None
     p = subprocess.Popen(["taskset", "-c", cpu, "perf", "stat", "-x,", "-e", f"{pmu}/cycles/u,{pmu}/instructions/u", "-o", stat, copy],
-                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1, preexec_fn=small)
     say = lambda l: (p.stdin.write(l + "\n"), p.stdin.flush())
     say("setoption name Hash value 32")
     for position in stretch:

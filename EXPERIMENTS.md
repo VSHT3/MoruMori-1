@@ -334,6 +334,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 |  | rejected |
 | What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27 |  | measured |
 | A ply less for the moves behind a raise on the main line (offline, 2026-12-27) |  | rejected |
+| A ply less far from the leaves, held against the same ply elsewhere (offline, 2026-12-27) | `f_far_raise` | open |
 | Which failed late looks deserve a second one, ten plies and more from the leaves (2026-12-27) | `exp/deep-look-count` | rejected |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
@@ -939,6 +940,7 @@ marked *uncertain*.
 | Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 | the first is wrong in 0.26 and 0.20% of its cuts, in its worst corners up to 1.4%, never enough for the nodes; the second finds twice as much as other late looks and makes the tree 8% [1, 16] larger | rejected before games |
 | What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27 | four faults, none of which crashes: the count of cutoffs below, what rounding left, the same surprise asked at every ancestor, the first answer forgotten | a diagnosis; all four are mended |
 | A ply less for the moves behind a raise on the main line (offline, 2026-12-27) | keeps 72% [69, 74] of the later moves today's search ends with, at most 83% [81, 85] of the really better ones; another count had said 91% [87, 94]. Loses 0.18 cp a case, saves 42% of the nodes there | rejected, no games |
+| A ply less far from the leaves, held against the same ply elsewhere (offline, 2026-12-27) | 16 plies and more: behind a raise it loses +0.010 cp a case [-0.027, +0.049] and halves the nodes; on the main line before a raise +0.192 [+0.044, +0.348]; at expected-all nodes +0.003 [-0.005, +0.011]. 8 to 15 plies: +0.144, +0.138, +0.020, all clear of nothing | open: not passed (not shown to be cheaper than at expected-all nodes); games decide on `f_far_raise`; not below 16 plies |
 | Which failed late looks deserve a second one, ten plies and more from the leaves (2026-12-27) | the best gate from 125 facts finds 0.58 [0.52, 0.64] wrong verdicts for 1,000 nodes at a quarter kept, on games it had not seen, line 1.0; the root shows no gain, but could not have seen one under 70 Elo | rejected, no game played |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
@@ -5721,6 +5723,53 @@ in 0.3.3 are rejected.
   other games, not a result.
 - Verdict: rejected, by counts and without a match. No rule was written.
 - Code: none in the engine.
+
+### A ply less far from the leaves, held against the same ply elsewhere (offline, 2026-12-27)
+
+- Date: 2026-12-27.
+- What and why: the count before this one (seven plies and more) left a lead: from sixteen plies on a ply less behind a raise seemed free. It had
+  been picked after looking, and it had nothing to be held against. So: fresh games, everything written down first, and the same saving at two other places.
+- How: Engine 5157459, 250 of our own games not used before, three searches each of 1,000,000 nodes as in play (tables kept
+  from the moves before). A case is a node with sixteen plies and more to go, not the root. From it on the running program goes on in two copies until the node returns: as today, and with
+  the first look at every later move a ply shallower (what beats alpha is searched again in full). A: main line, a move has raised alpha.
+  B: main line, the first move has not. C: expected-all, the first move has not cut (one case in 8). Where the two copies end with different moves, both moves are
+  judged two plies deeper with an open window; at C two more copies run on to the next main-line node above, and the loss is that
+  node's. Loss clipped at 200 cp, margins 95%, by games. The copy that went on as today gave the score, the nodes and the move of the search itself every time.
+- The room (counted on other games, 126 and 48 searches). Of all nodes 22.5% [18, 28] lie at A, 37% at B, 35% at C (4,000,000 nodes: 41, 46, 57%; the groups lie inside one another).
+
+  | sixteen plies and more | A | B | C |
+  |---|---|---|---|
+  | cases, of these ended with another move | 42,221, 2.0% | 27,191, 6.1% | 95,757, 0.56% |
+  | nodes saved behind a case | 47% | 24% | 37% |
+  | loss a case, cp | +0.010 [-0.027, +0.049] | +0.192 [+0.044, +0.348] | +0.003 [-0.005, +0.011] |
+  | price, cp for 1,000,000 nodes saved | +4 [-10, +18] | +79 [+18, +144] | +11 [-22, +47] |
+  | the same price by a judge that shares the tables | +6 [-5, +18] | +35 [+9, +63] | -4 [-24, +16] |
+
+- Not passed. The line asked for a loss under 0.1 cp at A (yes), a price below B's (yes, by 76 [10, 144]) and below C's (not shown, by 7 [-28, +43]).
+  Behind a raise the ply gives away nothing we can measure; whether it is worth playing (`f_far_raise`) is for games.
+- **The same at 8 to 15 plies** (250 further fresh games, line written before: A must be cheaper than B and than C).
+
+  | 8 to 15 plies | A | B | C |
+  |---|---|---|---|
+  | cases, of these ended with another move | 52,313, 4.6% | 65,937, 6.8% | 34,349, 0.94% |
+  | nodes saved behind a case | 30% | 21% | 28% |
+  | loss a case, cp | +0.144 [+0.069, +0.224] | +0.138 [+0.049, +0.226] | +0.020 [+0.003, +0.038] |
+  | price, cp for 1,000,000 nodes saved | +557 [+264, +866] | +504 [+185, +822] | +756 [+134, +1472] |
+
+- Not passed. All three lose here, and behind a raise is no cheaper than elsewhere, down from 15 plies at once (13 to 15: +277). The rule may not begin below sixteen plies.
+  (Prices of different depths do not compare: what is lost at a node far below the root seldom reaches it.)
+- Learned:
+  - **A judge must start from empty tables.** Ours first had the tables of the search up to the case. Judged again by an empty worker (every
+    turned case of A and C, a third of B's), the order of the three changed (C < A < B became A < C < B) and B turned out twice as dear.
+    At 8 to 15 plies the shared tables would have said that A is cheaper than B (by 348 [8, 679]); the empty judge says no (-53 [-504, +378]).
+    The rule that then only the empty judge counts was written before either was read.
+  - **B is half made of ten cases.** 307 answers lost at 21.9 cp, 261 won at 18.7. Without the ten largest of the 582 judged the loss is +0.095, without
+    the twenty largest +0.040, clipped at 50 cp +0.107 [-0.000, +0.210]. "Dear" is likely there, not sure.
+  - **What cannot be measured this way.** Whether a saved node is cheaper than the search buys it elsewhere: for that one needs the going rate, and
+    single late looks drawn from all of them give it to +/- 185 cp for a million nodes from 37 games; +/- 25 would take 2,000. Nor does a
+    count of one node at a time see what adds up when the rule plays everywhere.
+- Verdict: open. Neither count passed its line; whether the ply is worth playing from sixteen plies on is for games on `f_far_raise`, not below.
+- Code: `f_far_raise` on `bench/tilts` (`0ac8a6e`), off. The counts themselves are not in the repository.
 
 ### Which failed late looks deserve a second one, ten plies and more from the leaves (2026-12-27)
 

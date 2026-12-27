@@ -2248,6 +2248,11 @@ impl Worker {
     /// What the table says of `mv`, played at `pos` at `ply`: at least which score, and the
     /// depth that stands behind it, if that is enough for a node of `depth`.
     fn known(&mut self, pos: &Position, mv: Move, depth: i32, ply: usize) -> Option<(i32, i32)> {
+        // (First of all: by a false match of the key the table can name a move of a piece that
+        // is not there, and then no key comes after it.)
+        if !pos.is_pseudo_legal(mv) {
+            return None;
+        }
         let e = self.sh.tt.probe(pos.table_key_after(mv), ply + 1)?;
         let lack = (depth - 1 - e.depth).max(0);
         // (Depth 0 is quiescence, which has seen captures alone.)
@@ -2255,7 +2260,6 @@ impl Worker {
             || e.depth == 0
             || lack > known_lack() * f_v_known_near()
             || e.score.abs() >= MATE_IN_MAX
-            || !pos.is_pseudo_legal(mv)
             || !pos.is_legal(mv)
         {
             return None;
@@ -4976,6 +4980,34 @@ mod slow_tests {
         pos.halfmove = 90;
         tell(&pos, 60, look - 1, BOUND_UPPER);
         assert_eq!(ask(&pos, hash), None);
+    }
+
+    /// A false match of the key can name any move, also one from an empty square or for a
+    /// piece that is not there. The search has to see that before it asks what comes after it.
+    #[test]
+    fn a_hash_move_that_does_not_fit_harms_nothing() {
+        deep(|| {
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            for fen in [
+                "r1bqkb1r/pp3ppp/2n1pn2/2pp4/3P4/2N1PN2/PPP1BPPP/R1BQ1RK1 b kq - 1 6",
+                "rnbqkbnr/pp1p1ppp/8/2pPp3/8/8/PPP1PPPP/RNBQKBNR w KQkq c6 0 3",
+                "8/2p3k1/1p4p1/p2R3p/P6P/1P4P1/2r2PK1/8 w - - 4 40",
+            ] {
+                let pos = Position::from_fen(fen).unwrap();
+                // An expected cut that the entry's few plies only come near to.
+                let eval = w.evaluate(&pos, 2);
+                let beta = eval - 20;
+                let mut asked = 0;
+                for mv in (1..=u16::MAX).step_by(13).map(Move).filter(|&mv| !pos.is_pseudo_legal(mv)) {
+                    w.sh.tt.clear();
+                    w.sh.tt.store(pos.table_key(), mv, beta + 10, eval, 1, BOUND_LOWER, false, 2);
+                    let score = w.search(&pos, beta - 1, beta, 6, 2, true);
+                    assert!(score.abs() < MATE_IN_MAX, "{fen}: {:#06x}", mv.0);
+                    asked += 1;
+                }
+                assert!(asked > 5000, "{fen}: {asked}");
+            }
+        });
     }
 
     /// However a search ends, it leaves the line before the root as it was:

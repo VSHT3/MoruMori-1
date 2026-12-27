@@ -2095,13 +2095,13 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
+        // What the move into this node left here, for a second search of it. (Before
+        // anything is taken from it: `f_v_carry` takes its fraction of a ply next.)
+        let door = (f_dr_broken() + f_dr_surprise() != 0).then(|| self.stack[ply + SS]);
         let carried = if f_v_carry() != 0 { std::mem::take(&mut self.stack[ply + SS].carried) } else { 0 };
         if f_same_reply() != 0 {
             self.stack[ply + SS].reply = Move::NONE;
         }
-        // What the move into this node left here, for a second search of it. (Before
-        // anything is taken from it: `f_v_carry` takes its fraction of a ply next.)
-        let door = (f_dr_broken() + f_dr_surprise() != 0).then(|| self.stack[ply + SS]);
         let asked = depth;
         if depth <= 0 {
             return self.qsearch(pos, alpha, beta, ply);

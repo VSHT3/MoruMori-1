@@ -1370,8 +1370,9 @@ marked *uncertain*.
      `AnonHugePages` in `/proc/PID/smaps_rollup`), and a node without any takes 15% more cycles. With many programs
      side by side for long, the order in which they were started becomes a price. Since then: new processes for every
      eight positions, started in a drawn order, a session counts only if each got 300 MB of large pages at its start,
-     and off runs beside itself. Where memory is split up, folding some of one's own into large pages
-     (`MADV_COLLAPSE`) and giving it back just before the start gets them for the engine.
+     and off runs beside itself. (Folding some memory of one's own into large pages with `MADV_COLLAPSE` and giving
+     it back just before the start seemed to get them for the engine. Not shown: an hour later the first touch
+     alone brought all of them, without any request.)
   2. **Where the functions lie.** The same source in 24 orders of its functions, each order against the same order of
      the base, read from -2.3 to +1.1% for the small facts and from -4.7 to +0.3% for the swing lesson (about +/- 1%
      of each is the count itself). One build of each says nothing under 2%. Orders are cheap: compile once with `-C
@@ -1379,8 +1380,9 @@ marked *uncertain*.
 - Verdict: a measurement for all parts; the two switches are open. Each saves more than its margin, so each gets a
   seat of its own in the next match at equal nodes, with the price measured on the machines of the match.
 - Code: `riders/thrift` (`3273f92`, `191396f`).
-- To extend: our hash table asks for large pages with `MADV_HUGEPAGE` only, which gives none on a machine whose memory
-  is split up; asking with `MADV_COLLAPSE` as well may give back up to 13% of the time there. Not tried.
+- To extend: when does the engine not get its large pages? On the same machine it got few of them at one time and all of
+  them an hour later. The state of the memory may be the cause, or our own limit of two seconds for clearing the hash
+  table. Being measured; until then nothing is claimed for `MADV_COLLAPSE`.
 
 ### Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26)
 

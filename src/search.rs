@@ -2933,7 +2933,6 @@ impl Worker {
     /// the score is inside. `first` is the best move so far.
     fn aspire(&mut self, pos: &Position, depth: i32, guess: i32, first: Move) -> i32 {
         self.seldepth = 0;
-        self.root_best = first;
         if !self.barred.is_empty() {
             self.first = first;
             self.stack[SS].former_pv = true;
@@ -2942,6 +2941,13 @@ impl Worker {
                 self.stack[SS].static_eval = self.adjusted(pos, raw, self.correction(pos, 0));
             }
         }
+        self.widen(depth, guess, first, |w, alpha, beta, depth| w.search(pos, alpha, beta, depth, 0, false))
+    }
+
+    /// The windows of `aspire`: `pass` searches the root in one of them, from
+    /// alpha to beta, to a depth.
+    fn widen(&mut self, depth: i32, guess: i32, first: Move, pass: impl Fn(&mut Self, i32, i32, i32) -> i32) -> i32 {
+        self.root_best = first;
         let mut delta = asp_delta();
         let (mut alpha, mut beta) = (-INF, INF);
         if depth >= 4 {
@@ -2951,11 +2957,14 @@ impl Worker {
         }
         let mut reduction = 0;
         loop {
-            let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
+            let v = pass(self, alpha, beta, (depth - reduction).max(1));
             if self.stopped {
                 return v;
             }
             if v <= alpha {
+                // No move is worth as much, so neither is one that an earlier
+                // pass found better than `first`: a stop may not play it.
+                self.root_best = first;
                 beta = (alpha + beta) / 2;
                 alpha = (v - delta).max(-INF);
                 reduction = 0;
@@ -4234,6 +4243,37 @@ mod slow_tests {
             (w.node_time, w.nodes) = (50, 12_345);
             assert_eq!(w.spent_ms(), 246);
         });
+    }
+
+    /// A move that one pass at the root found better than the best so far is
+    /// the answer of a search that is stopped in the next, but no longer once a
+    /// pass has ended below its window. The outcomes of the passes are set here.
+    #[test]
+    fn a_failed_pass_takes_its_move_back() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let moves = Position::startpos().legal_moves();
+        let (first, other) = (moves.as_slice()[0], moves.as_slice()[1]);
+        for (outcomes, answer) in [("", first), ("+", other), ("-", first), ("+-", first), ("++-", first), ("+-+", other), ("+-+-", first)] {
+            let passes = std::cell::Cell::new(0);
+            w.stopped = false;
+            w.widen(12, 0, first, |w, alpha, beta, _| {
+                let n = passes.replace(passes.get() + 1);
+                match outcomes.as_bytes().get(n) {
+                    Some(b'+') => {
+                        w.root_best = other;
+                        beta
+                    }
+                    Some(_) => alpha,
+                    None => {
+                        w.stopped = true;
+                        0
+                    }
+                }
+            });
+            assert_eq!(passes.get(), outcomes.len() + 1, "{outcomes}");
+            assert!(w.root_best == answer, "{outcomes}");
+        }
     }
 
     /// A quiet move that is taught to one side is remembered for that side

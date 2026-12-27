@@ -47,7 +47,9 @@ What is read, set on 27 December 2026 before the first game:
   A product decides nothing by itself.
 - Second, the slope of c over the doublings, with a Holm of its own.
 - Riders: rules f_* that ride along are read at the same sizes, with a Holm (5%) over the riders alone. One that
-  passes earns a match of its own; none goes into the set of the groups.
+  passes earns a match of its own; none goes into the set of the groups. Two are read beside a group too
+  (RULE_AND_GROUP), from the pairs of costs, coarsely. A rider must not move the mean depth of the late looks: every
+  group is read with each rider on for half of the sides, and that would look like a wrong place of the group.
 
 A chain deals its pairs over the sizes in the given shares from the first pair on, so a run may be
 broken off at any time. The hash grows with the nodes, 4 MB for each 25,000. All margins 95%.
@@ -88,9 +90,18 @@ PRODUCTS = {("count", "history"): (-1.8, 1), ("null", "test"): (1.2, 1), ("count
             ("history", "futility"): (0, 1), ("null", "reverse"): (0, 1), ("late_quiet", "late_quiet_deep"): (0, 1)}
 
 
+# A rule that rides and the group it should be read with: its worth where the group leans to either side.
+RULE_AND_GROUP = [("f_s7_loud_out", "history"), ("f_full_looks", "plies")]
+
+
 def pairs_of(names, pairs=tuple(PRODUCTS)):
     """The places of these pairs among the names."""
     return [tuple(names.index(f"lean_{n}") for n in two) for two in pairs if all(f"lean_{n}" in names for n in two)]
+
+
+def rules_of(names):
+    """The places of RULE_AND_GROUP among the names."""
+    return [(names.index(f), names.index(f"lean_{n}")) for f, n in RULE_AND_GROUP if f in names and f"lean_{n}" in names]
 
 
 def is_effort(name):
@@ -256,7 +267,7 @@ def fit(rows, names):
     points = np.array([row[6] - row[7] for row in rows], float)
     leans = np.array([n.startswith("lean_") for n in names])
     x = np.column_stack([(plus - minus) / 2, (np.abs(minus) - np.abs(plus))[:, leans]]
-                        + [plus[:, i] * plus[:, j] - minus[:, i] * minus[:, j] for i, j in pairs_of(names)])
+                        + [plus[:, i] * plus[:, j] - minus[:, i] * minus[:, j] for i, j in pairs_of(names) + rules_of(names)])
     k = len(names) + leans.sum()
     y = PAIR_ELO * points
     if len(y) < 2 * x.shape[1]:
@@ -466,6 +477,10 @@ def long_games(names, effort, fits, widths):
         for i, j, worth, e, was, off, v in linked:
             print(f"{names[those[i]][5:] + ' x ' + names[those[j]][5:]:<34}{worth:>+9.1f} +/-{1.96 * e:>3.1f}{was:>+9.1f} +/-{1.96 * off:>3.1f}{v:>+8.1f}")
     if riders.any():
+        for n, (i, j) in enumerate(rules_of(names), len(pairs_of(names))):
+            v, e = (2 * x for x in pooled(*zip(*(f["together"][n] for f in fits.values()))))
+            print(f"RULE AND GROUP: {names[i]} is worth {v:+.1f} +/- {1.96 * e:.1f} Elo more where {names[j][5:]} leans to less effort than on average, as much"
+                  f" less where to more (all sizes); without the rule c of {names[j][5:]} is {mean[j] - v:+.1f} +/- {1.96 * math.hypot(se[j], e):.1f}")
         print(f"\nRIDERS, on over off in the company of half the others, the same sizes; p corrected for {riders.sum()} riders"
               f"\n{'rule':<18}{'worth':>16}{'z':>6}{'p':>6}" + "".join(f"{n:>17,}" for n in fits))
         for i in sorted(np.flatnonzero(riders), key=lambda i: -z[i]):

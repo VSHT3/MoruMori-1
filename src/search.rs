@@ -142,6 +142,11 @@ const MEN: i32 = 16;
 const PLIES: i32 = 13;
 /// Place in its list of the move that led to a node.
 const PLACE: i32 = 4;
+
+/// What `f_s7_loud_out` gives back by plies left, the last for eight and more, in 1/1024 ply. (Counted
+/// at 100,000 and 400,000 nodes a move: with it as many late quiets are left out as before.)
+const LOUDER: [i32; 9] = [0, 0, 180, 515, 815, 1005, 1145, 1230, 1310];
+
 /// Trend of the evaluation where it stands at beta or above, in centipawns.
 const RISE: i32 = 48;
 /// Size of the correction.
@@ -2757,8 +2762,9 @@ impl Worker {
             // ----- Is it worth a search at all? -----
             if prunable && best_score > -MATE_IN_MAX {
                 // The depth the move would get, in 1/1024 ply.
-                // (`f_s7_loud_out`: the history once more, for this question alone, less its mean.)
-                let louder = if quiet { f_s7_loud_out() * (hist * PLY / eff_hist_quiet() + 424) } else { 0 };
+                // (`f_s7_loud_out`: the history once more, for this question alone, less what
+                // leaves out as many quiets as before at each number of plies left.)
+                let louder = if quiet { f_s7_loud_out() * (hist * PLY / eff_hist_quiet() + LOUDER[depth.clamp(0, 8) as usize]) } else { 0 };
                 let reach = (depth * PLY - own + louder - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;

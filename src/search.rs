@@ -408,6 +408,9 @@ struct Stack {
     excluded: Move,
     /// The node may be cut only by a move, not by passing or by its evaluation.
     must_move: bool,
+    /// Searched again at its whole depth, as no move kept what the node had
+    /// promised (`f_dl_again`, `f_dl_again_two`). Told to the next search of this ply alone.
+    whole: bool,
     /// Row of the continuation-history table for the move made at this ply.
     cont: usize,
     /// Plies the singular test has added on the path to this node.
@@ -432,6 +435,7 @@ const EMPTY_STACK: Stack = Stack {
     mv: Move::NONE,
     excluded: Move::NONE,
     must_move: false,
+    whole: false,
     cont: CONT_NONE,
     extended: 0,
     threats: 0,
@@ -1998,6 +2002,17 @@ impl Worker {
         if self.id != 0 || self.borrowed != owed { honest | LENT } else { honest }
     }
 
+    /// The stack for a second search of the node in this place: what the move into it
+    /// had left (`door`), and the cutoffs below as the first search found them before
+    /// its moves. Else the first search's own cutoffs would make the late moves of the
+    /// second one shallower.
+    fn once_more(&mut self, s: usize, door: Option<Stack>, cutoffs_below: i32) {
+        if let Some(door) = door {
+            self.stack[s] = Stack { cutoffs: self.stack[s].cutoffs, whole: true, ..door };
+        }
+        self.stack[s + 1].cutoffs = cutoffs_below;
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
@@ -2008,6 +2023,9 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
+        // What the move into this node left here, and the depth it asked, for a second search of it.
+        let door = (f_dl_again() + f_dl_again_two() != 0).then(|| self.stack[ply + SS]);
+        let asked = depth;
         if depth <= 0 {
             return self.qsearch(pos, alpha, beta, ply);
         }
@@ -2052,6 +2070,8 @@ impl Worker {
         // ----- What the hash table knows -----
         let excluded = self.stack[s].excluded;
         let must_move = self.stack[s].must_move;
+        let whole = f_dl_again() + f_dl_again_two() != 0 && std::mem::take(&mut self.stack[s].whole);
+        let mut promised = false;
         let partial = root && !self.barred.is_empty();
         let testing = partial || !excluded.is_none();
         let entry = if testing { None } else { self.probe(pos, ply) };
@@ -2162,7 +2182,7 @@ impl Worker {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             // (Like idea: Stockfish, Obsidian, Clover, Viridithas, Triumviratus.)
-            if !previous.mv.is_none() && !previous.mv.is_noisy() {
+            if !previous.mv.is_none() && !previous.mv.is_noisy() && !whole {
                 let bonus = (-hist_swing() * swing).clamp(-swing_most(), swing_most());
                 hint(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
@@ -2179,6 +2199,7 @@ impl Worker {
         // score says it is good.
         let test_hash = !root
             && !testing
+            && !whole
             && depth >= se_depth() + former_pv as i32
             && (ply as i32) < self.root_depth * 2
             && entry.is_some_and(|e| {
@@ -2189,7 +2210,7 @@ impl Worker {
             });
 
         // ----- Leaving early -----
-        if !pv_node && !testing && !must_move {
+        if !pv_node && !testing && !must_move && !whole {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
@@ -2222,7 +2243,7 @@ impl Worker {
         // What the opponent would do if we passed.
         let mut threat = Move::NONE;
         let mut at = None;
-        if !pv_node && !in_check && !testing {
+        if !pv_node && !in_check && !testing && !whole {
             // Null move: if passing still beats beta, the position is too good.
             if depth >= 3
                 && cut_node
@@ -2350,6 +2371,13 @@ impl Worker {
             }
         }
 
+        // Its own entry says that the node will not reach beta, so no lead and no
+        // missing hash move may promise that it will.
+        let told_low = f_dl_told_low() != 0
+            && !pv_node
+            && (6..=9).contains(&asked)
+            && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.score < beta);
+
         // So good that even the null move was not needed, or was not good
         // enough by a little: with nothing hanging a ply less will show it.
         // (Like idea: Stockfish, Stormphrax, Hobbes, Gaia.)
@@ -2359,15 +2387,21 @@ impl Worker {
             && !testing
             && depth >= calm_depth()
             && static_eval >= beta + calm_lead()
+            && !whole
+            && !told_low
             && Danger::new(pos).threatened == 0
         {
+            promised = true;
             depth -= 1;
         }
 
         // No hash move at a node expected to matter: search shallower first.
-        if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
+        if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing && !whole && !told_low {
+            promised = true;
             depth -= 1;
         }
+
+        let lost = asked - depth;
 
         // ----- The hash move against the others -----
         let mut extension = 0;
@@ -2483,6 +2517,7 @@ impl Worker {
         // What was borrowed before the moves, and before the last of them.
         let owed_before = self.borrowed;
         let mut owed_last = owed_before;
+        let cutoffs_below = self.stack[s + 1].cutoffs;
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(at)) {
@@ -2837,6 +2872,20 @@ impl Worker {
             } else {
                 self.drawn(ply)
             };
+        }
+
+        // No move kept the promise that had cost the node its depth. (Before
+        // anything is learned or told: the second search does that.)
+        if promised
+            && best_score <= alpha_before
+            && (f_dl_again() != 0 && asked >= 6 && (who_most() == 0 || asked <= who_most()) && plies(extension) >= 0
+                || f_dl_again_two() != 0 && asked <= 9 && lost >= 2)
+            && !pv_node
+            && !testing
+            && !root
+        {
+            self.once_more(s, door, cutoffs_below);
+            return self.search(pos, alpha_before, beta, asked, ply, cut_node);
         }
 
         // Moves were left out for not beating the draw at hand, so that is all
@@ -3823,6 +3872,21 @@ mod count_tests {
             w.search(&pos, 89, 90, 9, 1, true);
             assert!(w.stack.iter().all(|s| !s.must_move) && w.keys.is_empty() && w.null_floor == 0, "{limit} nodes");
         }
+    }
+
+    /// A second search of a node finds what the move into it had left, and the
+    /// first one's cutoffs below are not held against its moves.
+    #[test]
+    fn a_second_search_starts_clean() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let s = 5 + SS;
+        (w.stack[s].number, w.stack[s].extended) = (7, 2);
+        let door = w.stack[s];
+        (w.stack[s].number, w.stack[s].extended, w.stack[s].cutoffs, w.stack[s + 1].cutoffs) = (3, 4, 6, 9);
+        w.once_more(s, Some(door), 1);
+        let now = w.stack[s];
+        assert_eq!((now.number, now.extended, now.cutoffs, now.whole, w.stack[s + 1].cutoffs), (7, 2, 6, true, 1));
     }
 
     /// The cutoffs that reduce later root moves are those of this look at the

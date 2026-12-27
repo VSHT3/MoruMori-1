@@ -685,6 +685,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25) |  | measured |
 | The game ruler on 36 matches it had not seen (2026-12-26) |  | measured |
 | The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25) |  | measured |
+| Error on nodes of the search beside error on boards of games: which one follows the matches? (offline, 2026-12-27) | `f_e_tempo` | measured |
 | Can the same games tell more? |  | measured |
 | Generated rules for late moves: 213 pairs of facts (`rules/three-generated`) |  | rejected |
 | Is the factorial's speed column right? | `speed/lead-hung`, `f_s_high_calm`, `f_promise`, `--freed` | measured |
@@ -12783,6 +12784,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Twelve minutes of short games as an exam for search rules (2026-12-27) | 50,000 nodes a move: correlation with the long rounds 0.55 [0.38, 0.70] and 0.43 [-0.06, 0.70]; finds some losers and no winners | rejected as an exam, a sieve below -6 |
 | One board is no test: warm tables, several sets of constants, and the last release beside it (2026-12-26) | a win by zugzwang seen 24 of 24 times by 0.3.2, 0 to 13 by the candidate, 24 with its mend | a measurement |
 | What more nodes change in our moves (853 positions, 100,000 to 6,400,000 nodes) | four times the nodes change 31, 28 and 23% of the moves; about a quarter of the changes are for the worse at each step | a measurement |
+| Error on nodes of the search beside error on boards of games: which one follows the matches? (offline, 2026-12-27) | all 115 played pairs: correlation +0.68 for boards of games, +0.59 for quiet nodes, together 10.2 Elo off where "always 0" is 16.5; the 102 within 25 Elo: +0.25 and +0.44, lead of the nodes 0.18 (-0.06 to 0.47), its line of 0.2 missed | a measurement; the rule "better on games and not worse on nodes" would have let 28 of 31 clear winners through and stopped 19 of 25 clear losers, boards of games alone 28 and 16 |
 | Can the same games tell more? The factorial's games read in other ways | scores, length, node use, early ends and openings: 1.0 to 1.1 times as many games, or misled by style; two spreads instead of one: right about the size of the promise, no better choice | a measurement: no new witness; a second reading beside the first (`tools/factorial-two`) |
 | Generated rules for late moves: 213 pairs of facts, a third of a ply more against less | random mixes cost 9 +/- 15 Elo; rules that mild give one night 0.6 standard deviations of signal | rejected before a night was spent |
 | Is the factorial's speed column right? The tune build against the plain one, on the same trees | right to 0.2% for most switches, 0.7% at most, 1.8% for the 25 terms; the second night's six rules run 2.4 to 4.0% faster in clean code | a measurement: the column stays, `scripts/plain_speed.py` mends it |
@@ -14957,6 +14959,88 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Verdict: a measurement; in use beside the leaf ruler until its exam is read.
 - Code: a script outside the repository.
 - To extend: fill in the exam; then the same parts at 60+0.6.
+
+### Error on nodes of the search beside error on boards of games: which one follows the matches? (offline, 2026-12-27)
+
+- Date: 2026-12-27. Damián's agent, with a counterexample and a reader by Alexander's agent.
+- What and why: a short last step of the network of 0.3.3 read 1% better on boards of games and worse on nodes of the search. `f_e_tempo`
+  had been the same: right on boards of games, lost in play. Our exams read boards of games. Should they?
+- Measured: 116 pairs of our networks that have played each other, 115 readable. Each network answers the same 60,000 nodes of our
+  search (from 130 of our games at 400,000 nodes a move, each judged by a search of its own of 100,000 nodes; "quiet": near the window and
+  nothing to win by exchanges, 18,792) and 100,000 boards of 5,000 games it never saw. Error of the winning chance, one size fitted for
+  each group of men, **no free constant**.
+- **Line, before the count:** over the pairs within 25 Elo the nodes' correlation with the match at least 0.2 above that of the games, and at
+  least 1 Elo closer than "always 0", with both judges.
+
+  | Reading | All 115: correlation | Elo off ("always 0": 16.5) | Sign right in 56 clear matches | 102 within 25 Elo: correlation | Elo off ("always 0": 9.5) | Sign right in 43 |
+  |---|---|---|---|---|---|---|
+  | boards of games, look-ahead label | **+0.68 (0.53 to 0.82)** | 12.5 | 44 | +0.25 (0.10 to 0.47) | 9.2 | 32 |
+  | boards of games, results | +0.64 (0.47 to 0.80) | 13.2 | 44 | +0.17 (-0.03 to 0.41) | 9.4 | 32 |
+  | quiet nodes | +0.59 (0.41 to 0.74) | 13.8 | 44 | **+0.44 (0.26 to 0.61)** | 8.8 | 33 |
+  | 4,317 of them, judged anew by today's search with two networks in equal parts | +0.56 (0.37 to 0.72) | 14.1 | 41 | +0.43 (0.23 to 0.59) | 8.7 | 30 |
+  | all nodes, captures too | +0.37 (0.20 to 0.66) | 16.8 | 45 | +0.22 (0.00 to 0.56) | 10.1 | 32 |
+  | games' label and quiet nodes together | | **10.2** | | | **8.0** | |
+
+- **The line was missed, and over all pairs the lead turns round.** Within 25 Elo the nodes lead by 0.18 (-0.06 to 0.47) and are 0.7 and 0.8 Elo
+  closer than "always 0". But those pairs were chosen by their result, which leaves out the matches where a reading can be badly wrong. Over
+  all 115 the boards of games lead by 0.10 (-0.06 to 0.23). Of the 13 matches beyond 25 Elo they call 12 right, the nodes 11. Neither lead
+  is proven. What stands is that the two together miss by less than either alone, in both sets.
+- The nodes' lead within 25 Elo hangs on two pairs: without the two last stages rich in results it is 0.04 (-0.11 to 0.22).
+- With a free mean for the side to move in the fit, the nodes would have passed the line (+0.54, 1.4 Elo closer). That form was not named
+  before the count, so it does not count.
+- **Every clear match that the quiet nodes call wrong,** 12 of 56, none left out:
+
+  | Pair | Boards of games | Quiet nodes | Played | Why |
+  |---|---|---|---|---|
+  | `rl-v03a` over `rl-v03b`, two recipes of a small screen | +5.8% | -2.4 +/- 1.3% | **-39.2 +/- 12.1** | not known; the boards of games saw it |
+  | `o768s` over `rv768-q`, own scores only, no results in the target | +0.0 | -1.7 +/- 1.2 | **-29.9 +/- 7.6** | not known; every ruler of ours misses it |
+  | `res-h7w` over `res-h7`, twice the width | -2.3 | -1.5 +/- 1.2 | **-23.4 +/- 11.1** | speed: about 0.8 of the partner's nodes a second, level at equal nodes |
+  | `hl-w1536` over `hl-base`, twice the width | -1.6 | -0.6 +/- 1.7 | -20.2 +/- 11.3 | speed, the same |
+  | `res-h7l0` over `res-h7` | +0.0 | -0.5 +/- 1.4 | -17.6 +/- 10.4 | not known |
+  | `rv768-n` over `rv768-q`, rows with a capture best kept | +3.8 | -0.4 +/- 1.3 | -9.7 +/- 7.0 | not known; the boards of games saw it |
+  | `gw3` over its control, rows beside the games three times as loud | +8.1 | -3.5 +/- 1.8 | -6.5 +/- 5.4 | mostly a shift, see below; the boards of games saw it |
+  | `res-h7pm` over `res-h7` | +0.4 | +0.8 +/- 1.4 | +6.8 +/- 5.1 | inside the margin |
+  | `res-h7lh` over `res-h7` | -0.4 | +0.2 +/- 1.2 | +13.9 +/- 10.3 | inside the margin |
+  | `res-r2` over `res-r0` | -0.6 | +0.9 +/- 0.9 | +18.0 +/- 14.0 | inside the margin |
+  | `rl-v08a` over `rl-v08b` | +0.4 | +1.9 +/- 1.4 | +19.1 +/- 11.8 | not known |
+  | `hl-sp0` over `hl-base` | -1.9 | +0.2 +/- 1.6 | +19.8 +/- 11.0 | inside the margin |
+
+- **When the nodes say at least 5% worse:** 13 pairs, 9 lost clearly (`full3` -7.7 to `hl-wd01` -59.5), none won clearly. Four were level, each 6 to 7%
+  better on boards of games: `rv768-q-headk110` (+9.1% on the nodes, played +0.6 +/- 5.1), `rv768-q-headce` (+8.1%, -1.0 +/- 5.1), `res-h9` over
+  `res-h5` (+6.1%, +1.3 +/- 6.6), `council-arm3` over `council-arm0` (+5.1%, +2.1 +/- 7.3).
+- The cases that raised the question: a last stage on results alone (games -5.7%, nodes +7.9%, played -21.4 +/- 6.6), `full3` over `full4` (-3.3%, +6.8%,
+  -7.7 +/- 5.1), 6 centipawns off the side to move (`f_e_tempo`, read on the network of 0.3.3: -0.6%, +4.6%, played -3.3 +/- 1.8 and -2.1 +/- 2.4).
+- **`gw3` is mostly a shift:** it rates the side to move 6.8 centipawns higher. With that taken out it is 5.2% worse on games and level on
+  the nodes (-1.2 +/- 1.8%).
+- **A free constant in the fitted curve hides every shift for the side to move.** By results of played-out leaves, where no search is the
+  judge, 6 centipawns off the side to move are 77 +/- 4 units (1e-5) worse and on starts nobody chose 51 +/- 2; with the free constant of
+  our ruler by results the same numbers are 0 to 3. So the ruler could not see `f_e_tempo` coming.
+- One pair of weights for the four known matches (results, `full3`, `gw3`, `f_e_tempo`), taken from the other pairs, gives the signs and not the
+  sizes: -3.9, -5.8, -6.5, -6.2. With the shift taken out everywhere -12.7, -10.3, -2.2, 0, which fits; that form was chosen after looking.
+- **What a rule would have done** to the 56 clear matches, 31 won and 25 lost. "Not worse" is not worse beyond the reading's own margin. Line set
+  before the count: the rule stays if it stops at least three quarters of the losers and lets at least half of the winners through.
+
+  | Gate | Winners let through | Losers stopped |
+  |---|---|---|
+  | better on boards of games | 28 of 31 (90%) | 16 of 25 (64%) |
+  | better on quiet nodes | 26 of 31 (84%) | 18 of 25 (72%) |
+  | **better on games and not worse on nodes** | **28 of 31 (90%; 77 to 100)** | **19 of 25 (76%; 58 to 93)** |
+
+- **The rule passes its line by one match.** It stops no clear winner that the games alone let through, and three more losers. Two of those three
+  are cases it was made from; without them and `gw3` it stops 16 of 22 (73%), games alone 15. With today's judge it stops 18 of 25 (72%), within
+  25 Elo 11 of 17 (65%). So the work is done by the boards of games, and the nodes are a cheap second look that has cost no clear winner.
+- It also stops nine pairs that ended inside their margins, mean -1.9 Elo over the ten stopped by the nodes that did not make the rule. The six losers it lets
+  through hold both of the wider networks: an error says nothing about speed.
+- **Rule, kept for now:** an input or a last step goes to a match only if it is better on rows of games AND not worse on nodes of the search and on
+  starts nobody chose. Every exam prints the mean change for the side to move beside the error. The sign on starts was not tested here.
+- Asked before with another judge: in "Leaves of our search trees played out" (2026-12-25) it is the results of played-out leaves, not a search, that
+  follow the matches with +0.67 over 63 pairs within 25 Elo.
+- Limits: the first judge is our search of 24 December with `pp1024g8s`, one of the networks in the table. Many pairs share a parent. The pairs that were ever played had mostly looked good on boards of games first. Two runs were
+  thrown away before this one: records without the squares of the kings, and for the stage on results a file that was not the one played.
+- Of the matches in the table of misses, those of `rl-v03`, `rl-v08`, `res-h7l0`, `res-r2` and `hl-sp0` have no record of their own in this file;
+  their results come from the list of played pairs.
+- Verdict: a measurement.
+- Code: none in the repository.
 
 ### Can the same games tell more?
 

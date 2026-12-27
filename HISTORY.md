@@ -203,6 +203,14 @@ the tables under 0.3.2 are still the newest of that kind.
     moves in 0.8 +/- 0.2% less time on an EPYC 7763. A model of Intel's processors
     says a little faster from Skylake on and a little slower on Haswell and Broadwell; there
     it is not measured yet.
+  - Three more steps find the same moves in **1.10 +/- 0.32% less time**. The first layers of the
+    network add up four products before they widen the sum, where its weights allow
+    that (AVX2 without VNNI). The two commonest answers to "which move next?" no longer go
+    through the large function that knows them all. What all quiet moves of a board
+    share is looked up once and not for each move (AVX2).
+    - Measured on an EPYC 7763, AVX2 without VNNI, with the program's functions in 48 orders,
+      on positions of whole games. Builds for AVX-512 and VNNI compile but were not timed.
+      Not played apart.
 - **Chess960:** two boards that differ only in which of two rooks may still castle now count
   as different positions in the engine's memory. In normal chess nothing changes.
 - Networks: `pp1024g8h-manyr`, `pp1024g8h-fewq` and `pp1024g8h-fewn` in one file, trained on

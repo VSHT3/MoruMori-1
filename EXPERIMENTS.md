@@ -4769,12 +4769,15 @@ none is left there under its old name.
   deeper that may not pass at the node:
   - Null move, two plies less: 3 answers worse, none better, of 22,453 (1,000,000 nodes a move),
     but nodes to depth 17 and 18 only -0.7 +/- 2.1% and +0.1 +/- 3.2%. Nothing to save: dead.
-  - First move, the weight of the lead over beta times five: below ten plies 23 worse, 16 better
-    of 9,015, from ten plies on 17 and 23 of 5,412. So `f_y6_lead_bold` acts from ten plies on:
+  - First move, the weight of the lead over beta times five: at 100,000 nodes a move 74 answers
+    worse and 41 better of 17,703 below ten plies, 22 and 9 of 5,280 from ten on (about 70 wrong
+    ones for a million nodes saved; the cheapest ply elsewhere costs 100); at 1,000,000 nodes 23
+    and 16 of 9,015, 17 and 23 of 5,412. So `f_y6_lead_bold` acts from ten plies on:
     nodes to depth 17 -4.0 +/- 3.0%, cycles -3.6 +/- 2.2% (depth 18: -5.6 +/- 4.0%, -4.8 +/- 3.0%).
     Level endings worst x2.0; the lost zugzwang board 24 of 24 under the tuned constants and
     twelve other sets; 57 puzzles and 84 boards before a squeeze level with 0.3.2 and 0.3.3 at
-    three sizes. LEADGAMES
+    three sizes. On against off, 200,000 nodes a move, 160 games: +19.6 +/- 24.9, which only
+    says that it is not a bad one.
     Forecast 0 (-5 to +3): `f_w4_cut_again` looked as good in the same kind of count and lost 8.9.
 
 ## Time management

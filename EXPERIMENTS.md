@@ -233,6 +233,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How deep the second look should be (2026-12-23) | `exp/plain-second` | rejected |
 | `improving` also when the static evaluation reaches beta | `test/improving-beta` | rejected |
 | After a fail low at the root, look only below the bound that failed (`exp/root-window`) |  | rejected |
+| What a search answers when its time is up: two repairs (`fix/root-retry`, 2026-12-27) |  | adopted |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
 | A singular search that leaves its node undisturbed (`test/sing-clean`) | `test/sing-first`, `f_r2_singular_hash`, `f_r2_test_cutoffs` | rejected |
 | ProbCut from depth 3 with a smaller margin (`test/probcut-main`) | `test/sing-first`, `test/drop-probcut` | inconclusive |
@@ -2153,6 +2154,44 @@ marked *uncertain*.
 - Verdict: not taken, closed (inconclusive then; the line was above zero at 95%, both
   together). 5% fewer nodes to a depth are worth less than they look, again.
 - Code: `exp/root-window`.
+
+### What a search answers when its time is up: two repairs (`fix/root-retry`, 2026-12-27)
+
+- Date: 2026-12-27. Damián's side, on the code of `next/0.3.4`; Alexander's side read along.
+- What was wrong: the root is searched in a window around the last score. When a pass ends above
+  the window, its move becomes the best at once, and the next pass has a wider window and one
+  depth less. If that one ended below its window, no move was worth as much, yet the new move
+  stayed the best. A stop in the pass after it played that move and reported the bound that no
+  longer held. Now a pass below its window puts the move back with which the iteration began.
+- Also wrong: when the time is up and the best move holds with an even better score, the search
+  ends there (0.3.3), and that score is only a lower bound. The last line showed it as exact. Now
+  it says `lowerbound`.
+- Counted: old build against new, one thread, a fresh game for every search, on 200 openings and
+  on 200 boards from the middle of games.
+
+  | Searches | Number | A move taken back | Only the word `lowerbound` is new |
+  |---|---|---|---|
+  | stopped after 10,000 to 200,000 nodes, drawn by lot | 2,400 | 5 | 0 |
+  | on a clock of 5 to 32 s with 0.1 s a move (`NodeTime` 100) | 800 | 1 | 207 |
+  | three lines (`MultiPV` 3), stopped as in the first row | 300 | 0 | 0 |
+  | to a depth of 6 to 13 | 200 | 0 | 0 |
+
+  Everything else is the same in all of them, to the node and the expected reply. Bench
+  1276886, as before.
+- Not shown: that the old move is the better one. Both failed in the last full pass, and the new
+  one had looked better a depth higher. In so few searches no match can tell. How often it happens
+  in games is being counted apart and will be added here.
+- One board for it: `2q1rr1k/3bbnnp/p2p1pp1/2pPp3/PpP1P1P1/1P2BNNP/2BQ1PRK/7R b - - 0 1` with
+  63,394 nodes gave e7d8 with "at least -69" and now gives f8g8. It is no test, for the next
+  network or rule moves the number. The test sets the outcomes of the passes itself
+  (`a_failed_pass_takes_its_move_back`). The one for the bound asks for every exact score that a
+  search without a clock reports it too (`a_shortened_search_names_its_bound`). Each
+  fails without its repair.
+- Left as it is: after a stop, `SearchResult` can hold a new move beside the score of the last
+  finished iteration. The generator of our games writes both, where a search runs into its
+  hard limit.
+- Verdict: adopted as a repair, no Elo claimed.
+- Code: `fix/root-retry`.
 
 ### Two changes to the window at the root (2026-12-21, the search of 0.2.9)
 

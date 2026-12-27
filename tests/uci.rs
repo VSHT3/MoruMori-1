@@ -566,20 +566,28 @@ fn a_shortened_search_names_its_bound() {
         let (head, tail) = (line.find(" nps ").unwrap(), line.find(" pv ").unwrap());
         format!("{}{}", &line[..head], &line[tail..])
     };
+    let openings = ["", "e2e4", "e2e4 e7e5", "e2e4 c7c5", "e2e4 e7e6", "e2e4 c7c6", "d2d4", "d2d4 d7d5", "d2d4 g8f6", "c2c4", "c2c4 e7e5", "g1f3"];
+    // Few searches are cut short, none to four of these twelve by the rules of the search: other
+    // clocks until there were two.
     let mut shortened = 0;
-    for moves in ["", "e2e4", "e2e4 e7e5", "e2e4 c7c5", "e2e4 e7e6", "e2e4 c7c6", "d2d4", "d2d4 d7d5", "d2d4 g8f6", "c2c4", "c2c4 e7e5", "g1f3"] {
-        let position = format!("ucinewgame\nposition startpos moves {moves}\ngo ");
-        let mut hurried = app.ask(&format!("{position}wtime 10000 btime 10000 winc 100 binc 100"), "bestmove");
-        let best = hurried.pop().unwrap();
-        let last = hurried.last().unwrap();
-        assert_eq!(first_move(&best), first_move(last), "{moves}");
-        let calm: Vec<_> = app.ask(&format!("{position}depth {}", number(last, "depth")), "bestmove");
-        let calm: Vec<_> = calm.iter().filter(|l| l.starts_with("info depth")).map(|l| said(l)).collect();
-        for line in &hurried {
-            if line.contains(" lowerbound ") {
-                shortened += 1;
-            } else {
-                assert!(calm.contains(&said(line)), "{moves}: '{line}' is not in {calm:#?}");
+    for clock in [10000, 9000, 8000, 7000, 6000] {
+        if shortened > 1 {
+            break;
+        }
+        for moves in openings {
+            let position = format!("ucinewgame\nposition startpos moves {moves}\ngo ");
+            let mut hurried = app.ask(&format!("{position}wtime {clock} btime {clock} winc 100 binc 100"), "bestmove");
+            let best = hurried.pop().unwrap();
+            let last = hurried.last().unwrap();
+            assert_eq!(first_move(&best), first_move(last), "{moves}");
+            let calm: Vec<_> = app.ask(&format!("{position}depth {}", number(last, "depth")), "bestmove");
+            let calm: Vec<_> = calm.iter().filter(|l| l.starts_with("info depth")).map(|l| said(l)).collect();
+            for line in &hurried {
+                if line.contains(" lowerbound ") {
+                    shortened += 1;
+                } else {
+                    assert!(calm.contains(&said(line)), "{moves}: '{line}' is not in {calm:#?}");
+                }
             }
         }
     }

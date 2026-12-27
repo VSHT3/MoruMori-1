@@ -472,6 +472,14 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+
+    // Mends, off until games have judged them.
+    // A node with a repetition at hand never says less than the draw, also where
+    // it was asked above it.
+    f_y6_draw_floor = 0, 0, 1;
+    // A late quiet left out by its number ends the quiets only if its history
+    // put it where it stood.
+    f_y6_count_lifted = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

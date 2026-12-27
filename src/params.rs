@@ -1789,6 +1789,19 @@ params! {
     // Deep expected cut nodes: the first move loses depth faster with the evaluation's
     // lead over beta.
     f_y6_lead_bold = 0, 0, 1;
+
+    // ----- What was left of a second hat of odd ideas (RandomMind) -----
+    // After depth 1 the iterations begin five below the depth of the last search of the game.
+    f_r2_snooze = 0, 0, 1;
+    // From depth 8 on, when the best move has taken three quarters of all nodes, the next depth
+    // is left out: never two in a row, never the last.
+    f_r2_share = 0, 0, 1;
+    // Clock: once two fifths of the time are used, the search ends after an iteration whose
+    // thousands of nodes read the same backwards.
+    f_r2_palindrome = 0, 0, 1;
+    // From depth 9 on, after a fall of the score by 8 centipawns, the iterations go back a
+    // depth before they go on, once for each new depth.
+    f_r2_stumble = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

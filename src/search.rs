@@ -2105,7 +2105,7 @@ impl Worker {
         // (Depth 0 is quiescence, which has seen captures alone.)
         if e.bound & BOUND_UPPER == 0
             || e.depth == 0
-            || lack > known_lack()
+            || lack > known_lack() * f_v_known_near()
             || e.score.abs() >= MATE_IN_MAX
             || !pos.is_legal(mv)
         {
@@ -2350,7 +2350,8 @@ impl Worker {
         // the longer look are not made again as long as the last ones hold. (Like idea, for all
         // moves of a node: enhanced transposition cutoffs, common knowledge. The histories learn
         // nothing here, as at any answer of the table.)
-        if cut_node
+        if f_v_known() | f_v_known_near() != 0
+            && cut_node
             && !testing
             && !must_move
             && !tt_move.is_none()
@@ -4354,6 +4355,7 @@ mod slow_tests {
                 for mv in (1..=u16::MAX).step_by(13).map(Move).filter(|&mv| !pos.is_pseudo_legal(mv)) {
                     w.sh.tt.clear();
                     w.sh.tt.store(pos.table_key(), mv, beta + 10, eval, 1, BOUND_LOWER, false, 2);
+                    assert!(w.known(&pos, mv, 6, 2).is_none());
                     let score = w.search(&pos, beta - 1, beta, 6, 2, true);
                     assert!(score.abs() < MATE_IN_MAX, "{fen}: {:#06x}", mv.0);
                     asked += 1;

@@ -337,6 +337,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A ply less for the moves behind a raise on the main line (offline, 2026-12-27) |  | rejected |
 | A ply less far from the leaves, held against the same ply elsewhere (offline, 2026-12-27) | `f_far_raise` | open |
 | Which failed late looks deserve a second one, ten plies and more from the leaves (2026-12-27) | `exp/deep-look-count` | rejected |
+| Nodes made shallower because they look won: which should not be, and which should be looked at again (`rules/deep-look`, 2026-12-27) | `exp/deep-look-count`, `f_dr_broken`, `f_dl_told_low`, `f_dl_again_two`, `f_dl_again` | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
@@ -944,6 +945,7 @@ marked *uncertain*.
 | A ply less for the moves behind a raise on the main line (offline, 2026-12-27) | keeps 72% [69, 74] of the later moves today's search ends with, at most 83% [81, 85] of the really better ones; another count had said 91% [87, 94]. Loses 0.18 cp a case, saves 42% of the nodes there | rejected, no games |
 | A ply less far from the leaves, held against the same ply elsewhere (offline, 2026-12-27) | 16 plies and more: behind a raise it loses +0.010 cp a case [-0.027, +0.049] and halves the nodes; on the main line before a raise +0.192 [+0.044, +0.348]; at expected-all nodes +0.003 [-0.005, +0.011]. 8 to 15 plies: +0.144, +0.138, +0.020, all clear of nothing | open: not passed (not shown to be cheaper than at expected-all nodes); games decide on `f_far_raise`; not below 16 plies |
 | Which failed late looks deserve a second one, ten plies and more from the leaves (2026-12-27) | the best gate from 125 facts finds 0.58 [0.52, 0.64] wrong verdicts for 1,000 nodes at a quarter kept, on games it had not seen, line 1.0; the root shows no gain, but could not have seen one under 70 Elo | rejected, no game played |
+| Nodes made shallower because they look won: which should not be, and which should be looked at again (`rules/deep-look`, 2026-12-27) | two rules held on 541 games that they were not chosen on: `f_dl_told_low` (own entry "at most") mends 0.90 [0.83, 0.97] answers for 1,000 nodes, right less wrong, `f_dl_again_two` (second search where two plies were lost) 0.83 [0.77, 0.89]; ten plies and more above, 0.23 and 0.24, where a ply by lot gives 0.03. A judge that shares the running search's tables agrees with itself: nets two to three times too high | open: two switches for a match |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -1302,7 +1304,7 @@ marked *uncertain*.
 
 ### What the parts of the search cost, and whether taking any out would win (`riders/thrift`, 2026-12-27)
 
-- Date: 2026-12-27. ThriftMind, Damián's side. Base `5157459` (what becomes 0.3.4), bench 1276886, one thread,
+- Date: 2026-12-27. Damián's agent. Base `5157459` (what becomes 0.3.4), bench 1276886, one thread,
   i9-13900K.
 - What and why: 0.3.3 needs about 7 to 9% more time a node than 0.3.2, and one percent is worth 0.93 Elo at 60+0.6
   [reckoned from matches at other speeds]. Which parts of the search cost more than they win and should go?
@@ -5881,6 +5883,40 @@ in 0.3.3 are rejected.
 - Verdict: rejected, no game played.
 - Code: `exp/deep-look-count` (a counter, no rule).
 - What would reopen it: a gate of few facts above 1.0 on games it was not chosen on.
+
+### Nodes made shallower because they look won: which should not be, and which should be looked at again (`rules/deep-look`, 2026-12-27)
+
+- Date: 2026-12-27. Damián's agent. Base `5157459`. No games.
+- What and why: a node that looks won (calm and ahead, or an expected cut without a hash move) is searched a ply or two less deep.
+  `f_dr_broken` searches it again at its whole depth when no move then reaches beta, and turned most answers for its price at 4 to 7 plies. Is that
+  better without a gate there, or with a short one at 10 to 14 plies, or should some nodes not be made shallower at all?
+- How: a counter in copies of the running search (`exp/deep-look-count`), 100,000 nodes a move, positions of our own games. The rules were picked on 84
+  games (and on 270 with an older judge) and read once on 541 others. "Net": the changed answers that are right less those that are wrong, for 1,000
+  further nodes. The judge is a search four plies deeper that starts from empty tables. "Above": the changed answer is followed to the nearest
+  node with ten plies and more, and every node on the way is paid. Control: a ply more for nodes drawn by lot.
+- **A judge that shares the running search's tables agrees with itself.** The same answers, net by a judge with shared tables and by one with empty ones:
+  second searches 0.58 against 0.21 [0.19, 0.24], nodes not made shallower 0.40 against 0.20 [0.19, 0.21], full looks at late moves with ten plies
+  and more 0.19 against 0.05 [0.01, 0.10] (24 games). A judge eight plies deeper from empty tables sides with the empty one in 63 to 72% of the cases
+  where the two differ. So nets that were counted with shared tables are two to three times too high.
+- Second search without a gate, empty judge: at 4 to 5 plies 0.28 [0.08, 0.47], at 6 to 7 0.62 [0.57, 0.67], at 8 to 9 0.30 [0.28, 0.33], at 10 to 14 0.08
+  [0.07, 0.10]. Where it was the hash move that lost depth, it is wrong more often than right: -0.13 [-0.19, -0.06] at 6 to 9 plies.
+- At 10 to 14 plies no rule of up to three facts reached 0.5, even with the old judge (crossed over games: 0.54 [0.42, 0.67] for 2.5% of the nodes).
+- Two rules passed the line that had been set before: 0.5 at the lower margin, and more than the control above.
+
+  | | More nodes, of all | Right : wrong | Net | Net above |
+  |---|---|---|---|---|
+  | `f_dl_told_low`: at 6 to 9 plies not made shallower where the node's own entry says "at most", under beta | 1.0% | 7,393 : 4,021 | 0.90 [0.83, 0.97] | 0.23 [0.16, 0.30] |
+  | `f_dl_again_two`: a second search, up to 9 plies, where two plies were lost | 1.2% | 6,474 : 3,053 | 0.83 [0.77, 0.89] | 0.24 [0.16, 0.30] |
+  | control: a ply more by lot, 6 to 9 plies (183 games) | | | | 0.03 [0.01, 0.06] |
+
+- At 1,000,000 nodes a move (51 games): 1,364 : 767, net 0.75 [0.60, 0.89], above 0.34 [0.25, 0.45]; and 1,196 : 561, 0.80 [0.67, 0.93], above 0.20
+  [0.13, 0.29].
+- 32 locked endings, 288 searches to depth 22 with at most six times today's nodes: 2 and 5 do not get there (today 4 of 256).
+- For information, a later form of `f_dr_broken` (`f_dl_again`: 6 to 10 plies, and not where the hash move lost the depth): 0.42 [0.38, 0.46] for 5.9%
+  of the nodes, at 1,000,000 nodes 0.35 [0.29, 0.40] for 7.6%; 5 of the 288 do not get there.
+- Limits: the root cannot tell (it sees no gain under about 70 Elo). `f_d5_second` had 0.41 in a count with the old judge and won nothing in games.
+- Verdict: open. Two rules for a match; no strength measured yet.
+- Code: `rules/deep-look` (three switches, off); the counter is on `exp/deep-look-count`.
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

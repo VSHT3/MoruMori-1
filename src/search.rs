@@ -568,6 +568,8 @@ pub struct Worker {
     /// The time was up at a score above the window.
     over: bool,
     node_limit: u64,
+    /// A look at the chosen move ends at this node (`Worker::after`).
+    look_until: u64,
     stopped: bool,
     node_time: u64,
     /// Quiescence has already tried a quiet check on the path to this node:
@@ -579,7 +581,8 @@ pub struct Worker {
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
-/// this score and so many men on the board. For display only.
+/// this score and so many men on the board. For display, and to weigh what
+/// `Worker::after` says.
 ///
 /// Two logistic curves, fitted to the scores and results of 531,880 positions
 /// from 4,000 games between our own builds at 60+0.6 seconds: half of all
@@ -1320,6 +1323,7 @@ impl Worker {
             bound_will_do: false,
             over: false,
             node_limit: u64::MAX,
+            look_until: u64::MAX,
             stopped: false,
             node_time: 0,
             check_spent: false,
@@ -1493,6 +1497,8 @@ impl Worker {
                 || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms))
         {
             self.sh.stop.store(true, Relaxed);
+            self.stopped = true;
+        } else if self.nodes >= self.look_until {
             self.stopped = true;
         }
     }
@@ -2981,6 +2987,64 @@ impl Worker {
         }
     }
 
+    /// What a search of its own, with the position after `mv` as its root, thinks of
+    /// the root move `mv`, for the side that plays it. It takes `nodes` (to the next
+    /// look at the clock) and the tables as they are, and what it finds stays in
+    /// them. None if the game ends there or the whole search was told to stop.
+    ///
+    /// The move we choose is the best of many guesses, so its own is more often too
+    /// high than too low: by 0.75 +/- 0.30 of 100 points in our games. Seen as a root, his
+    /// replies get the depth that ours had.
+    #[cold]
+    fn after(&mut self, pos: &Position, mv: Move, nodes: u64) -> Option<i32> {
+        let mut next = *pos;
+        next.make(mv);
+        self.keys.push(pos.hash);
+        let over = next.legal_moves().len == 0 || self.is_draw(&next, 1);
+        if over {
+            self.keys.pop();
+            return None;
+        }
+        let line = std::mem::take(&mut self.root_pv);
+        let kept = (self.root_best, self.root_score, self.root_depth, self.settled, self.draw, self.target_ms, self.seldepth);
+        let low = self.hist.low;
+        self.hist.low.fill(0);
+        self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+        if let Some(net) = self.net {
+            self.nnue.reset(net, &next);
+        }
+        (self.draw, self.settled, self.target_ms) = (-self.draw, 0, f64::MAX);
+        self.look_until = self.nodes + nodes;
+        let (mut score, mut best, mut found) = (0, Move::NONE, false);
+        for depth in 1..MAX_PLY as i32 - 1 {
+            self.root_depth = depth;
+            let v = self.aspire(&next, depth, score, best);
+            if self.stopped {
+                // A better reply counts even if its iteration did not end.
+                if found && self.root_best != best {
+                    score = score.max(self.root_score);
+                }
+                break;
+            }
+            self.settled = if self.root_best == best { self.settled + 1 } else { 0 };
+            (score, best, found) = (v, self.root_best, true);
+            if self.nodes >= self.look_until {
+                break;
+            }
+        }
+        self.look_until = u64::MAX;
+        self.stopped = self.sh.stop.load(Relaxed);
+        self.keys.pop();
+        self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+        self.hist.low = low;
+        if let Some(net) = self.net {
+            self.nnue.reset(net, pos);
+        }
+        (self.root_best, self.root_score, self.root_depth, self.settled, self.draw, self.target_ms, self.seldepth) = kept;
+        self.root_pv = line;
+        (found && !self.stopped).then_some(-score)
+    }
+
     /// The rest of an iteration whose best move has just been searched: the
     /// best of the other root moves, the best without those two, and so on,
     /// until there are `wanted` lines, best first. `lines` holds those of the
@@ -3087,6 +3151,9 @@ impl Worker {
         let mut expected = [0f64; TRAVEL];
         // The first move of the last line printed.
         let mut printed = Move::NONE;
+        // Whether the chosen move has been looked at from the other side, and until
+        // when the search then goes on, in milliseconds.
+        let (mut asked, mut until) = (false, 0f64);
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
@@ -3167,11 +3234,31 @@ impl Worker {
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(3.0).sqrt();
-                    let target = soft_ms as f64 * scale;
+                    let target = (soft_ms as f64 * scale).max(until);
                     self.target_ms = if self.held.is_none() { target } else { f64::MAX };
                     // (A score that has risen would win more time here.)
                     if self.time_is_up(target) || self.over {
-                        break;
+                        // The move is ready. Ask from his side of the board first.
+                        let ask = f_i6_ask() != 0
+                            && !std::mem::replace(&mut asked, true)
+                            && self.bound_will_do
+                            && self.barred.is_empty()
+                            && legal.len > 1
+                            && depth >= 8
+                            && score.abs() < MATE_IN_MAX;
+                        if !ask {
+                            break;
+                        }
+                        let spent = self.spent_ms() as f64;
+                        let men = pos.occ().count_ones();
+                        let points = |v: i32| chances(v, men)[0] - chances(v, men)[2];
+                        match self.after(pos, result.best, (self.nodes / ask_part() as u64).max(500)) {
+                            Some(v) if points(score) - points(v) >= 2 * ask_fall() => {
+                                until = spent * ask_more() as f64 / 100.0;
+                                self.over = false;
+                            }
+                            _ => break,
+                        }
                     }
                 }
                 if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
@@ -4151,6 +4238,28 @@ mod slow_tests {
             assert_eq!((left.cutoffs, left.static_eval), (70 + n as i32, 20));
         }
         assert!(w.keys.is_empty());
+    }
+
+    /// The look from the other side of the board tells a blunder from a sound move, and the
+    /// search it interrupts goes on as if nothing had been.
+    #[test]
+    fn asking_him_leaves_no_trace() {
+        deep(|| {
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            let pos = Position::from_fen("6k1/5ppp/8/8/8/8/3Q1PPP/3r2K1 w - - 0 1").unwrap();
+            w.iterate(&pos, &Limits { depth: Some(6), silent: true, ..Limits::default() });
+            (w.draw, w.settled) = (5, 3);
+            let before = (w.root_best, w.root_score, w.root_pv.clone(), w.root_depth, w.hist.low, w.nodes);
+            let sound = w.after(&pos, pos.parse_move("d2d1").unwrap(), 4_000).unwrap();
+            let blunder = w.after(&pos, pos.parse_move("d2e1").unwrap(), 4_000).unwrap();
+            assert!(sound > blunder + 300, "{sound} {blunder}");
+            assert!((w.root_best, w.root_score, w.root_pv.clone(), w.root_depth) == (before.0, before.1, before.2, before.3));
+            assert!(w.hist.low == before.4 && w.keys.is_empty() && !w.stopped && w.look_until == u64::MAX);
+            assert_eq!((w.draw, w.settled), (5, 3));
+            assert!(w.nodes - before.5 < 12_000);
+            w.sh.stop.store(true, Relaxed);
+            assert!(w.after(&pos, pos.parse_move("d2d1").unwrap(), 4_000).is_none() && w.stopped);
+        });
     }
 
     /// However a search ends, it leaves the line before the root as it was:

@@ -21,25 +21,31 @@
 //! history, but its game does: `Line` finds the moves from
 //! each record to the next (only positions in check are left out between
 //! them) and to the positions beside the game, and every position is
-//! searched as `datagen` searched it. What stays unknown is what came before
-//! the first record of a game: where it says who may castle (byte 27) it is
-//! believed, else king and rook at home are taken to have their right. That
-//! is wrong for a Fischer-random start (datagen's `dfrc`)
-//! that happens to have them there. A record that cannot be reached starts
-//! the line anew; the last line of output counts them.
+//! searched knowing all of that. What stays unknown is what came before the
+//! first record of a game: where that says who may castle (byte 27, files
+//! since 2026-12-25) it is believed, else king and rook at home are taken to
+//! have their right. A record that cannot be reached starts the line anew;
+//! the last line of output counts them.
 //!
 //! The search state is replayed the way `datagen` builds it, so that a
 //! cheap budget gets the same help from the previous moves as it did when
-//! the data was made: the records of one game are searched in order on one
+//! the data was made: the positions of one game are searched in order on one
 //! thread with an 8 MB table and the history tables kept across the game
 //! and cleared at its start, and each side position (bit 3) is searched
-//! right after the game position it was taken beside (the last one of a
-//! lower ply). `cold` clears the table and histories before every record
-//! instead. A game is what the trainer takes it to be: the ply counter
-//! rising, side positions following as a block. Games are spread over the
-//! threads whole, so the output does not depend on the number of threads.
+//! right after the game position it was taken beside. That includes the
+//! searches that wrote nothing: of the first position, which `datagen`
+//! searches twice, and of those in check. Not replayed are the searches on
+//! the way to a side position and those that found none, and side positions
+//! get N nodes like the others, not `sibnodes`. So a file without side
+//! positions gets most of its scores back from the engine, network and
+//! budget that made it, and one with them does not. `cold` clears the table
+//! and histories before every record instead. A game is what the trainer
+//! takes it to be: the ply counter rising, side positions following as a
+//! block, and a leaf (`leafstart`) always the first of a new one. Games are
+//! spread over the threads whole, so the output does not depend on the number
+//! of threads.
 
-use crate::datagen::{pack, RECORD_SIZE, SIBLING_FLAG, SIBLING_STEPS};
+use crate::datagen::{is_beside, is_leaf_start, label, pack, RECORD_SIZE, SIBLING_STEPS};
 use crate::nnue;
 use crate::position::{Position, BK, BQ, WK, WQ};
 use crate::search::{Limits, Shared, Worker};
@@ -50,9 +56,9 @@ use std::sync::Mutex;
 pub const SIDE_SIZE: usize = 8;
 
 /// The position of a record. It gets the castling rights the record itself
-/// names, or if it names none those of `rights`, and of them the ones whose
-/// king and rook are at home.
-fn record_position(r: &[u8], rights: u8) -> Position {
+/// names, or if it names none those of `rights` whose king and rook are at
+/// home.
+pub(crate) fn record_position(r: &[u8], rights: u8) -> Position {
     let told = r[27] >> 4;
     let rights = if told != 0 { told } else { rights };
     let occ = u64::from_le_bytes(r[0..8].try_into().unwrap());
@@ -92,53 +98,27 @@ fn record_position(r: &[u8], rights: u8) -> Position {
         }
     }
     fen.push_str(" - 0 1");
-    Position::from_fen(&fen).unwrap_or_else(|e| panic!("bad record ({e}): {fen}"))
+    Position::read_fen(&fen, told != 0).unwrap_or_else(|e| panic!("bad record ({e}): {fen}"))
 }
 
 fn ply(r: &[u8]) -> u16 {
     u16::from_le_bytes([r[30], r[31]])
 }
 
-fn beside(r: &[u8]) -> bool {
-    r[27] & SIBLING_FLAG != 0
-}
-
 /// Start of every game in `data` (records), as the trainer's `look_ahead`
 /// sees them, plus the end.
-fn games(data: &[u8]) -> Vec<usize> {
+pub(crate) fn games(data: &[u8]) -> Vec<usize> {
     let n = data.len() / RECORD_SIZE;
     let rec = |i: usize| &data[i * RECORD_SIZE..(i + 1) * RECORD_SIZE];
     let mut starts = vec![0];
     for i in 1..n {
         let (a, b) = (rec(i - 1), rec(i));
-        if !beside(b) && (beside(a) || ply(b) <= ply(a)) {
+        if is_leaf_start(b) || !is_beside(b) && (is_beside(a) || ply(b) <= ply(a)) {
             starts.push(i);
         }
     }
     starts.push(n);
     starts
-}
-
-/// Order in which a game's records are searched: each side position right
-/// after the last game position below its ply.
-fn order(game: &[u8]) -> Vec<usize> {
-    let n = game.len() / RECORD_SIZE;
-    let rec = |i: usize| &game[i * RECORD_SIZE..(i + 1) * RECORD_SIZE];
-    let own: Vec<usize> = (0..n).filter(|&i| !beside(rec(i))).collect();
-    let mut side: Vec<usize> = (0..n).filter(|&i| beside(rec(i))).collect();
-    side.sort_by_key(|&i| (ply(rec(i)), i));
-    let mut out = Vec::with_capacity(n);
-    let mut s = 0;
-    for (k, &g) in own.iter().enumerate() {
-        out.push(g);
-        let next = own.get(k + 1).map_or(u16::MAX, |&h| ply(rec(h)));
-        while s < side.len() && ply(rec(side[s])) <= next {
-            out.push(side[s]);
-            s += 1;
-        }
-    }
-    out.extend_from_slice(&side[s..]);
-    out
 }
 
 fn shows(r: &[u8], pos: &Position) -> bool {
@@ -188,9 +168,11 @@ impl Line {
     fn new(game: &[u8]) -> Line {
         let mut line = Line { positions: Vec::with_capacity(game.len() / RECORD_SIZE), breaks: vec![0] };
         let mut path = Vec::new();
-        for r in game.chunks_exact(RECORD_SIZE).filter(|r| !beside(r)) {
+        for r in game.chunks_exact(RECORD_SIZE).filter(|r| !is_beside(r)) {
             let Some(&(at, last)) = line.positions.last() else {
-                line.positions.push((ply(r), record_position(r, WK | WQ | BK | BQ)));
+                // A leaf is from a file that names the rights: none named, none there.
+                let rights = if is_leaf_start(r) { 0 } else { WK | WQ | BK | BQ };
+                line.positions.push((ply(r), record_position(r, rights)));
                 continue;
             };
             let plies = (ply(r) - at) as usize;
@@ -213,48 +195,77 @@ impl Line {
         keys.extend(self.positions[start..at].iter().map(|(_, p)| p.hash));
     }
 
-    /// The position of record `r` of this game, with the hashes of those
-    /// before it in `keys`, and whether moves lead to it.
-    fn place(&self, r: &[u8], keys: &mut Vec<u64>) -> (Position, bool) {
+    /// Where record `r` of this game stands in it.
+    fn place(&self, r: &[u8]) -> Place {
         let find = |ply: u16| self.positions.binary_search_by_key(&ply, |&(p, _)| p);
-        if !beside(r) {
+        let mut keys = Vec::new();
+        if !is_beside(r) {
             let at = find(ply(r)).expect("every record of the game is in its line");
-            self.keys_before(at, keys);
-            return (self.positions[at].1, at == 0 || !self.breaks.contains(&at));
+            self.keys_before(at, &mut keys);
+            return Place { from: at, keys, pos: self.positions[at].1, joined: at == 0 || !self.breaks.contains(&at) };
         }
         let mut path = Vec::new();
         for steps in 1..=SIBLING_STEPS {
             let Some(Ok(from)) = ply(r).checked_sub(steps as u16).map(find) else { continue };
             if connect(&self.positions[from].1, r, steps, true, false, &mut path) {
-                self.keys_before(from + 1, keys);
+                self.keys_before(from + 1, &mut keys);
                 let pos = path.pop().unwrap();
                 keys.extend(path.iter().map(|p| p.hash));
-                return (pos, true);
+                return Place { from, keys, pos, joined: true };
             }
         }
-        keys.clear();
-        let before = self.positions.partition_point(|&(p, _)| p < ply(r));
-        (record_position(r, before.checked_sub(1).map_or(0, |b| self.positions[b].1.castling)), false)
+        let before = self.positions.partition_point(|&(p, _)| p < ply(r)).checked_sub(1);
+        let pos = record_position(r, before.map_or(0, |b| self.positions[b].1.castling));
+        Place { from: before.unwrap_or(0), keys, pos, joined: false }
     }
 }
 
-fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u64, cold: bool) {
+struct Place {
+    /// Number in the line of the position itself, or for one beside the game
+    /// of the position it was taken beside.
+    from: usize,
+    pos: Position,
+    /// The hashes of the positions before it, as far back as the moves are known.
+    keys: Vec<u64>,
+    /// Moves lead to it.
+    joined: bool,
+}
+
+pub(crate) fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u64, cold: bool) {
     worker.sh.tt.clear();
     worker.clear();
     let line = Line::new(game);
-    for i in order(game) {
+    let places: Vec<Place> = game.chunks_exact(RECORD_SIZE).map(|r| line.place(r)).collect();
+    // A position of the game comes before those beside it, as in the file.
+    let mut order: Vec<usize> = (0..places.len()).collect();
+    order.sort_by_key(|&i| places[i].from);
+    let search = |worker: &mut Worker, pos: &Position| {
+        worker.sh.stop.store(false, Relaxed);
+        worker.own_size = true;
+        worker.sh.tt.new_search();
+        let limits = Limits { soft_nodes: Some(nodes), nodes: Some(nodes * 8), silent: true, ..Limits::default() };
+        worker.iterate(pos, &limits)
+    };
+    let mut searched = 0;
+    for i in order {
+        let Place { from, pos, ref keys, joined } = places[i];
+        let r = &mut game[i * RECORD_SIZE..(i + 1) * RECORD_SIZE];
         if cold {
             worker.sh.tt.clear();
             worker.clear();
+        } else {
+            // What was searched and not written: the first position once more,
+            // to see whether the opening is fit to play, and those in check.
+            for n in searched..(from + is_beside(r) as usize).max(1) {
+                line.keys_before(n, &mut worker.keys);
+                search(worker, &line.positions[n].1);
+            }
+            searched = searched.max(from + 1);
         }
-        let r = &mut game[i * RECORD_SIZE..(i + 1) * RECORD_SIZE];
-        let (pos, joined) = line.place(r, &mut worker.keys);
-        worker.sh.stop.store(false, Relaxed);
-        worker.sh.tt.new_search();
-        let limits = Limits { soft_nodes: Some(nodes), nodes: Some(nodes * 8), silent: true, ..Limits::default() };
-        let res = worker.iterate(&pos, &limits);
+        worker.keys.clone_from(keys);
+        let res = search(worker, &pos);
         let white = |s: i32| if pos.stm == WHITE { s } else { -s };
-        r[24..26].copy_from_slice(&(white(res.score).clamp(-32000, 32000) as i16).to_le_bytes());
+        r[24..26].copy_from_slice(&(label(&pos, white(res.score)).clamp(-32000, 32000) as i16).to_le_bytes());
         let eval = nnue::network().map_or(0, |net| nnue::evaluate_fresh(net, &pos));
         let s = &mut side[i * SIDE_SIZE..(i + 1) * SIDE_SIZE];
         s[0..4].copy_from_slice(&(res.nodes.min(u32::MAX as u64) as u32).to_le_bytes());
@@ -385,10 +396,12 @@ pub fn run(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::datagen::{EXPLORED_FLAG, Rng, SIBLING_FLAG, dfrc_start};
 
-    /// Random games from the start position, written as `datagen` writes
-    /// them, come back with the rights, en passant square, fifty-move
-    /// counter and history they had, and so do positions beside them.
+    /// Random games from the start position and from double Fischer-random
+    /// ones, written as `datagen` writes them, come back with the rights, en
+    /// passant square, fifty-move counter and history they had, and so do
+    /// positions beside them.
     #[test]
     fn records_get_their_game_back() {
         crate::tests::init();
@@ -400,9 +413,11 @@ mod tests {
             (state >> 33) as usize % n
         };
         let (mut castling, mut passant, mut gaps, mut far) = (0, 0, 0, 0);
-        let (mut same, mut all) = (0, 0);
-        for n in 0..200 {
-            let (mut pos, mut keys) = (Position::startpos(), Vec::new());
+        let (mut same, mut parents, mut missed, mut all) = (0, 0, 0, 0);
+        let mut rng = Rng(960);
+        for n in 0..300 {
+            let start = if n % 3 == 0 { Position::startpos() } else { dfrc_start(&mut rng) };
+            let (mut pos, mut keys) = (start, Vec::new());
             let (mut game, mut side) = (Vec::new(), Vec::new());
             let (mut truth, mut side_truth) = (Vec::new(), Vec::new());
             for _ in 0..150 {
@@ -414,8 +429,9 @@ mod tests {
                     gaps += 1;
                 } else {
                     game.extend_from_slice(&pack(&pos, 0, keys.len()));
-                    truth.push((pos, keys.clone()));
+                    truth.push((pos, keys.clone(), keys.len()));
                 }
+                let parent = keys.len();
                 keys.push(pos.hash);
                 // One step to the side, on while a check or a capture is pending.
                 let (mut p, mut k) = (pos, keys.clone());
@@ -428,9 +444,9 @@ mod tests {
                     let reply = replies.get(below(replies.len));
                     if !p.in_check() && !reply.is_noisy() {
                         let mut r = pack(&p, 0, k.len());
-                        r[27] |= SIBLING_FLAG;
+                        r[27] |= SIBLING_FLAG | EXPLORED_FLAG;
                         side.extend_from_slice(&r);
-                        side_truth.push((p, k));
+                        side_truth.push((p, k, parent));
                         far += (step > 0) as usize;
                         break;
                     }
@@ -440,27 +456,48 @@ mod tests {
                 pos.make(moves.get(below(moves.len)));
             }
             game.extend_from_slice(&side);
-            if n % 2 == 0 {
-                // As in a file from before the records named the rights.
+            if n % 6 == 0 {
+                // As in a file from before the records named the rights: there a rook elsewhere had none.
                 game.chunks_exact_mut(RECORD_SIZE).for_each(|r| r[27] &= 15);
             }
             truth.append(&mut side_truth);
             let line = Line::new(&game);
-            let mut found = Vec::new();
-            for (r, (pos, keys)) in game.chunks_exact(RECORD_SIZE).zip(&truth) {
-                let (p, joined) = line.place(r, &mut found);
-                assert!(joined, "{}", pos.fen());
-                assert_eq!((p.castling, p.ep, p.hash), (pos.castling, pos.ep, pos.hash));
-                same += (&found == keys && p.halfmove == pos.halfmove) as usize;
+            for (r, (pos, keys, parent)) in game.chunks_exact(RECORD_SIZE).zip(&truth) {
+                let Place { from, pos: p, keys: found, joined } = line.place(r);
                 all += 1;
+                if !joined {
+                    assert!(is_beside(r), "a position of the game itself: {}", pos.fen());
+                    missed += 1;
+                    continue;
+                }
+                parents += (line.positions[from].0 as usize == *parent) as usize;
+                assert_eq!((p.castling, p.ep, p.hash), (pos.castling, pos.ep, pos.hash));
+                same += (found == *keys && p.halfmove == pos.halfmove) as usize;
                 castling += (p.castling != 0) as usize;
                 passant += (p.ep != NO_SQ) as usize;
             }
         }
         assert!(castling > 1000 && passant > 100 && gaps > 100 && far > 100, "{castling} {passant} {gaps} {far}");
         // Now and then two ways lead over a check, or to the side, to one
-        // position, and the records do not tell which was taken.
+        // position, and the records do not tell which was taken. A position
+        // beside the way not found is out of reach then.
+        assert!(missed * 1000 < all, "{missed} of {all}");
         assert!(same * 100 > all * 95, "{same} of {all}");
+        assert!(parents * 100 > all * 95, "{parents} of {all}");
+    }
+
+    /// A leaf with king and rook at home and no right named has none; the same
+    /// record of another game may be from a file that names no rights.
+    #[test]
+    fn a_leaf_has_the_rights_it_names() {
+        crate::tests::init();
+        for (fen, rights) in [("r3k2r/8/8/8/8/8/8/R3K2R w - - 0 1", 0), ("r3k2r/8/8/8/8/8/8/R3K2R w Kq - 0 1", WK | BQ)] {
+            let mut r = pack(&Position::from_fen(fen).unwrap(), 0, 50);
+            r[27] |= SIBLING_FLAG;
+            assert_eq!(Line::new(&r).positions[0].1.castling, rights, "{fen}");
+            r[27] &= !SIBLING_FLAG;
+            assert_eq!(Line::new(&r).positions[0].1.castling, if rights == 0 { 15 } else { rights }, "{fen}");
+        }
     }
 
     /// A right that the record does not name beside others is gone, also with

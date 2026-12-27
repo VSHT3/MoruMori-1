@@ -451,6 +451,85 @@ pub struct SearchResult {
     pub nodes: u64,
 }
 
+/// Positions drawn by lot from those the search evaluates (`datagen
+/// leafstart`): a reservoir, in which every evaluation since `start` has the
+/// same chance to be, however many there were. The evaluations up to the next
+/// one taken are counted down, so off it costs one test each.
+#[derive(Default)]
+pub struct LeafLot {
+    /// Evaluations until one is taken; 0 while nothing is drawn.
+    left: u64,
+    /// `left` while drawing pauses.
+    paused: u64,
+    /// The largest of the lots that got the positions in here their place.
+    bar: f64,
+    rng: u64,
+    /// Each with the plies played before it, in the game and the search.
+    taken: Vec<(Position, usize)>,
+}
+
+impl LeafLot {
+    /// How many positions it holds.
+    pub const SIZE: usize = 12;
+
+    /// Forget what was drawn, and draw from the next evaluation on, once
+    /// `resume` is called.
+    pub fn start(&mut self, seed: u64) {
+        (self.left, self.paused, self.bar, self.rng) = (0, 1, 1.0, seed | 1);
+        self.taken.clear();
+    }
+
+    pub fn pause(&mut self) {
+        self.paused = std::mem::take(&mut self.left);
+    }
+
+    pub fn resume(&mut self) {
+        self.left = std::mem::take(&mut self.paused);
+    }
+
+    /// Hands over what was drawn and starts anew, paused.
+    pub fn take(&mut self) -> Vec<(Position, usize)> {
+        let taken = std::mem::take(&mut self.taken);
+        self.start(self.rng);
+        taken
+    }
+
+    fn next(&mut self) -> u64 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        self.rng >> 11
+    }
+
+    /// The logarithm of a lot between 0 and 1.
+    fn ln(&mut self) -> f64 {
+        ((self.next() + 1) as f64 / (1u64 << 53) as f64).ln()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn visit(&mut self, pos: &Position, plies: usize) {
+        self.left -= 1;
+        if self.left > 0 {
+            return;
+        }
+        if self.taken.len() < Self::SIZE {
+            self.taken.push((*pos, plies));
+            self.left = 1;
+            if self.taken.len() < Self::SIZE {
+                return;
+            }
+        } else {
+            let place = self.next() as usize % Self::SIZE;
+            self.taken[place] = (*pos, plies);
+        }
+        // Kim-Hung Li's algorithm L (1994): how many evaluations draw a lot
+        // that is not good enough before the next one that is.
+        self.bar *= (self.ln() / Self::SIZE as f64).exp();
+        self.left = 1 + (self.ln() / (-self.bar).ln_1p()) as u64;
+    }
+}
+
 /// The limits of a search that ponders, until its clock starts to run.
 struct Held {
     hard_ms: u64,
@@ -576,6 +655,12 @@ pub struct Worker {
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
+    pub lot: LeafLot,
+    /// Scores in the network's own size: the evaluation leaves out what makes
+    /// its answer fit the results (`men_share`, `worth_seventh`). For searches
+    /// whose scores a network learns: with the factors in the rows it would
+    /// learn them, and the engine would multiply by them once more.
+    pub own_size: bool,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1330,6 +1415,8 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             borrowed: 0,
+            lot: LeafLot::default(),
+            own_size: false,
         }
     }
 
@@ -1353,6 +1440,9 @@ impl Worker {
     /// evaluation; a lone king that can be mated has a rule of its own.
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
+        if self.lot.left != 0 {
+            self.lot.visit(pos, self.keys.len());
+        }
         if let Some(value) = eval::mating_a_lone_king(pos) {
             return value;
         }
@@ -1361,6 +1451,9 @@ impl Worker {
                 let mut value = self.nnue.evaluate(net, pos, ply);
                 #[cfg(test)]
                 assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
+                if self.own_size {
+                    return value.clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1);
+                }
                 let group = (pos.occ().count_ones() as usize - 2) / 4;
                 value = value * (200 * 128 + WORTH_BY_MEN[group.min(7)] * men_share()) / (200 * 128);
                 let seventh = pos.colors[WHITE] & 0xFF << 48 | pos.colors[BLACK] & 0xFF << 8;
@@ -3558,6 +3651,27 @@ mod tests {
 mod count_tests {
     use super::*;
 
+    /// `own_size` gives the network's own answer; without it the factors by the
+    /// men on the board and for a pawn on the seventh are in it.
+    #[cfg(embedded_net)]
+    #[test]
+    fn own_size_is_the_networks_answer() {
+        crate::tests::init();
+        // Not made the network of the process: other tests count on the hand-written evaluation.
+        let net = nnue::bundled_for_tests();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        w.net = Some(net);
+        for fen in ["8/5pk1/8/8/3N4/8/5PK1/8 w - - 0 1", "8/4P1k1/8/8/3r4/8/5PK1/4R3 w - - 0 1", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R b KQkq - 0 1"] {
+            let pos = Position::from_fen(fen).unwrap();
+            let own = nnue::evaluate_fresh(net, &pos);
+            w.nnue.reset(net, &pos);
+            w.own_size = true;
+            assert_eq!(w.evaluate(&pos, 0), own, "{fen}");
+            w.own_size = false;
+            assert_ne!(w.evaluate(&pos, 0), own, "{fen}");
+        }
+    }
+
     /// Standing pat in quiescence is the evaluation's word, and no second one
     /// for it: a capture that beat beta there is.
     #[test]
@@ -4327,5 +4441,38 @@ mod slow_tests {
             assert_eq!(w.adjusted(&white, raw, 0), raw);
             assert!(w.adjusted(&late, raw, 0).abs() < 400);
         }
+    }
+}
+
+#[cfg(test)]
+mod lot_tests {
+    use super::*;
+
+    /// Every evaluation has the same chance to be among those drawn, also
+    /// across a pause, and nothing is drawn while it lasts.
+    #[test]
+    fn leaves_are_drawn_by_lot() {
+        crate::tests::init();
+        let (pos, mut tenths, rounds) = (Position::startpos(), [0; 10], 4000);
+        let mut lot = LeafLot::default();
+        lot.start(77);
+        for _ in 0..rounds {
+            for n in 0..1000 {
+                if n % 100 == 0 {
+                    lot.resume();
+                }
+                assert!(lot.left != 0);
+                lot.visit(&pos, n);
+                if n % 100 == 99 {
+                    lot.pause();
+                    assert!(lot.left == 0);
+                }
+            }
+            let taken = lot.take();
+            assert_eq!(taken.len(), LeafLot::SIZE);
+            taken.iter().for_each(|&(_, n)| tenths[n / 100] += 1);
+        }
+        let each = rounds * LeafLot::SIZE / 10;
+        assert!(tenths.iter().all(|&t: &usize| t.abs_diff(each) < each / 20), "{tenths:?}, {each} each");
     }
 }

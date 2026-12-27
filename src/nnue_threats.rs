@@ -418,6 +418,9 @@ fn sync(net: &Part, c: &mut Cached, men: Men, persp: usize, v: View) {
     }
     (c.board, c.rooks) = (*men.0, men.1);
     let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
+    for &r in add.iter().chain(sub) {
+        sparse::prefetch_lines::<{ sparse::AHEAD }>(r);
+    }
     sparse::add_rows::<0, HIDDEN>(&mut c.vals, add, sub);
 }
 
@@ -429,15 +432,21 @@ pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN],
     let mut active = [0u32; MAX_ACTIVE];
     let n = threats::active(pos, persp, v.flip, &mut active);
     let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE];
+    let ask = |r: *const i8| {
+        if sparse::AHEAD > 0 {
+            sparse::prefetch_narrow(r);
+        }
+        r
+    };
     for i in 0..n {
-        add[i].write(threat_row(net, active[i] as usize));
+        add[i].write(ask(threat_row(net, active[i] as usize)));
     }
     #[cfg(pawn_pairs)]
     let n = {
         let mut pairs = [0u32; PAIR_ACTIVE];
         let m = pawn_pairs::active(pos, persp, v.flip, &mut pairs);
         for i in 0..m {
-            add[n + i].write(pair_row(net, pairs[i] as usize));
+            add[n + i].write(ask(pair_row(net, pairs[i] as usize)));
         }
         n + m
     };
@@ -469,8 +478,15 @@ fn rebucket(
 ) {
     count!(REBUCKETS, 1);
     let old = &cache[was.slot(persp)];
+    let changes = (na, ns);
     let (ns, na) = differences(net, persp, was, ((&old.board, old.rooks), boards[0]), (&mut *sub, ns), (&mut *add, na));
     let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
+    if sparse::AHEAD > 0 {
+        // Of the piece rows too only what the threat rows reach is read.
+        for &r in add[changes.0..].iter().chain(&sub[changes.1..]) {
+            sparse::prefetch_narrow(r);
+        }
+    }
     for i in 0..THREAT_HIDDEN {
         out[i] = src[i].wrapping_sub(old.vals[i]);
     }

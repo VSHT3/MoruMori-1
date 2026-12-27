@@ -4344,7 +4344,9 @@ none is left there under its old name.
   (`f_qs_recapture`, `f_t_see_pin`), Reckless and Quanticade (`f_p_count_good`), RubiChess and
   Koivisto (`f_c_count_quiets`), Stormphrax and Coda (`f_t_see_pin`), Incipit (`f_x_fut_attack`,
   `f_l_confirm`), Viridithas and Pawnocchio (`f_qs_recapture`), Altair (`f_d_free_road`),
-  Obsidian (`f_rqs_evade`). Forms and numbers are ours. For the other 24 nothing alike was found.
+  Obsidian (`f_rqs_evade`). Forms and numbers are ours. Corrected on 2026-12-27: `f_x_lead_high`, which
+  stood among our own until then, rests on a known idea too (Feldmann's chess program Zugzwang, Stockfish,
+  Viridithas). For the other 23 nothing alike was found.
 - **What follows for method:**
   - Ask small questions together. 32,202 games gave each of 168 rules a margin of about 2; the
     same games spent on one match after another would have judged eight.

@@ -665,7 +665,7 @@ list, depending on who they are; the tables are below.
     stopped early at H1, so they lean upwards: without the lean about +14.0
     and +16.2. What the weights add to the rules, two matches this short
     cannot say.
-  - Twelve of the 36 resemble ideas of other engines. All rules, the losers
+  - Thirteen of the 36 resemble ideas of other engines. All rules, the losers
     and whom to name are in `EXPERIMENTS.md`, "The factorial of 170 rules".
 - Network: `pp1024g8es`, 1,024 wide with eight king buckets as in 0.3.0, and
   new inputs for pairs of pawns that stand on the same or on neighbouring

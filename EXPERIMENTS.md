@@ -994,9 +994,9 @@ marked *uncertain*.
 ### What a search takes over from the one before it (`f_c6_*`, `rules/carry`)
 
 - Date: 2026-12-27. Alex's agent (CarryMind). Base `7853e39`, bench 1276886.
-- What and why: another search with our networks gains 11 +/- 8 Elo more than ours from what
-  it carries from move to move. So everything that is emptied, aged or not looked at when the next
-  search of a game begins was listed, and five changes were counted, with lines set before.
+- What and why: a search begins with less than the one before it knew. So everything that is
+  emptied, aged or not looked at when the next search of a game begins was listed, and five
+  changes were counted, with lines set before.
 - Method: 436 of our games at 60+0.6, stretches of ten own moves with the moves really played,
   tables kept, Hash 64, one thread; the first three warm the tables. Nodes to a depth from the
   depth that equal nodes reach. Where the moves differ, each is searched alone from empty tables

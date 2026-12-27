@@ -510,6 +510,15 @@ params! {
     // at 1,600,000 nodes a move: 45 of 100 tests, 7.7% of all nodes, and the test
     // says the same in 98 of 100.)
     f_v_replies = 0, 0, 1;
+    // At an expected-all node with this many plies and more to go the first look at each late move is
+    // a ply shallower; what beats alpha is searched again in full. (Not on the main line, where
+    // `f_far_raise` does the like behind a raise: the two never meet at one look.)
+    // Counted in our own games at a million nodes a move, such a ply at one node cost the main-line node
+    // above it 0.003 centipawns (-0.005 to 0.011) and saved 37% of the nodes behind it; 35% of all
+    // nodes lie there. (Whether others have a like idea we did not look up.)
+    f_far_all = 0, 0, 1;
+    far_all_from = 16, 8, 32;
+
     // A late move gets half a ply less for its first look if one reply has refuted two moves before
     // it and is still possible after it, and half a ply more if two replies were
     // needed or it makes that one impossible.

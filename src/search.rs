@@ -3165,12 +3165,14 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                // Far from the leaves, behind a move that has raised alpha: a whole ply less,
-                // whatever the facts above add up to, but never less than one ply. (`spared` below
-                // leaves it out: the reply's own rules see the look as it was judged.)
+                // Far from the leaves, behind a move that has raised alpha (`far`) or where no move is
+                // expected to beat alpha (`all`): a whole ply less, whatever the facts above add up to,
+                // but never less than one ply. (`spared` below leaves it out: the reply's own rules
+                // see the look as it was judged.)
                 let judged = look;
                 let far = f_far_raise() != 0 && pv_node && !root && !testing && raised > 0 && depth >= far_from();
-                let look = if far { (look - PLY).max(PLY) } else { look };
+                let all = f_far_all() != 0 && !pv_node && !cut_node && !root && !testing && depth >= far_all_from();
+                let look = if far || all { (look - PLY).max(PLY) } else { look };
                 let mut d = plies(look).max(1);
                 if f_v_carry() != 0 {
                     let within = (PLY..=new_depth.max(1) * PLY).contains(&(new_depth * PLY - spared));

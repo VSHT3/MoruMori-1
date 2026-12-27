@@ -1611,7 +1611,8 @@ marked *uncertain*.
   pairs, because its hosted machine lost contact with the server, which had nothing to do with the result.
 - In these games 0.3.3 looked at 0.9236 +/- 0.0020 times the positions of 0.3.2 a second (EPYC 7763, 9V45 and 9V74,
   Xeon 8573C, 6973P-C, 6975P-C and 8370C). Both sides were built without a profile; the released files are built
-  with one.
+  with one. It saves 0.3.3 7.7 +/- 0.3% of the time for a node and 0.3.2 6.3 +/- 0.3% (EPYC 7763), 1.4 +/- 0.4% more, so
+  the match is, if anything, a little hard on 0.3.3: reckoned, not played.
 - Doubts: this is self-play. Of the 29.2 +/- 6.4 that 0.3.2 won against 0.3.1, +15 +/- 8 showed against 16 other
   engines at the same clock, about half. On the 40/15 list the ratings near the top lie closer together than on
   the Blitz list, so there we reckon with about a third. 0.3.3 itself has not met other engines yet. One thread

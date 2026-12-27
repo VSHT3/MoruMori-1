@@ -11002,6 +11002,10 @@ Recipe, loss, schedule.
 Budgets, side positions, exploration, adaptive, hard stop, focus, labels,
 volume.
 
+**Deep games or more games?** One board of a 20,000-node game teaches as much about results as
+four boards of 2,000-node games with 2 to 23 men, and as about nine with 24 to 32. It costs as
+much as ten. ("The same board at 2,000 and at 20,000 nodes", 2026-12-27; no match played.)
+
 | Idea | Result | Verdict |
 |---|---|---|
 | Rejected breaks in locked positions, played on | in closed positions the breaks do 0.013 +/- 0.010 points worse than rejected quiet moves | rejected, no mode built |
@@ -12241,14 +12245,31 @@ volume.
     before the real data were read; the measure was changed and sealed again.
   - A first reading of the results (+44) had the answer of an older network as its base and
     counted what the newer ones know already. Thrown out.
-- Limits: boards of 2 to 23 men only, **nothing is said about full boards**; a linear reader
-  behind the first layer, so a network with new inputs could find more; the search again
+- **The same on full boards, 24 to 32 men** (2.5M pairs; base and reader `pp1024g8h-many`,
+  which has no castling rights):
+  - Score: learned from the deep score +31.7 +/- 2.6, from the shallow one +30.0 +/- 2.5,
+    difference **+1.7 +/- 0.6**. Of deep less shallow the curve takes 7%, the board
+    foretells 0.9% of the rest.
+  - Results, read on `v035d`, learned from 3.9M of its boards or from so many of `v033`:
+
+    | Boards | `v035d`, 3.9M | `v033`, 3.9M | 7.9M | 15.7M | 31.4M | 62.9M |
+    |---|---|---|---|---|---|---|
+    | all, 24 to 32 men | +38.8 +/- 2.7 | +11.4 | +23.3 | +33.8 | **+37.8 +/- 1.8** | +42.3 |
+    | 24 to 27 men | +38.6 +/- 3.9 | +12.0 | +22.8 | +39.6 | +45.2 | +51.7 |
+    | 28 to 32 men | +38.9 +/- 3.0 | +11.1 | +23.7 | +30.5 | +33.6 | +37.0 |
+
+  - So a deep board does the work of about nine shallow ones here and costs 9 to 11: about
+    even. With 28 men and more eight shallow boards do not quite reach it.
+  - Both lines set before the search held: the score under 3 units, and `v033` with eight
+    times as many boards within 3 units.
+- Limits: a linear reader
+  behind the first layer, so a network with new inputs could find more; what is learned from
+  `v035d` fits `v035d` best and reads worse than `v033`'s own on `v033`; the search again
   began with empty tables, the games did not; boards of dead draws (a bishop of the wrong
   colour) are in.
-- Verdict: no stage on deep rows for few men, rejected without a match. Deep games are not
-  needed for these two networks; more shallow ones do the same for less.
-- To extend: the same pairs on boards of 24 to 32 men, one and a half hours on eight
-  threads, before `v035d` is made any further for the sake of `many`.
+- Verdict: no stage on deep rows for few men, rejected without a match. For few men shallow
+  games do the same for a third of the price, for full boards at about the same price. A
+  deeper score by itself teaches a network next to nothing more.
 
 ## Testing method
 

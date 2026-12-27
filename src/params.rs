@@ -509,6 +509,13 @@ params! {
     //   (Like idea: Reckless, Coda, Gaia, Clover.)
     // (`f_p4_number`, `f_p4_known_low` by LongAuthor, `f_k6_low` by SixLong.)
     f_s7_deep_less = 0, 0, 1;
+    // OLD RULE OFF: a node whose evaluation lies above beta with nothing hanging is no longer
+    // searched a ply shallower. What the rule is worth read -8 +/- 9, -1 +/- 8 and -6 +/- 12
+    // at 20,000, 100,000 and 500,000 nodes (DeepSearch), and the tune at 20+0.2 has weakened it
+    // by itself. A further ply costs x1.67 the nodes at 20,000 and x1.28 at 8,000,000, so
+    // the ply that it saves is worth less the longer the search. (Against it: the answers
+    // that it costs for a million nodes saved are as many at 1,000,000 as at 100,000 nodes.)
+    f_z_calm = 0, 0, 1;
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).
     lean_count = 0, -8, 8;

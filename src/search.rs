@@ -2379,6 +2379,7 @@ impl Worker {
             && !former_pv
             && !in_check
             && !testing
+            && f_z_calm() == 0
             && depth >= calm_depth()
             && static_eval >= beta + calm_lead()
             && Danger::new(pos).threatened == 0

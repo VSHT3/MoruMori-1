@@ -27,11 +27,13 @@ macro_rules! params {
     ($($name:ident = $default:expr, $min:expr, $max:expr $(, $step:expr)?;)*) => {
         $(
             #[cfg(not(feature = "tune"))]
+            #[allow(dead_code)]
             #[inline(always)]
             pub fn $name() -> i32 {
                 $default
             }
             #[cfg(feature = "tune")]
+            #[allow(dead_code)]
             #[inline(always)]
             pub fn $name() -> i32 {
                 store::$name.load(Relaxed)
@@ -472,6 +474,120 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+
+    // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
+    // how far a group of constants leans to less effort (4: all the way) or to more (-4).
+    lean_count = 0, -8, 8;
+    lean_count_deep = 0, -8, 8;
+    lean_history = 0, -8, 8;
+    lean_futility = 0, -8, 8;
+    lean_futility_deep = 0, -8, 8;
+    lean_exchange = 0, -8, 8;
+    lean_captures = 0, -8, 8;
+    lean_reverse = 0, -8, 8;
+    lean_reverse_deep = 0, -8, 8;
+    lean_late_quiet = 0, -8, 8;
+    lean_late_quiet_deep = 0, -8, 8;
+    lean_late_capture = 0, -8, 8;
+    lean_null = 0, -8, 8;
+    lean_null_deep = 0, -8, 8;
+    lean_test = 0, -8, 8;
+    lean_margin = 0, -8, 8;
+    lean_plies = 0, -8, 8;
+    lean_cuts = 0, -8, 8;
+    lean_quiescence = 0, -8, 8;
+    lean_loud_corrections = 0, -8, 8;
+    lean_loud_history = 0, -8, 8;
+    lean_empty_one = 0, -8, 8;
+    lean_empty_two = 0, -8, 8;
+}
+
+/// Groups of constants that lean together: the name behind `lean_`, and for each constant
+/// its value at 4 and at -4, that is less effort (more is left out, looked at shallower)
+/// and more. Both lie equally far from today's, or equally far in what they do; groups that
+/// share a constant add up.
+/// The groups are DeepSearch's (Alexander's side), with those that grow with depth turned
+/// about a depth at which they change nothing.
+#[cfg(feature = "tune")]
+#[rustfmt::skip]
+pub static LEANINGS: &[(&str, &[(&str, i32, i32)])] = &[
+    // Quiets left out by their number: how many are tried.
+    ("count", &[("lmp_mul", 93, 191)]),
+    // ... and how fast that number grows with depth (the same at two plies).
+    ("count_deep", &[("lmp_base", 8, 4), ("lmp_mul", 118, 178)]),
+    // Quiets left out for a bad history.
+    ("history", &[("hist_spare", 2430, 9430), ("hist_prune", 3260, 6460)]),
+    // Quiets whose evaluation cannot reach alpha: the margin.
+    ("futility", &[("fut_base", 42, 120), ("fut_mult", 45, 85)]),
+    // ... and how fast it grows with depth, for captures too (the same at two plies).
+    ("futility_deep", &[("fut_base", 113, 49), ("fut_mult", 49, 81), ("cfut_base", 351, 151), ("cfut_mult", 150, 250)]),
+    // Quiets that lose material: how much they may lose.
+    ("exchange", &[("see_quiet", 8, 22), ("see_hung", 114, 314)]),
+    // Captures left out: what they must promise and may lose.
+    ("captures", &[("cfut_base", 161, 341), ("cfut_mult", 130, 270), ("see_noisy", 50, 120)]),
+    // Reverse futility: the margin.
+    ("reverse", &[("rfp_margin", 28, 56), ("rfp_curve", 27, 55)]),
+    // ... and how fast it bends upwards with depth (the same at four plies).
+    ("reverse_deep", &[("rfp_margin", 48, 36), ("rfp_curve", 17, 65)]),
+    // Late quiets: how much shallower, the same at every depth.
+    ("late_quiet", &[("eff_quiet_base", 81, -19)]),
+    // ... and how fast that grows with depth and number (the same at depth 8, move 10).
+    ("late_quiet_deep", &[("eff_quiet_base", -20, 82), ("eff_quiet_div", 203, 359)]),
+    // Late captures: how much shallower.
+    ("late_capture", &[("eff_noisy_base", 50, -70)]),
+    // The null move: how much shallower.
+    ("null", &[("nmp_base", 6118, 4070)]),
+    // ... and how fast that grows with depth (the same at ten plies).
+    ("null_deep", &[("nmp_base", 4094, 6094), ("nmp_slope", 469, 269)]),
+    // The test of the hash move: from which depth, for which scores, how deep.
+    ("test", &[("se_depth", 8, 6), ("se_known", 3, 5), ("se_share", 38, 52)]),
+    // ... and how far the others must fall short. No wider: at 7 the margin is nothing in 1.4%
+    // of the tests (at 6 in 2.4%, today and at 8 never), and a margin of nothing hides mates.
+    ("margin", &[("se_margin", 10, 8), ("se_former", 16, 0)]),
+    // ... and when it earns a second and a third ply.
+    ("plies", &[("se_second", 37, 7), ("se_third", 228, 68)]),
+    // ... and how much is taken off when it does not stand alone.
+    ("cuts", &[("se_neg_beta", 2585, 1385), ("se_neg_cut", 2673, 1473), ("se_neg_alpha", 1408, 688)]),
+    // Quiescence: which captures are tried.
+    ("quiescence", &[("qs_fut", 100, 212), ("qs_see", -2, -64)]),
+    // Yardstick, no question of effort: how loud the corrections are (their loop stays under 1.25).
+    ("loud_corrections", &[("corr_pawn", 150, 226), ("corr_nonpawn", 202, 302), ("corr_minor", 60, 90), ("corr_moves", 137, 205), ("corr_moves4", 77, 115)]),
+    // Yardstick: how loud the history is in the depth of a look.
+    ("loud_history", &[("eff_hist_quiet", 8000, 16900)]),
+    // Empty: it shows whether the margins are honest.
+    ("empty_one", &[]),
+    // Empty.
+    ("empty_two", &[]),
+];
+
+#[cfg(feature = "tune")]
+fn find(name: &str) -> &'static Param {
+    LIST.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no constant {name}"))
+}
+
+/// Where the leanings put a constant, before its bounds.
+#[cfg(feature = "tune")]
+fn leaned(constant: &Param, by: impl Fn(&str) -> i32) -> i32 {
+    let quarters: i32 = LEANINGS
+        .iter()
+        .flat_map(|(group, moved)| moved.iter().map(move |m| (group, m)))
+        .filter(|(_, (name, ..))| *name == constant.name)
+        .map(|(group, &(_, less, more))| {
+            let by = by(group);
+            if by > 0 { (less - constant.default) * by } else { (constant.default - more) * by }
+        })
+        .sum();
+    constant.default + (quarters as f64 / 4.0).round() as i32
+}
+
+/// Every constant of the groups to where they lean now.
+#[cfg(feature = "tune")]
+fn lean() {
+    let by = |group: &str| find(&format!("lean_{group}")).value.load(Relaxed);
+    for (name, ..) in LEANINGS.iter().flat_map(|(_, moved)| moved.iter()) {
+        let p = find(name);
+        p.value.store(leaned(p, by).clamp(p.min, p.max), Relaxed);
+    }
 }
 
 #[cfg(feature = "tune")]
@@ -479,6 +595,9 @@ pub fn set(name: &str, value: i32) -> bool {
     match LIST.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
         Some(p) => {
             p.value.store(value.clamp(p.min, p.max), Relaxed);
+            if p.name.starts_with("lean_") {
+                lean();
+            }
             true
         }
         None => false,
@@ -493,5 +612,35 @@ pub fn print_uci_options() {
     // For scripts/spsa.py: each tunable constant's final perturbation.
     for p in LIST.iter().filter(|p| p.step > 0.0) {
         println!("info string spsa {} step {}", p.name, p.step);
+    }
+}
+#[cfg(all(test, feature = "tune"))]
+mod tests {
+    use super::*;
+
+    /// All groups leaning all the way, in every company: no constant meets its bounds.
+    /// At 0 nothing moves, and the two ways lead to either side of today's value.
+    #[test]
+    fn leanings_stay_in_bounds() {
+        let groups = LIST.iter().filter(|p| p.name.starts_with("lean_")).count();
+        assert_eq!(groups, LEANINGS.len());
+        for (group, moved) in LEANINGS {
+            assert_eq!(find(&format!("lean_{group}")).default, 0);
+            for &(name, less, more) in *moved {
+                let p = find(name);
+                assert!((less - p.default) * (more - p.default) < 0, "{group}: {name}");
+                assert_eq!(leaned(p, |g| 4 * (g == *group) as i32), less);
+                assert_eq!(leaned(p, |g| -4 * (g == *group) as i32), more);
+                assert_eq!(leaned(p, |_| 0), p.default);
+                let way = |g: &str, up: bool| {
+                    let to = LEANINGS.iter().find(|(name, _)| *name == g).and_then(|(_, m)| m.iter().find(|m| m.0 == name));
+                    to.map_or(0, |to| if (to.1 > p.default) == up { 4 } else { -4 })
+                };
+                for up in [false, true] {
+                    let far = leaned(p, |g| way(g, up));
+                    assert!((p.min..=p.max).contains(&far), "{name}: {far}, bounds {} to {}", p.min, p.max);
+                }
+            }
+        }
     }
 }

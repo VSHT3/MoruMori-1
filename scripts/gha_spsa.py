@@ -58,7 +58,7 @@ def dispatch(a):
     if a.book != BOOK:
         fields["book"] = a.book
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
-    cmd = ["workflow", "run", WORKFLOW]
+    cmd = ["workflow", "run", WORKFLOW] + (["--ref", a.lane] if a.lane else [])
     for k, v in fields.items():
         cmd += ["-f", f"{k}={v}"]
     gh(*cmd)
@@ -150,7 +150,8 @@ def main():
     d.add_argument("--hash", type=int, default=32)
     d.add_argument("--minutes", type=int, default=320)
     d.add_argument("--exclude", default="tm_soft tm_share tm_travel")
-    d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance")
+    d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance; or lean: scripts/leanings.py, --tc nodes:share,...")
+    d.add_argument("--lane", help="branch whose workflow and books to run (default: the default branch)")
     d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"')
     d.add_argument("--book", default=BOOK, help="a file of books/ on the default branch, without .epd")
     c = sub.add_parser("combine")

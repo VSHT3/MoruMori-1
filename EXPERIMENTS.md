@@ -308,7 +308,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | With a settled best move the next depth is left out (`rules/stairs`, 2026-12-26) |  | inconclusive |
 | Rules for what a long search has and a short one has not (`f_k6_*`, `rules/six-long`, 2026-12-27) | `rules/six-plain` | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
-| The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted` | open |
+| The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 
 **Time management**
 
@@ -512,7 +512,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A specialist branched off its parent early (`pp1024g8h-earlymany`, 2026-12-26) | `exp/own-drawers` | inconclusive |
 | A network that only the root calls, for boards without queen and rook (`exp/fourth-by-root`, 2026-12-26) |  | rejected |
 | How much of an added correction a network takes in, and how long a specialist should train (2026-12-26) |  | measured |
-| Castling rights known from the first step: `pp1024g8i` (2026-12-27) |  | open |
+| Castling rights known from the first step: `pp1024g8i` (2026-12-27) | `exp/castle-rows` | open |
 | How much of its width each specialist uses (offline, 2026-12-26) |  | measured |
 | Two networks by number of men, one last stage each (2026-12-25) | `exp/two-nets`, `net/next`, `--piece-mix` | adopted |
 | What the network misjudges with 22 to 27 men: no kind of position, and a trap in rows from games (2026-12-26) | `--piece-mix` | measured |
@@ -665,6 +665,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Move picking and feature indexing |  | adopted |
 | Profile-guided builds (`scripts/pgo.sh`) |  | inconclusive |
 | The recipe of the Windows file (`scripts/recipes.py`) |  | adopted |
+| How the profile of the released files is made (`speed/profile`) |  | rejected |
 | Where 0.3.1's evaluation lost its speed (`speed/eval-031`) |  | adopted |
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
@@ -4732,8 +4733,18 @@ none is left there under its old name.
   `lmp_mark`, `eff_alone`.
 - Verdict: open. The two switches go into a round of the factorial; no match of their own.
 - Code: `rules/six-faults`. Test: `a_draw_at_hand_is_the_least` asks above the draw too.
-- To extend: the null move with half a pawn to spare and the first move at a high evaluation
-  changed no answer in 1,078 cases, so both could take more.
+- **The null move with half a pawn to spare and the first move at a high evaluation** had
+  changed no answer in 1,078 cases. Both were made bolder in steps, against a judge four plies
+  deeper that may not pass at the node:
+  - Null move, two plies less: 3 answers worse, none better, of 22,453 (1,000,000 nodes a move),
+    but nodes to depth 17 and 18 only -0.7 +/- 2.1% and +0.1 +/- 3.2%. Nothing to save: dead.
+  - First move, the weight of the lead over beta times five: below ten plies 23 worse, 16 better
+    of 9,015, from ten plies on 17 and 23 of 5,412. So `f_y6_lead_bold` acts from ten plies on:
+    nodes to depth 17 -4.0 +/- 3.0%, cycles -3.6 +/- 2.2% (depth 18: -5.6 +/- 4.0%, -4.8 +/- 3.0%).
+    Level endings worst x2.0; the lost zugzwang board 24 of 24 under the tuned constants and
+    twelve other sets; 57 puzzles and 84 boards before a squeeze level with 0.3.2 and 0.3.3 at
+    three sizes. No games yet.
+    Forecast 0 (-5 to +3): `f_w4_cut_again` looked as good in the same kind of count and lost 8.9.
 
 ## Time management
 
@@ -6898,8 +6909,8 @@ Recipe, loss, schedule.
 | Nets that know the luck of their games by heart: error on rows trained on against rows never seen, for the forms we train in (2026-12-24) | the small form (198M rows, 6 passes) learns 612 +/- 52 of it (squared error against results, x1e-5), the full size (6.7B rows, 8 passes) 27 +/- 33. A stage of the small net on unseen rows of the OLD generation wins +37.8 +/- 7.3 over the same stage on its own rows (25,000 nodes, 4,000 games); two such stages of the large net on 285M new rows lose 25.5 +/- 11.0 and 31.2 +/- 10.6 (10+0.1) | a measurement: verdicts won in the small form need another look before they speak for a large net |
 | How much of a network's error is luck, and what that luck costs in games (2026-12-26) | 5.5% of the error on quiet rows, 2.3 +/- 0.1% on the boards a search asks about; the whole of it 43 +/- 8 Elo at 20,000 nodes, less with every doubling | a measurement |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way 1.07% less error over two seeds, +1.0 +/- 7.2 in games at 10+0.1 (2,000, one seed); never joined 2.7 +/- 1.1% more error between moves | open; never joined rejected |
-| Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); four small seeds still play | open |
-| Castling rights known from the first step: `pp1024g8i` (2026-12-27) | reads as the last stage alone does (-2.90% against -2.81% error); its match plays | open |
+| Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, three seeds of four, +3.1 +/- 5.7 at 5+0.05 and +2.6 +/- 7.8 at 60+0.6 (1,500 games) | full shape rejected; the small form open |
+| Castling rights known from the first step: `pp1024g8i` (2026-12-27) | over 0.3.3's three networks +4.8 +/- 6.8, node clock 10+0.1 (2,192 games, Ptnml [4, 208, 640, 242, 2]); -2.90% error where the last stage alone gave -2.81% | open: 60+0.6 decides |
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) | half of the noise's cost is the same in every seed; moves and results together forecast 60 played pairs within 8.6 Elo (always 0: 19.5) and four sealed matches within 3 | a measurement; `exp/student-lab` |
 | A ruler from the order of quiet moves (2026-12-25) | how high a net's static answers rank the quiet move of our own deep search: 17.8 Elo off on 22 pairs held out by family (no change 14.7), 8.2 off on ten recipe pairs forecast with a frozen slope (no change 17.6); a net taught the order itself: +3.5 +/- 7.3 at 5+0.05 (1,908 games), +18 promised | a measurement: on probation as a sieve for recipes, no judge of targets, not to be trained on; `exp/move-ruler` |
 | Leaves of our search trees played out: a ruler for nets, and why louder results win nothing (2026-12-25) | over 63 played pairs within 25 Elo the results of leaves follow the matches with a correlation of +0.67, results of game rows with +0.25; a cure of the label by kind of position fitted on game rows takes 50 +/- 4 units off on game rows and -1 +/- 9 on leaves, one fitted on leaves 24 +/- 6 there | a measurement; one arm prepared, not trained; `exp/leaf-results` |
@@ -8963,7 +8974,7 @@ Recipe, loss, schedule.
   -1.19%; 0.5% more was asked for. One effect, and the climb is its cheapest form.
 - Doubt: a climb also lowers the sum of the rate by a fifth. Inputs at half the peak rate had won 1.4% in one look and
   a quarter of that in long runs. It may be the same gain, and the full runs stand at that rate already; these did not.
-- Verdict: open. The climb goes into the next full run, over a tenth of its steps; the others are not pursued.
+- Verdict: open. The climb goes into the next full run (`pp1024g8j`), over 178,000 steps, a tenth of its base; the others are not pursued.
   No games.
 - Limits: runs of a fortieth and a twentieth of the full length; `f033`, `f015`, `cp300`, `qs1` and all of the
   double length have one seed.
@@ -9037,11 +9048,12 @@ Recipe, loss, schedule.
   | `rl-v90` | +7.5 +/- 9.7 | [3, 115, 343, 131, 8] | +0.7 +/- 14.0 | [1, 48, 151, 49, 1] |
   | `rl-v91` | +2.6 +/- 10.2 | [6, 135, 308, 146, 5] | +8.3 +/- 13.6 | [0, 44, 150, 56, 0] |
   | `rl-v92` | -0.9 +/- 9.6 | [5, 124, 344, 123, 4] | -1.4 +/- 12.9 | [1, 43, 163, 43, 0] |
-  | `rl-v94` | +8.4 +/- 9.7 | [2, 119, 335, 136, 8] | still playing |  |
-  | **together** | **+4.4 +/- 4.9** |  |  |  |
+  | **these three** | +3.1 +/- 5.7 |  | **+2.6 +/- 7.8** (1,500 games) | [2, 135, 464, 148, 1] |
+  | `rl-v94` | +8.4 +/- 9.7 | [2, 119, 335, 136, 8] | not read when this was written |  |
+  | all four | +4.4 +/- 4.9 |  |  |  |
 
 - Set before the first game at 60+0.6: +8 and more together, the pattern holds for us; +3 and less it does not; between, open.
-- Verdict: rejected at full shape for this label; the small form is still open.
+- Verdict: rejected at full shape for this label. The small form is open until its fourth seed is read; so far it does not grow with the clock.
 - Limits: the small form says something about the clock and not about the size of a gain at full shape. In it the loss
   scale changes with the results.
 
@@ -9415,10 +9427,12 @@ Recipe, loss, schedule.
   | the mover has lost the right: error, lean | -23.0%, +4 cp | -23.0%, +10 cp |
   | the other side has lost it | -17.4%, -3 cp | -16.7%, -9 cp |
 
-- The match over the same network with the rights from the last stage plays.
+- **The match:** against 0.3.3's three networks (`mm-h-rights`), `exp/castle-rows` `7942ed6` on both sides, node clock 10+0.1,
+  Hash 64, book v4: **+4.8 +/- 6.8**, 2,192 games (565-535-1,092), Ptnml [4, 208, 640, 242, 2]. 4,000 were planned; one
+  machine with 904 of the 2,000 pairs was lost, and nothing was stopped for its score.
 - Forecast, before the first step: +1 (-5 to +7).
-- Learned: a fact the network lacks can be taught in a last stage of an hour.
-- Verdict: open.
+- Learned from the reading: a last stage of an hour teaches nearly all of a fact that the network lacked.
+- Verdict: open. 1,000 pairs at 60+0.6 decide: above zero with an LLR above zero, and it is the next network.
 - Limits: two things changed at once, the rights and the length of the parts.
 
 ### How much of its width each specialist uses (offline, 2026-12-26)
@@ -12674,6 +12688,7 @@ node count unchanged unless noted.
 |---|---|---|
 | Move picking and feature indexing | about 9% fewer instructions per node | adopted |
 | Profile-guided builds (`scripts/pgo.sh`) | 5.9% to -1.5%, not reproducible | inconclusive |
+| How the profile of the released files is made (`speed/profile`) | no recipe beats today's: second profile after inlining +0.4 +/- 0.2%, BOLT +0.6 +/- 0.3%, no peeling +0.6 +/- 0.2% CPU time (EPYC 7763) | rejected; the recipe stays |
 | The same search tree once more, after 42 new rules (`speed/four`) | cycles without it +6.1 +/- 0.2% (13900K slow cores, AVX2 with a profile); in games +2.9% nodes a second on Xeon 8488C, +2.8% on Xeon 8168, +0.4 and +1.0% on ARM | adopted |
 | NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
@@ -12781,6 +12796,63 @@ node count unchanged unless noted.
 - Verdict: adopted: the profile stays and now comes from an emulated Haswell
   and an emulated Alder Lake, whatever the runner is. No compiler flag.
 - Code: `2847238`, `1e531e3`, both on `next/0.3.1-b`.
+
+### How the profile of the released files is made (`speed/profile`)
+
+- Date: 2026-12-27. Alex's agent.
+- Why: with a profile the engine is about 4% faster on this processor, and
+  nobody had asked how the profile itself is made, nor what else a compiler
+  can do with one. Same tree everywhere, bench 1276886.
+- **No path that is chosen as the program runs is cold.** The release runs the
+  instrumented file as Haswell, Alder Lake and Ice Lake. Whole games with a
+  warm table share 90% of their counts with bench 13 and 15; 0.09% lie in code
+  that bench never touched, all of it reading moves and printing. A profile
+  from positions of games was level or slower (SpeedProof, +0.2 +/- 0.2%).
+- Measured: CPU time a node against today's file, Linux, AVX2 half, two boxes
+  with an EPYC 7763, 174 rounds of whole games in turns, eight orders of the
+  functions for each recipe, a fresh copy of the file before every run.
+  Below zero would be faster.
+
+| Recipe | CPU time |
+|---|---|
+| no profile | +3.9 +/- 0.3% |
+| today's, functions in random orders | +0.2 +/- 0.2% |
+| a second profile, taken after inlining, by the linker that comes with Rust | +0.4 +/- 0.2% |
+| the same linker and no second profile | +0.3 +/- 0.2% |
+| BOLT over the finished file (LLVM 23, instrumented) | +0.6 +/- 0.3% |
+| loops not peeled | +0.6 +/- 0.2% |
+| the order of functions that had looked best of 32 | +0.3 +/- 0.2% |
+
+- Tried in a first race without the fresh copies, none better than today's
+  file: selects kept from becoming branches, cold blocks split off (two ways),
+  blocks at 95% and 99.9% of the counts taken as hot, functions aligned to 64
+  bytes, a copy routine with AVX registers in place of musl's.
+- **Orders of the functions:** 32 of them, read twice, agreed with themselves
+  at 0.2 and between two boxes at -0.13. The one that was first on both, bet on
+  before the count, was then level on the EPYC and 0.7 +/- 0.5% slower on a
+  13900K's slow cores. An order can be given to a Windows file (LLVM's linker
+  with `/order`, or hot sections named in order), but there is none worth giving.
+- **Learned, a trap:** where the system lays a file in memory is luck of 1% and
+  more that stays with the file while it is cached. One recipe read
+  -1.2 +/- 0.4% on one box and +0.5 +/- 0.6% on the other, same files; with a
+  fresh copy before each run -0.1 and -0.4 +/- 0.5%. Copy the program anew
+  before every run, and keep to one thread a core.
+- **Learned:** the slow cores of a 13900K are no judge of a profile. They gain
+  0.4 +/- 0.6% from it: 7% fewer instructions, but three more wrong guesses of a
+  branch a node.
+- Two builds from one commit and one profile are the same file, byte for byte,
+  and two runs of the instrumented file give the same profile.
+- Where the profile's gain lies (EPYC, ns a node, 992 -> 963): the picker's
+  `next` 13 of the 29, `evaluate` 7, the hash table's probe and store about 2,
+  `key_after` and `update_check_info` 9 between them, which `search` takes
+  over. It is inlining. By hand (eight functions
+  always inlined, own profile, two boxes, 430 to 546 rounds) the plain build gains
+  0.5 +/- 0.2% and the one with a profile loses 0.6 +/- 0.2%: left alone.
+- Verdict: rejected, all of them; the recipe of the release stays as it is.
+- To extend: instructions scheduled for one processor (`-Z tune-cpu`), which
+  needs nothing that others lack. Alder Lake: -1.2 +/- 0.4% on a 13900K's slow
+  cores, 0.0 +/- 0.3% on the EPYC. The race on Windows, both halves, and on ARM
+  is `bench/build-night`.
 
 ### Where 0.3.1's evaluation lost its speed (`speed/eval-031`)
 
@@ -12953,8 +13025,9 @@ node count unchanged unless noted.
   margin it prints: the flag read -2.0, -0.9 and -0.3%.
 - To extend: the first step with a profile on a processor with AVX2 alone. The same
   addresses without a fixed place, from one register for all tables, would serve Windows.
-- Verdict: adopted for the version after 0.3.3, if the reader agrees: the flag for the
-  Linux file; the two small steps are open.
+- Read later on an EPYC 7763 with a profile (AVX2, by the other side): the flag -1.20 +/- 0.18%, the two small steps
+  together -0.15 +/- 0.17%, less than they are worth as code; the smaller tiles -0.71 +/- 0.20%.
+- Verdict: adopted for the version after 0.3.3: the flag, for the Linux file alone. The two small steps stay out.
 - Code: `f916be0`, `8f91ee2`, and the commit of this record.
 
 ### The same search tree once more, after 42 new rules (`speed/four`)

@@ -2845,8 +2845,15 @@ impl Worker {
                 && best_score > -MATE_IN_MAX
                 && !(good_late && static_eval > alpha && self.quiet_history(pos, mv, at) > 0)
             {
-                in_vain = good_late as usize;
-                picker.skip_quiets = true;
+                in_vain += good_late as usize;
+                // The moves still to come have less history, unless this one
+                // was put before them for another reason.
+                let (pt, from, to) = (type_of(pos.piece_on(mv.from())), mv.from(), mv.to());
+                picker.skip_quiets = f_y6_count_lifted() == 0
+                    || !(at.danger.gives_check(pt, to)
+                        || at.danger.attacks_dearer(pt, to)
+                        || at.danger.stake(pt, from, to) > 0
+                        || picker.lifted[0] & bit(from) != 0 && picker.lifted[1] & bit(to) != 0);
                 continue;
             }
             let pt = type_of(pos.piece_on(mv.from()));

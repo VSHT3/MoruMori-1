@@ -300,6 +300,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What castling rights are worth beside the network (`f_t5_rights`, 2026-12-26) | `rules/night-five`, `exp/castle-rows`, `rules/t5-rights` | inconclusive |
 | A lead fades faster where nothing happens (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26) |  | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
+| The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted` | open |
 
 **Time management**
 
@@ -4708,6 +4709,63 @@ none is left there under its old name.
 - Verdict: rejected before any clock match.
 - Code: `experiment/endings` (`8349250`), on `rules/night-three`; the counting and the three
   dropped switches on `exp/four-ending-count`.
+
+### The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27)
+
+- Date: 2026-12-27. Alex's agent (SixFaults), on the candidate `7853e39`. One thread, the
+  bundled networks, whole games of our own with the tables kept.
+- What and why: forty rules had come in within days from many authors, and nobody had read
+  them in one go. 38 suspicions were written down, 35 of them before any count, then counted
+  in searches of 100,000 and 1,000,000 nodes.
+- **Nothing that can lose a game.** Every node guarded over 32 million nodes (stack, keys,
+  windows, the excluded move, no effort left over); the same tree after `ucinewgame`; both
+  colours alike on 396,800 moves; 420 searches of odd boards with assertions and overflow
+  checks; in 4,000 games at 10+0.1 a side that stood at +3.00 for three moves won 1,981 of 1,982.
+- **Two small faults,** each behind a switch, off by default (bench 1276886):
+  - `f_y6_draw_floor`: a side that can repeat is worth at least the draw, but asked above
+    the draw its node still said less: 1.7% of such nodes, 418 in a million nodes of whole
+    games, 733 after move 45. The node before told the hash table "at least" too much.
+  - `f_y6_count_lifted`: a late quiet left out by its number ended the list also where a check,
+    an attack or danger had put it so early: 9,600 in a million, 9,200 of them with a quiet
+    of better history behind. Of 3,682 such nodes 12 answer otherwise with the mend, 9 rightly.
+- Measured: both on against both off, 400,000 nodes a move, Hash 64, book v5, 280 games:
+  -7.4 +/- 16.1, Ptnml [0, 25, 96, 19, 0]. It only says that neither is a bad one. Level
+  endings to depth 22: x0.90 nodes, worst single one x3.0 (the floor alone). The zugzwang
+  board of 0.3.3 is seen 24 times of 24 with warm tables. No cost in speed to be seen.
+- **What it is worth to undo a rule where it acts.** The process was copied at 170,000 nodes
+  off the principal variation: today's way, the node without the rule, and a search four
+  plies deeper as the judge. Right answers more for a million nodes more, at depth 1 to 5,
+  6 to 9, and from 10 on:
+
+  | Rule | 1 to 5 | 6 to 9 | 10 on |
+  |---|---|---|---|
+  | first move a ply more | 5,100 [4,400, 6,000] | | |
+  | second look a ply less where the first was close | 4,700 [2,800, 6,600] | 200 [-900, 1,500] | 0 [-500, 600] |
+  | no hash move, a ply less | 3,200 [2,600, 3,900] | 900 [300, 1,500] | 200 [-700, 1,200] |
+  | calm lead, a ply less | | 530 [280, 800] | 100 [-130, 340] |
+  | lone hash move, second and third ply | | 300 [50, 570] | 80 [10, 150] |
+  | hash move that is not alone, less | | 250 [60, 530] | 100 [0, 190] |
+  | late quiet left out by its number (depth 1; 2; 3 to 5) | 6,800; 5,200; 400 | 0 | |
+  | quiet left out by futility (depth 1; 2; 3 to 5) | 6,600; 2,900; 800 | -900 | |
+  | quiet left out by the exchange | -100 to 200 | 500 [0, 1,300] | |
+
+- **Learned:** at one depth the rules cost about the same whichever is asked, about 5,000, 500
+  and 100. The tunes have levelled them, so moving single numbers should bring little. The
+  list does not foretell games: the third ply of a lone hash move looks cheap here and cost
+  3.4 when it was taken out, always the plain depth for second looks promises much here and
+  lost 9.2. Looks lie inside each other.
+- Counted and left alone: the principal variation's second look is two plies shallower than
+  the first in 45% of cases (right in 65.6%, at the plain depth 68.2% for 1.6 times the
+  nodes); `swing` and `trend` compare evaluations of different scale by men (66 of 4,353
+  answers change on one scale, 24 to the better); plies taken off by several rules at one
+  node (10 right, 11 wrong of 2,207).
+- Without effect at today's numbers: `eff_over` off the principal variation, `path_one` and
+  `path_two` (one centipawn), `prune_depth` (60), `hash_blame`, `eff_many`, `mark_spread`,
+  `lmp_mark`, `eff_alone`.
+- Verdict: open. The two switches go into a round of the factorial; no match of their own.
+- Code: `rules/six-faults`. Test: `a_draw_at_hand_is_the_least` asks above the draw too.
+- To extend: the null move with half a pawn to spare and the first move at a high evaluation
+  changed no answer in 1,078 cases, so both could take more.
 
 ## Time management
 

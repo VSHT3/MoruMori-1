@@ -616,14 +616,16 @@ fn castling_in_chess960() {
 }
 
 /// A lone thread is no helper: with the second looks for helpers alone it searches
-/// as without them, and with them for the first thread as with them for all. (Here
-/// and not beside the search's own tests: the switches are the whole process's.)
+/// as without them, and with them for the first thread as with them for all. A limit
+/// under the first depths that are asked twice leaves no look, one above every depth all
+/// of them. (Here and not beside the search's own tests: the switches are the whole
+/// process's.)
 #[cfg(feature = "tune")]
 #[test]
 fn a_lone_thread_leaves_the_second_looks_to_helpers() {
-    let told = |looks: i32, who: i32| {
+    let told = |looks: i32, who: i32, most: i32| {
         let mut app = App::start();
-        for (name, value) in [("f_dr_broken", looks), ("f_dr_surprise", looks), ("f_dr_who", who)] {
+        for (name, value) in [("f_dr_broken", looks), ("f_dr_surprise", looks), ("f_dr_who", who), ("who_most", most)] {
             app.send(&format!("setoption name {name} value {value}"));
         }
         let mut told = Vec::new();
@@ -636,10 +638,14 @@ fn a_lone_thread_leaves_the_second_looks_to_helpers() {
         }
         told
     };
-    let off = told(0, 0);
-    assert_eq!(told(1, 1), off);
-    assert_eq!(told(1, 2), off);
-    let on = told(1, 0);
-    assert_eq!(told(1, 3), on);
+    let off = told(0, 0, 0);
+    assert_eq!(told(1, 1, 0), off);
+    assert_eq!(told(1, 2, 0), off);
+    assert_eq!(told(1, 0, 4), off);
+    let on = told(1, 0, 0);
+    assert_eq!(told(1, 3, 0), on);
+    assert_eq!(told(1, 0, 64), on);
+    let limited = told(1, 0, 9);
+    assert!(limited != on && limited != off);
     assert_ne!(on, off);
 }

@@ -609,6 +609,10 @@ params! {
     // table for nothing, and there at the whole depth, so that it answers.
     // 0: every thread. 1: the helpers. 2: every second helper (1, 3, ...). 3: the first thread.
     f_dr_who = 0, 0, 3;
+    // No second look at a node of more plies than this (0: no limit). With the helpers alone
+    // and 10, the looks take 13% of their nodes at 40 million a move, not 33, and the first
+    // thread still finds 73% of what they turned.
+    who_most = 0, 0, 64;
 
     // Only for the factorial of leanings (`LEANINGS`, scripts/leanings.py; tune build):
     // how far a group of constants leans to less effort (4: all the way) or to more (-4).

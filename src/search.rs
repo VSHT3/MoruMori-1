@@ -3031,6 +3031,7 @@ impl Worker {
 
         // No move kept the promise that had cost the node its depth. (Before
         // anything is learned or told: the second search does that.)
+        let careful = careful && (who_most() == 0 || asked <= who_most());
         if careful && f_dr_broken() != 0 && promised && best_score <= alpha_before && asked >= broken_from() && !pv_node && !testing && !root {
             self.once_more(s, door, cutoffs_below);
             let score = self.search(pos, alpha_before, beta, asked, ply, cut_node);

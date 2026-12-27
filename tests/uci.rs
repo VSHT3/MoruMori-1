@@ -546,6 +546,38 @@ fn interrupted_searches() {
     groups(&app.ask("go depth 4", "bestmove"), 3);
 }
 
+/// A score without a bound is one that a search with all the time in the world
+/// reports as well, after as many nodes: an iteration that the clock cuts short
+/// says so. The move played is that of the last line.
+#[test]
+fn a_shortened_search_names_its_bound() {
+    let mut app = App::start();
+    app.send("setoption name NodeTime value 100");
+    // All but the speed and the time.
+    let said = |line: &str| {
+        let (head, tail) = (line.find(" nps ").unwrap(), line.find(" pv ").unwrap());
+        format!("{}{}", &line[..head], &line[tail..])
+    };
+    let mut shortened = 0;
+    for moves in ["", "e2e4", "e2e4 e7e5", "e2e4 c7c5", "e2e4 e7e6", "e2e4 c7c6", "d2d4", "d2d4 d7d5", "d2d4 g8f6", "c2c4", "c2c4 e7e5", "g1f3"] {
+        let position = format!("ucinewgame\nposition startpos moves {moves}\ngo ");
+        let mut hurried = app.ask(&format!("{position}wtime 10000 btime 10000 winc 100 binc 100"), "bestmove");
+        let best = hurried.pop().unwrap();
+        let last = hurried.last().unwrap();
+        assert_eq!(first_move(&best), first_move(last), "{moves}");
+        let calm: Vec<_> = app.ask(&format!("{position}depth {}", number(last, "depth")), "bestmove");
+        let calm: Vec<_> = calm.iter().filter(|l| l.starts_with("info depth")).map(|l| said(l)).collect();
+        for line in &hurried {
+            if line.contains(" lowerbound ") {
+                shortened += 1;
+            } else {
+                assert!(calm.contains(&said(line)), "{moves}: '{line}' is not in {calm:#?}");
+            }
+        }
+    }
+    assert!(shortened > 0, "none of these searches was cut short: the test says nothing");
+}
+
 /// Castling in Chess960: written as the king taking its rook in the lines and
 /// the answer, understood in either form, KQkq meaning the outermost rooks.
 #[test]

@@ -3153,7 +3153,9 @@ impl Worker {
                         self.print_lines(&lines);
                         printed = result.best;
                     } else {
-                        self.print_info(depth, self.seldepth, number, score, "", &self.pv[..self.pv_len[0]]);
+                        // Cut short, the iteration has only shown that the move is worth this at least.
+                        let bound = if self.over { " lowerbound" } else { "" };
+                        self.print_info(depth, self.seldepth, number, score, bound, &self.pv[..self.pv_len[0]]);
                         printed = self.pv[..self.pv_len[0]].first().copied().unwrap_or(self.root_best);
                     }
                 }

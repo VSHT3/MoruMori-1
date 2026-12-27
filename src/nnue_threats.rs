@@ -21,6 +21,8 @@
 //! - Pawn pairs (`cfg(pawn_pairs)`): the pawns before and after the move are
 //!   found with the threat changes, a view finds and indexes the pair changes with the threat
 //!   changes, and their rows join the threat rows (same width, same lists).
+//! - Material (`cfg(material)`, `Part::material`): a capture or a promotion
+//!   changes up to two of a view's rows, which join the threat rows as well.
 //! - A rook that may still castle has a second piece row (`castling_man`), if
 //!   the network has such rows at all (`Part::castles`). A move takes it away
 //!   with the right (`Position::castling_lost`); no move brings one.
@@ -32,14 +34,19 @@
 use super::*;
 #[cfg(pawn_pairs)]
 use crate::pawn_pairs::{self, Skeletons};
+#[cfg(material)]
+use crate::material::Material;
 use crate::threats::{self, Deltas, MAX_ACTIVE, MAX_DELTAS};
 use std::mem::MaybeUninit;
 
 /// Rows a ply's pawn-pair changes and a rebuild's active pawn pairs add at most.
 #[cfg(pawn_pairs)]
-const PAIR_CHANGES: usize = pawn_pairs::MAX_CHANGES;
+const PAIR_CHANGES: usize = pawn_pairs::MAX_CHANGES + MATERIAL_ROWS;
 #[cfg(pawn_pairs)]
-const PAIR_ACTIVE: usize = pawn_pairs::MAX_ACTIVE;
+const PAIR_ACTIVE: usize = pawn_pairs::MAX_ACTIVE + MATERIAL_ROWS;
+/// The rows of `material` that a view has.
+#[cfg(pawn_pairs)]
+const MATERIAL_ROWS: usize = if cfg!(material) { 2 } else { 0 };
 #[cfg(not(pawn_pairs))]
 const PAIR_CHANGES: usize = 0;
 #[cfg(not(pawn_pairs))]
@@ -66,6 +73,10 @@ pub(super) struct Ply {
     pawns: Skeletons,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
+    /// The material after the move, wherever a network with rows for it has an
+    /// accumulator.
+    #[cfg(material)]
+    material: Material,
 }
 
 impl Ply {
@@ -96,6 +107,10 @@ impl Ply {
             self.pawns = Skeletons::new();
         }
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
+        #[cfg(material)]
+        {
+            self.material = Material::of(&pos.pieces, &pos.colors);
+        }
     }
 }
 
@@ -113,7 +128,7 @@ impl Ply {
 /// number its bias, its 32 largest piece weights (36 with castling rows) and
 /// its 256 largest threat
 /// and pawn-pair weights (a view has at most 240 threats and pawn pairs
-/// together, `pawn_pairs::MAX_ACTIVE`; none past THREAT_HIDDEN) must
+/// together, `pawn_pairs::MAX_ACTIVE`, and two rows of material; none past THREAT_HIDDEN) must
 /// fit, and no input weight may
 /// be -128 (the trainer never writes it). Then, on AVX2, every row
 /// of input weights (piece, threat and pawn pair) is put in the order
@@ -434,12 +449,21 @@ pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN],
     }
     #[cfg(pawn_pairs)]
     let n = {
-        let mut pairs = [0u32; PAIR_ACTIVE];
+        let mut pairs = [0u32; pawn_pairs::MAX_ACTIVE];
         let m = pawn_pairs::active(pos, persp, v.flip, &mut pairs);
         for i in 0..m {
             add[n + i].write(pair_row(net, pairs[i] as usize));
         }
         n + m
+    };
+    #[cfg(material)]
+    let n = if net.material {
+        for (i, f) in Material::of(&pos.pieces, &pos.colors).rows(persp, v.flip).into_iter().enumerate() {
+            add[n + i].write(pair_row(net, pawn_pairs::FEATURES + f));
+        }
+        n + MATERIAL_ROWS
+    } else {
+        n
     };
     count!(REFRESH_ROWS, n);
     let add = unsafe { add[..n].assume_init_ref() };
@@ -492,7 +516,7 @@ fn threat_row(net: &Part, f: usize) -> *const i8 {
 #[cfg(pawn_pairs)]
 #[inline(always)]
 fn pair_row(net: &Part, f: usize) -> *const i8 {
-    debug_assert!(f < pawn_pairs::FEATURES);
+    debug_assert!(f < PAIR_ROWS);
     unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
 }
 
@@ -617,6 +641,47 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
+        // Captures and promotions change the material.
+        #[cfg(material)]
+        if net.material {
+            let was = before.th.material;
+            let mut now = was;
+            let mut change = |k: usize, (gone, come): (usize, usize)| {
+                let (minus, plus) = (pair_row(net, pawn_pairs::FEATURES + gone), pair_row(net, pawn_pairs::FEATURES + come));
+                sparse::prefetch_narrow(minus);
+                sparse::prefetch_narrow(plus);
+                // Both, though it may be one row, and then the next over it.
+                subs[k][ns[k]].write(minus);
+                adds[k][na[k]].write(plus);
+                ns[k] += (gone != come) as usize;
+                na[k] += (gone != come) as usize;
+            };
+            // (After a null move the move that stands there is an old one.)
+            if e.n_sub > 0 && e.th.mv.is_promo() {
+                // SAFETY: not a null move, so `push_threats` wrote it.
+                let prev = unsafe { e.th.prev.assume_init_ref() };
+                let (mut pieces, mut colors) = (prev.pieces, prev.colors);
+                for &(piece, sq) in e.sub[..e.n_sub as usize].iter().chain(&e.add[..e.n_add as usize]) {
+                    pieces[piece as usize % 6] ^= bit(sq as usize);
+                    colors[piece as usize / 6] ^= bit(sq as usize);
+                }
+                now = Material::of(&pieces, &colors);
+                for k in 0..N {
+                    let (gone, come) = (was.rows(persps[k], views[k].flip), now.rows(persps[k], views[k].flip));
+                    change(k, (gone[0], come[0]));
+                    change(k, (gone[1], come[1]));
+                }
+            } else if e.n_sub > e.n_add {
+                // SAFETY: as above.
+                let prev = unsafe { e.th.prev.assume_init_ref() };
+                let them = prev.stm ^ 1;
+                now = was.after_capture(&prev.pieces, them, prev.colors[them] ^ bit(e.sub[1].1 as usize));
+                for k in 0..N {
+                    change(k, now.row_changed(&was, persps[k], views[k].flip));
+                }
+            }
+            e.th.material = now;
+        }
         // The rooks that may no longer castle.
         let lost = if net.castles && e.n_sub > 0 {
             // SAFETY: not a null move, so `push_threats` wrote it.
@@ -745,6 +810,10 @@ impl Accumulators {
         let e = &mut self.memory.stack[at];
         refresh(net, &mut self.memory.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[2 * self.part + persp], &pos, persp);
         e.computed[2 * self.part + persp] = true;
+        #[cfg(material)]
+        {
+            e.th.material = Material::of(&pos.pieces, &pos.colors);
+        }
     }
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
@@ -839,6 +908,13 @@ mod tests {
             for &f in &active[..n] {
                 assert!((f as usize) < pawn_pairs::FEATURES);
                 let r = &net.pair_weights[f as usize];
+                acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
+            }
+        }
+        #[cfg(material)]
+        if net.material {
+            for f in crate::material::tests::plain(pos, persp, v.flip & 7 != 0) {
+                let r = &net.pair_weights[pawn_pairs::FEATURES + f];
                 acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
             }
         }

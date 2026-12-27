@@ -22,6 +22,8 @@ mod machine;
 #[cfg(test)]
 #[path = "../consoles/src/maths.rs"]
 mod maths;
+#[cfg(material)]
+mod material;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]

@@ -24,6 +24,9 @@ refill of dead pairs (train.py --revive) nudges every weight a little, those too
 They are the pawns on the first and last rank, of which the engine reads the
 rooks that may still castle (docs/netformat.md, "Castling rights"): in a network
 trained without the rights that noise would count as knowledge of them.
+
+A network may have the rows of material.py behind its pawn pairs' and another of the
+same file not.
 """
 import argparse
 import re
@@ -33,6 +36,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+import material as MT
 import own_drawers as OD
 import pawn_pairs as PP
 import threats as TH
@@ -47,6 +51,7 @@ def read(data):
     hidden, inputs, heads, k = word[1], word[2], word[3] & 0xFFFF, word[14] or word[1]
     n1 = word[3] >> 16 or 16
     ranks = 0 if not word[13] & T.PAWN_PAIRS else word[13] >> 9 & 7 or PP.ALL_RANKS
+    material = bool(word[13] & OD.HAS_MATERIAL)
     front = OD.read_front(data)
     at = front.size
 
@@ -63,9 +68,9 @@ def read(data):
     p.update({name: np.stack([r[name] for r in rows]) for name, _, _ in parts})
     p["th_w"] = take("i1", TH.FEATURES, k)
     if ranks:
-        p["pp_w"] = take("i1", PP.features_count(ranks), k)
+        p["pp_w"] = take("i1", PP.features_count(ranks) + material * MT.FEATURES, k)
     assert at == len(data), f"{len(data)} bytes, {at} expected"
-    return SimpleNamespace(hidden=hidden, king_buckets=front.king, heads=front.heads, pawn_pairs=ranks), p
+    return SimpleNamespace(hidden=hidden, king_buckets=front.king, heads=front.heads, pawn_pairs=ranks, material=material), p
 
 
 # Pawns on the first and last rank in a view's 768 piece rows: those that stand for rooks that may castle, in the
@@ -138,8 +143,9 @@ def main():
         sys.exit("--scale needs a number for each network")
     data = [bytearray(to_full(open(f, "rb").read())) for f in files]
     fronts = [OD.read_front(b) for b in data]
-    # Word 13 without the tables' bit, and the size without the tables.
-    shape = lambda b, f: (bytes(b[:20]), struct.unpack("<2I", b[56:64])[0] & ~OD.HAS_TABLE, bytes(b[60:64]), len(b) - f.size)
+    # Word 13 without the tables' bit and that of the rows of material.py, and the size without both.
+    material = lambda b: b[57] << 8 & OD.HAS_MATERIAL and MT.FEATURES * (struct.unpack("<I", b[60:64])[0] or struct.unpack("<I", b[8:12])[0])
+    shape = lambda b, f: (bytes(b[:20]), struct.unpack("<2I", b[56:64])[0] & ~(OD.HAS_TABLE | OD.HAS_MATERIAL), bytes(b[60:64]), len(b) - f.size - material(b))
     if any(shape(b, f) != shape(data[0], fronts[0]) for b, f in zip(data, fronts)) or any(f.answers and f.answers[0] != 1 for f in fronts) \
             or any(data[0][58:60]):
         sys.exit("the files are not single networks of one shape")
@@ -148,14 +154,14 @@ def main():
     for b, f in zip(data, scales):
         b[52:56] = struct.pack("<I", round(struct.unpack("<I", b[52:56])[0] * f))
     nets = [read(bytes(b)) for b in data]
-    if borders is not None and all(f.heads == OD.OLD_HEADS for f in fronts):
+    if borders is not None and all(f.heads == OD.OLD_HEADS for f in fronts) and len({material(b) for b in data}) == 1:
         # As before there were tables: the borders in the first header.
         data = [OD.front(b, f.king, f.heads) + b[f.size:] for b, f in zip(data, fronts)]
         word = struct.unpack("<I", data[0][56:60])[0] | sum(b << (16 + 5 * i) for i, b in enumerate(borders))
         data[0] = data[0][:56] + struct.pack("<I", word) + data[0][60:]
     else:
         data = [OD.front(b, f.king, f.heads, a) + b[f.size:] for b, f, a in zip(data, fronts, answers)]
-    out = b"".join(data)
+    out = OD.together(data)
     if args.lean:
         out = make_lean(out)
     with open(args.out, "wb") as f:

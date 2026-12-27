@@ -1718,8 +1718,12 @@ pub(super) fn random_file(mut seed: u64, part: Option<usize>) -> Vec<u8> {
     bytes.extend_from_slice(&(400u32 * 1024).to_le_bytes());
     #[cfg(threats)]
     {
+        #[cfg(material)]
+        let with_material = if part.is_none_or(|part| super::HAS_MATERIAL[part]) { super::MATERIAL } else { 0 };
+        #[cfg(all(pawn_pairs, not(material)))]
+        let with_material = 0;
         #[cfg(pawn_pairs)]
-        bytes.extend_from_slice(&super::PAIR_WORD.to_le_bytes());
+        bytes.extend_from_slice(&(super::PAIR_WORD | with_material).to_le_bytes());
         #[cfg(not(pawn_pairs))]
         bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
         let width = if THREAT_HIDDEN == HIDDEN { 0 } else { THREAT_HIDDEN as u32 };
@@ -1747,6 +1751,10 @@ pub(super) fn random_file(mut seed: u64, part: Option<usize>) -> Vec<u8> {
     #[cfg(pawn_pairs)]
     for _ in 0..crate::pawn_pairs::FEATURES * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
+    }
+    #[cfg(material)]
+    if part.is_none_or(|part| super::HAS_MATERIAL[part]) {
+        (0..crate::material::FEATURES * THREAT_HIDDEN).for_each(|_| bytes.push(uniform(20) as i8 as u8));
     }
     super::with_random_maps(bytes, start, part)
 }

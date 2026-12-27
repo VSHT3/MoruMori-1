@@ -69,10 +69,17 @@ pub const fn is_lean(net: &[u8]) -> bool {
     word(net, 13) & IS_LEAN != 0
 }
 
-/// Bytes of the network that begins with `net`, in the lean form; without it
-/// the file is as long as all its networks, which have one size.
+/// Bytes of the network that begins with `net`, if its table says so: always in
+/// the lean form, and where networks with rows for the material (`material.rs`) stand
+/// beside others. Else the file is as long as all its networks, which have one size.
 pub const fn length(net: &[u8]) -> Option<usize> {
-    if is_lean(net) && net.len() >= HEADER + TABLE { Some(number(net, LENGTH) as usize) } else { None }
+    if word(net, 13) & HAS_TABLE == 0 || net.len() < HEADER + TABLE {
+        return None;
+    }
+    match number(net, LENGTH) as usize {
+        0 if !is_lean(net) => None,
+        length => Some(length),
+    }
 }
 
 /// The table of the network at the front of `net`, if it has one: 0 its
@@ -119,7 +126,7 @@ pub fn networks(file: &[u8]) -> Result<(Vec<&[u8]>, Who), String> {
         return Ok((file.chunks_exact(size).collect(), answers));
     }
     let parts = table(file).map_or(0, |t| t[1] as usize);
-    if !(1..=MOST).contains(&parts) || (!is_lean(file) && file.len() % parts != 0) {
+    if !(1..=MOST).contains(&parts) || (length(file).is_none() && file.len() % parts != 0) {
         return Err(format!("the file's table speaks of {parts} networks, which cannot be"));
     }
     let (mut nets, mut rest) = (Vec::with_capacity(parts), file);
@@ -141,7 +148,7 @@ pub fn networks(file: &[u8]) -> Result<(Vec<&[u8]>, Who), String> {
         let table = table(net).ok_or(format!("network {} of the file has no table, the first has one", i + 1))?;
         let (least, most, kinds) = (table[2] as usize, table[3] as usize, KINDS.get(table[4] as usize));
         let known = matches!(table[0], 1 | 2) && table[1] as usize == parts && least >= 2 && least <= most && most <= 32 && kinds.is_some();
-        if !known || word(net, 13) >> 16 != 0 || table[5..8].iter().chain(&table[41..44]).chain(&table[if is_lean(net) { 48 } else { 44 }..]).any(|&b| b != 0) {
+        if !known || word(net, 13) >> 16 != 0 || table[5..8].iter().chain(&table[41..44]).chain(&table[48..]).any(|&b| b != 0) {
             return Err(format!("the table of network {} of the file cannot be read: {:?}", i + 1, &table[..8]));
         }
         for (row, _) in answers.iter_mut().zip(kinds.unwrap()).filter(|(_, answers)| **answers) {
@@ -245,7 +252,7 @@ mod tests {
     }
 
     /// In the lean form every network has a length of its own, which its table
-    /// says. All have the form or none, and no byte is left over.
+    /// says; in the full form it may. All have the form or none, and no byte is left over.
     #[test]
     fn networks_of_different_lengths() {
         let lean = |lengths: &[usize]| {
@@ -268,12 +275,19 @@ mod tests {
         bytes.push(0);
         assert!(networks(&bytes).is_err(), "a byte behind the last");
         bytes.pop();
-        // A length without the form, the form without a table, and one network without it.
+        // Another form than the others, the form without a table, wrong lengths.
         for (at, value) in [(57, 0x10), (57, 0x20), (200 + 57, 0x10), (LENGTH, 201), (LENGTH + 3, 255)] {
             let mut bytes = bytes.clone();
             bytes[at] = value;
             assert!(networks(&bytes).is_err(), "byte {at}: {value}");
         }
+        let mut full = bytes.clone();
+        for at in [0, 200, 329] {
+            full[at + 57] = (HAS_TABLE >> 8) as u8;
+        }
+        assert_eq!(networks(&full).unwrap().0.iter().map(|net| net.len()).collect::<Vec<_>>(), [200, 129, 300]);
+        full[200 + LENGTH] = 0;
+        assert!(networks(&full).is_err(), "a network that does not say its length beside others that do");
     }
 
     /// The older form: least men of the networks after the first in word 13.

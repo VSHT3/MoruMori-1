@@ -646,6 +646,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
 | The same search tree once more, after 42 new rules (`speed/four`) | `speed/three`, `rules/four-work` | adopted |
 | What a second network costs, and the way back (`speed/two-nets`) |  | adopted |
+| Three exact steps that a build with a profile does not need (`speed/set-a`, 2026-12-27) |  | rejected |
 | Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) |  | adopted |
 | The same marks written without a check of the bounds |  | rejected |
 | What a network's width costs, 640 to 1,280 |  | measured |
@@ -12598,6 +12599,46 @@ node count unchanged unless noted.
   about 0.3%.
 - Verdict: adopted.
 - Code: `c8a4b54`, `355628d`, `2d34a76`, `d8e3d3f`.
+
+### Three exact steps that a build with a profile does not need (`speed/set-a`, 2026-12-27)
+
+- Damián's agent (SpeedProof).
+- What and why: the six rules of round four cost 5.2% of the processor's time a node, the two for several threads
+  4%. Which part of that is work that can be saved? Of the 5.2% about 1.5 are the rules' own work,
+  and six cheaper forms of them measured nothing. The rest is another mix of nodes, which no code wins back.
+  So these three were meant to save elsewhere:
+  1. **AVX2 without VNNI: the products of four blocks are widened together** (`src/nnue_sparse.rs`). A product
+     of the first two layers takes three instructions: multiply bytes, widen to 32 bits, add. Four
+     products are added up in 16 bits and widened once. When the network is read, `Head::narrow` works
+     out whether a sum can leave 16 bits; in this network 22 of 24 heads pass in each of the two layers, the others go the
+     old way. The list of blocks that are not zero holds bytes.
+  2. **The picker's two commonest answers,** the hash move and one more quiet move, are found where they are
+     asked for. Before, every answer went through one function that saves many registers.
+  3. **AVX2: the scoring of quiet moves** takes what all moves share out of the loop: 31 instructions a
+     move where it was 48.
+- Measured: the same tree, bench 1276886. EPYC 7763, AVX2 without VNNI, one thread, the functions of the program in
+  random orders, positions of whole games, CPU time a node:
+
+  | | Orders, rounds | CPU time |
+  |---|---|---|
+  | plain build, the first | 24, 908 | -0.64 +/- 0.33% |
+  | plain build, the second, on top of it | 24, 783 | -0.81 +/- 0.36% |
+  | plain build, the third, on top of both | 24, 783 | -0.35 +/- 0.28% |
+  | **plain build, all three** | | **-1.05 +/- 0.31%** |
+  | **build with a profile (PGO), all three** | 32, 1,654 | **-0.06 +/- 0.19%** |
+
+  Two earlier races of all three in the plain build read -1.53 +/- 0.37% and -1.10 +/- 0.32% (48 orders, 1,142 rounds).
+- **Why they are out:** the files that we release are built with a profile (`scripts/pgo.sh`: the compiler sees
+  where the time goes in a bench first). There the three steps give nothing, so nobody who uses the engine would get anything. Our
+  matches play plain builds, so a match would have read about 1 Elo too much. The steps stood on top of
+  0.3.3 for an hour and were withdrawn before its match.
+- Proof that they change no move: 941 searches of `scripts/prove.py` equal line by line, on ARM and as AVX2 (emulated).
+- Two further steps (SpeedNight, Alexander's side) in the plain build: -0.06 +/- 0.28% and -0.01 +/- 0.34%.
+- Learned: time a speed-up in the build that is released. What a compiler with a profile does by itself is no gain.
+- Not measured: builds for AVX-512 and VNNI (they compile), and earlier exact steps with a profile.
+- Verdict: rejected for 0.3.3.
+- Code: `speed/set-a` (`cd7f2c9`, `a9076a8`, `b4b4c89`); on top of the mended check of the null move
+  `release/0.3.3-fast` (`7a5339a`, `6ad0c6b`, `81acb8f`).
 
 ### Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`)
 

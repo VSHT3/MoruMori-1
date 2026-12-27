@@ -74,6 +74,13 @@ makes v nodes a ms makes v x speed with the bundle, so v x speed x T in T ms; th
 counts n nodes as n / (v x speed) ms and stops at the same node. What the figure misses
 analyse measures and takes off, once; without speed= that is all of it, as for a switch.
 
+OPTION=UP/DOWN leans: the side with the bundle plays the first value, the other side the
+second, and today's value nobody. The pair then says what the one is worth over the other, the
+slope of the strength at today's value, and what a step away from it costs is the same on both
+sides and cancels:
+
+  --bundle 'null:nmp_base=6118/4070'
+
 The bundle called `both` is not dealt: both sides have it in every game, its speed
 changes the node rate of both, and the other bundles are tried with it. The workflow
 builds the engine with its network. HelperFile, the
@@ -89,7 +96,9 @@ that differs in every pair is measured with the switches half on; what it and a 
 do to each other shows as a two (`castle x f_men`) only where one of them sometimes
 does not differ: --flip 0.75, or --bundle-flip 0.8 (else both sides have it, or neither;
 on GitHub `--switches "--bundle-flip 0.8"`). A two is known some four times worse than a
-switch, so only large ones can be seen.
+switch, so only large ones can be seen. Where bundles alone are dealt and all of them
+differ in every pair, analyse says each one's worth and what follows by the lines set
+before the games (TAKE, SCATTER): the bundles named empty_... first, leanings last.
 """
 
 import argparse
@@ -119,6 +128,13 @@ SPEED_ELO = 65 / math.log(2)
 SPEED_BOOK = "MoruMori-v4"
 # More switches than this are not taken at once.
 MOST = 80
+# The lines of a match of bundles alone, each on one side of every pair. Set on 27 December 2026, before the first one.
+# Elo a bundle must read to go into the package, which then plays a match of its own; below 0 it is closed.
+TAKE = 1.5
+# Leanings are read as one vector, if they scatter more than chance does in nine matches of ten: chi-square by degrees of freedom.
+SCATTER = [2.71, 4.61, 6.25, 7.78, 9.24, 10.64, 12.02, 13.36, 14.68, 15.99, 17.28, 18.55, 19.81, 21.06, 22.31, 23.54]
+# Elo that a step away from today's value costs, as the first look of scripts/leanings.py read it on average.
+STEP_COST = 0.8
 
 
 class Pairs(spsa.Tuner):
@@ -138,8 +154,8 @@ class Pairs(spsa.Tuner):
             has = (first, 1 - first if rng.random() < self.args.bundle_flip else first)
             for i, side in enumerate(("plus", "minus")):
                 point["bits"][i] += str(has[i])
+                point[side].update(bundle["play" if has[i] else "away"])
                 if has[i]:
-                    point[side].update(bundle["play"])
                     rates[i] *= bundle["speed"]
         if self.args.node_time:
             point["rates"] = [round(rate) for rate in rates]
@@ -269,7 +285,7 @@ def bundles_of(a, engine, names, dealt):
             sys.exit(f"{name}: there is a switch or a bundle of that name already")
         if a.real_clock and speed != 1:
             sys.exit(f"{name}: the real clock charges the speed by itself, no speed= there")
-        play, told = {}, {}
+        play, away, told = {}, {}, {}
         for option, value in options.items():
             if option in taken or option in dealt:
                 sys.exit(f"{name}: {option} is dealt by {taken.get(option, 'the switches')} already, and one would overwrite the other")
@@ -283,17 +299,24 @@ def bundles_of(a, engine, names, dealt):
             limits = known.get(option)
             if not limits:
                 sys.exit(f"{name}: the engine has no number {option}")
-            if not re.fullmatch(r"-?\d+", value) or not limits["min"] <= int(value) <= limits["max"]:
+            if not re.fullmatch(r"-?\d+(/-?\d+)?", value) or not all(limits["min"] <= int(v) <= limits["max"] for v in value.split("/")):
                 sys.exit(f"{name}: {option} goes from {limits['min']} to {limits['max']}, not {value}")
-            play[option] = told[option] = int(value)
+            play[option], *other = map(int, value.split("/"))
+            told[option] = value if other else play[option]
+            away |= {option: v for v in other}
+        if away and (name == BOTH or a.bundle_flip < 1):
+            sys.exit(f"{name}: a side with one value needs a side with the other: not in {BOTH}, and no --bundle-flip")
         nodes, odd = bench_with(engine, base | play)
+        if away:
+            others, more = bench_with(engine, base | away)
+            odd += more if others else ["no bench with the second values"]
         if odd or not nodes:
             sys.exit(f"{name}: the engine does not take it: {'; '.join(odd) or 'no bench'}")
         if bench and nodes != bench:
             sys.exit(f"{name}: bench {nodes}, expected {bench}: not the engine or the file that was meant")
         print(f"bundle {name}: bench {nodes}, without it {plain}{' (no difference)' * (nodes == plain)}; "
               f"{'the real clock' if a.real_clock else f'{speed:g} of the node rate'}", flush=True)
-        bundles[name] = dict(options=told, speed=speed, bench=nodes, play=play)
+        bundles[name] = dict(options=told, speed=speed, bench=nodes, play=play, away=away)
         if name == BOTH:
             base, plain = play, nodes
     return bundles
@@ -335,9 +358,9 @@ def run(a):
     head = dict(names=names + list(bundles), seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, threads=a.threads, hash=a.hash,
                 book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))
     if both:
-        head["both"] = {k: v for k, v in both.items() if k != "play"}
+        head["both"] = {k: v for k, v in both.items() if k not in ("play", "away")}
     if bundles:
-        head |= dict(bundle_flip=a.bundle_flip, bundles={name: {k: v for k, v in b.items() if k != "play"} for name, b in bundles.items()})
+        head |= dict(bundle_flip=a.bundle_flip, bundles={name: {k: v for k, v in b.items() if k not in ("play", "away")} for name, b in bundles.items()})
     out.write(json.dumps(head) + "\n")
     out.flush()
     print(f"{len(names) - len(out_of_play)} switches around {len(on)} that are on, {a.tc} "
@@ -396,6 +419,61 @@ def tell_bundles(bundles, names, speed, x, rate, charged, found):
         for at in np.argsort(-abs(score))[:3]:
             other = names[first[mine[at]] + second[mine[at]] - i]
             print(f"    {name} x {other}: {g[at]:+.2f} +/- {1.96 * g_se[at]:.1f}")
+
+
+def leaning(bundle):
+    """Whether its sides play two values about today's: {option: (up, down)}, or nothing."""
+    two = {o: re.fullmatch(r"(-?\d+)/(-?\d+)", str(v)) for o, v in bundle["options"].items()}
+    return {o: tuple(map(int, m.groups())) for o, m in two.items()} if two and all(two.values()) else {}
+
+
+def tell_lines(names, bundles, x, y, rate, timed, odd, own_line):
+    """A match of bundles alone, each on exactly one side of every pair: every reading against its line. What two of them
+    do to each other is the same on both sides there, so there is nothing to say of twos, nor a best set beyond the sum."""
+    import numpy as np
+    n, k = x.shape
+    b, _, left = least_squares(x, y)
+    half = (x * left[:, None]) @ np.linalg.inv(x.T @ x)
+    errors = half.T @ half * n / (n - k)
+    se = np.sqrt(np.diag(errors))
+    faster, faster_se, _ = least_squares(x[timed], rate)
+    lean = [i for i, name in enumerate(names) if leaning(bundles[name])]
+    empty = [i for i, name in enumerate(names) if name.startswith("empty")]
+    print("Every bundle is on one side of every pair. What two of them do to each other is then the same on both sides:\n"
+          "these games do not show it, and no table of twos follows.\n")
+    strange = [names[i] for i in empty if abs(b[i]) > 3 * se[i]]
+
+    def row(i, word=""):
+        print(f"  {names[i]:<24}{b[i]:>+8.2f} +/-{1.96 * se[i]:>5.2f}{100 * (math.exp(faster[i]) - 1):>+8.2f}% +/- {196 * faster_se[i]:.2f}   {word}")
+    print(f"  {'':<24}{'Elo, 95%':>16}{'nodes a second':>17}")
+    for i in empty:
+        row(i, "empty: OUTSIDE three errors" if names[i] in strange else "empty: inside three errors")
+    for i in (i for i in range(k) if i not in empty and i not in lean):
+        line = ("above 0 here; its other match decides too" if b[i] > 0 else "not above 0: out") if names[i] in own_line else \
+            f"{TAKE:+g} or more: into the package" if b[i] >= TAKE else "below 0: closed" if b[i] < 0 else f"between 0 and {TAKE:+g}: stays off"
+        row(i, "" if strange else line)
+    if odd:
+        print(f"  odd endings in {len(odd)} pairs: {'; '.join(odd[:3])}")
+    if strange:
+        print("\nSTOP. An empty bundle does nothing, and it stands outside three errors. Nothing is taken from these games before the reason is found.")
+        return
+    if not lean:
+        return
+    print("\nLeanings, first value against second. No single one is a find; they are one vector.")
+    for i in lean:
+        row(i, " ".join(f"{o}={up}/{down}" for o, (up, down) in leaning(bundles[names[i]]).items()))
+    c, own = b[lean], errors[np.ix_(lean, lean)]
+    chi, most = c @ np.linalg.solve(own, c), SCATTER[len(lean) - 1]
+    print(f"  scatter: chi-square {chi:.1f} with {len(lean)} degrees of freedom; chance alone passes {most} once in ten matches")
+    if chi < most:
+        print("  No more than chance: CLOSED, all of them.")
+        return
+    true = max(0.0, float((c ** 2 - np.diag(own)).mean()))
+    steps = np.clip(c * true / (true + np.diag(own)) / (4 * STEP_COST), -1, 1)
+    print(f"  More than chance; true slopes spread by {math.sqrt(true):.1f}. This one set plays a match of its own against none of it:")
+    for i, step in zip(lean, steps):
+        for o, (up, down) in leaning(bundles[names[i]]).items():
+            print(f"    {o} = {round((up + down + step * (up - down)) / 2)}   ({step:+.2f} of a step from the middle)")
 
 
 def columns(plus, minus, share):
@@ -640,6 +718,13 @@ def analyse(a):
     speed = -SPEED_ELO * slower * (not real)
     clock = np.array([r[10] for r in rows])
     shares = shares[:, played]
+    if k and own.all() and (plus != minus).all() and len(set(clock)) == 1:
+        print(f"{n} pairs of {chains} chains at {clock[0]:g} s, {'the real clock' if real else 'the node clock'}; book {book}; pairs by wins - losses "
+              f"{[int((result == v).sum()) for v in (-2, -1, 0, 1, 2)]}; first side {y.mean():+.2f} +/- {1.96 * y.std() / math.sqrt(n):.2f} Elo (should be 0)")
+        if not real:
+            print("What a bundle costs in speed is not taken off here, beyond the speed= it was given.")
+        tell_lines(names, bundles, (plus - minus).astype(float), y, rate, timed, [str(line) for r in rows for line in r[8]], a.own_line.split(","))
+        return
     # Worths are those at the longest clock, in the company of its last run.
     earlier = (clock < clock.max()) | (shares != shares[clock == clock.max()][-1]).any(1)
     exam = np.zeros(k)
@@ -815,6 +900,7 @@ def main():
     n = sub.add_parser("analyse")
     n.add_argument("sources", nargs="+", help="runs on GitHub or files of `run`")
     n.add_argument("--least", type=float, default=0.0, help="Elo a switch must be worth to be taken")
+    n.add_argument("--own-line", default="", help="bundles, by commas, that only have to read above 0 here because another match judges them too")
     n.add_argument("--without", default="", help="switches not to take, by commas")
     n.add_argument("--silences", action="append", default=[], metavar="ONE:OTHERS", help="where ONE is on, the OTHERS do nothing")
     n.add_argument("--exam", help="a forecast for the switches: lines of name and figure, larger is better")

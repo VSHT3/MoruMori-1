@@ -3774,6 +3774,38 @@ mod count_tests {
         }
     }
 
+    /// Before the root stand the last moves of the game that led to it, and none of
+    /// another game or from before a gap.
+    #[test]
+    fn the_game_stands_before_the_root() {
+        crate::tests::init();
+        let mut pos = Position::startpos();
+        let mut trail = Vec::new();
+        for m in ["e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5c6", "d7c6"] {
+            let mv = pos.parse_move(m).unwrap();
+            trail.push((pos, mv));
+            pos.make(mv);
+        }
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let mut stands = |trail: &[(Position, Move)], root: &Position| {
+            w.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+            w.trail = trail.to_vec();
+            w.lead_in(root);
+            assert!(w.stack[SS..].iter().all(|s| s.mv.is_none() && s.cont == CONT_NONE));
+            let known = w.stack[1..SS].iter().filter(|s| !s.mv.is_none()).count();
+            for (s, (at, mv)) in w.stack[..SS].iter().rev().zip(trail.iter().rev()).take(known) {
+                assert!(s.mv == *mv && s.cont == cont_row(at, *mv) && s.static_eval != NO_SCORE);
+            }
+            assert!(w.stack[..SS - known].iter().all(|s| s.mv.is_none() && s.static_eval == NO_SCORE));
+            known
+        };
+        assert_eq!(stands(&trail, &pos), 4);
+        assert_eq!(stands(&trail[..2], &trail[2].0), 2);
+        assert_eq!(stands(&trail, &Position::startpos()), 0);
+        let gap = [trail[0], trail[1], trail[4], trail[5], trail[6], trail[7]];
+        assert_eq!(stands(&gap[..4], &trail[6].0), 2);
+    }
+
     /// A side that can go back to an earlier position never scores below the
     /// draw, however far behind it is and however wide the window.
     #[test]

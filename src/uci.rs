@@ -917,6 +917,26 @@ mod tests {
         assert_eq!((l.time, l.depth), ([Some(1000), Some(1 << 40)], Some(12)));
     }
 
+    /// The engine keeps the last moves of the game that it was told, after moves
+    /// taken back too.
+    #[test]
+    fn the_last_moves_are_those_of_the_position() {
+        crate::tests::init();
+        let mut engine = Engine::new(1, 1);
+        let moves = ["g1f3", "g8f6", "f3g1", "f6g8", "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6"];
+        for n in [10, 7, 9, 0, 1] {
+            engine.set_position(START_FEN, &moves[..n]).unwrap();
+            let kept: Vec<String> = engine.trail.iter().map(|(_, mv)| mv.to_uci()).collect();
+            assert_eq!(kept, moves[n.saturating_sub(TRAIL)..n]);
+        }
+        for m in &moves[1..] {
+            engine.push_move(engine.pos.parse_move(m).unwrap());
+        }
+        let (mut at, mv) = engine.trail[TRAIL - 1];
+        at.make(mv);
+        assert!(engine.trail.len() == TRAIL && at.hash == engine.pos.hash);
+    }
+
     /// Under a node clock a move costs its nodes and earns the increment,
     /// whatever the GUI tells; a new game begins with the GUI's clock, and
     /// with nothing known of what the GUI costs.

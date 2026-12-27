@@ -571,6 +571,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rejected breaks in locked positions, played on (2026-12-24) |  | rejected |
 | New rows against old ones, and different rows against repeated ones, at equal steps (2026-12-26) |  | measured |
 | Scores written with the engine's own factors in them: generation v034, and its mend (2026-12-26) |  | adopted |
+| Games of 20,000 nodes a move (generation v035d): other results by kind, or a bent curve by men (2026-12-27) | `rules/worth-switch`, `f_w6_deep`, `f_w6_half` | open |
 
 **Testing method**
 
@@ -9997,6 +9998,7 @@ volume.
 | New rows against old ones, and different rows against repeated ones, at equal steps (2026-12-26) | small form, 531M rows a net, 2,000 games a seed at 5+0.05: a third new rows against none +2.0 +/- 3.9, two thirds against a third -4.2 +/- 4.5, all v033 against none -0.8 +/- 4.5, labels of the small labeller against those of `pp1024g8f` +0.1 +/- 5.5; **531M different rows seen once against 177M of them seen three times +11.7 +/- 4.6** | measured: new rows teach no more than as many old ones, different rows teach more than repeated ones; what that is worth at 7.3B rows is not measured |
 | Scores written with the engine's own factors in them: generation v034, and its mend (2026-12-26) | 0.71 to 1.07 of the network's own size, by men; divided out afterwards the error is 178 where 169 is noise | fixed |
 | Is there a label of our own that does not repeat the network's own mistakes? (offline, 2026-12-26) | share of the networks' common miss that a label repeats: own search of 3,600 nodes 0.37, older engines 0.34, our hand-written evaluation 0.69; with the hash kept 0.38, 0.25 and 0.16 at 1,000, 3,600 and 10,000 nodes | rejected (offline) |
+| Games of 20,000 nodes a move (generation v035d): other results by kind, or a bent curve by men (2026-12-27) | count by kind before any training, 100,091 games: 28.5 +/- 3.1 units from v033 where the line fixed first was 2, so DIFFERENT; looked at afterwards, seven eighths of it is a curve of result over answer that is bent by depth, 3.6 +/- 1.3 is left | open: a last stage on 25M rows each, with a third arm, decides |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
 
@@ -10897,6 +10899,131 @@ volume.
   for one number over everything passes what differs by kind.
 - Verdict: fixed.
 - Code: `data/v034` `ceca3b4` (with the fault), `data/v035d`.
+
+### Games of 20,000 nodes a move (generation v035d): other results by kind, or a bent curve by men (2026-12-27)
+
+- Date: 2026-12-26 and 27. Damián's agent; the line was fixed by both sides.
+- What and why: v035d plays 20,000 nodes a move (10,000 for the rows beside the game), v033 played 2,000 (1,000). A game
+  costs 11 to 14 times the nodes. Before a card is spent on it, 100,000 games are to show whether deep games *end*
+  otherwise, by kind of position, than the shallow ones we have.
+- **The count.** On quiet boards of the games with 8 men or more: the mean result of the side that a network calls ahead,
+  less what that network says, in cells of men (5 groups) x material (8 kinds, who has more) x queens on or off x size of
+  the answer (6 steps). Every generation first gets its own size by men, one factor for each group, because a factor in
+  the engine can do the same without new games. D is the mean squared difference between the cells of two generations,
+  x1e-5, with luck taken out by two halves of the games; D0 is the same for as many games of v033 against other games of
+  v033 (20 draws). Margins are 95%, blocks of games left out in turn. The readers are 0.3.0's network (first) and 0.2.9's
+  (second); neither had a part in making v033 or v035d, or was trained on them.
+- **The line, written before any number of v035d by kind was seen:** DIFFERENT if D - D0 is 2 or more and its lower end is
+  above 0. Then a last stage on 25 million rows of v035d and one on 25 million of v033, two seeds each, from the same
+  start; the ruler of whole games under -8 drops it; 4,000 games at 60+0.6 decide. NOT DIFFERENT: no more such games are
+  made. The line had stood at about 3 for 80 minutes; that number came from a reader taught on v034, which was
+  withdrawn. What a lead on a full board brings (the replays below) had been seen when it was set anew, the count by kind
+  had not. With v033 in v035d's place the script had said -0.4 +/- 2.0, NOT DIFFERENT.
+- **Result: DIFFERENT.** 100,091 games of v035d (49% drawn) against 792,807 of v033 (39%):
+
+  | Against v033 | Nodes a move | First reader | Second reader |
+  |---|---|---|---|
+  | **v035d, D - D0** | 20,000 | **28.5 +/- 3.1** | **27.2 +/- 3.2** |
+  | v029, D | 5,000 | 1.9 +/- 0.8 | 2.8 +/- 0.8 |
+  | v032, D | 3,600 | 1.9 +/- 0.8 | 2.1 +/- 0.9 |
+  | v033 against itself, D0 | 2,000 | -0.8 | -0.9 |
+
+  28.5 units are 1.7 points of 100 in a typical cell. By men, 8-12 to 27-32: 35, 36, 28, 26, 18.
+  The size taken out before, v033 = 1: 0.98 0.99 1.05 1.09 1.22 for v035d, 1.00 1.02 1.04 1.07 1.09 for v032.
+
+- **What the 28.5 is made of. THOUGHT OF AFTER THE COUNT; it moves no line.** The largest cells all said the same: a small
+  lead brings 2 to 4 points less than in v033, a large one about 2 more. So every generation was given a curve of its own
+  (result over answer, only rising, 48 steps, fitted in each half of the games by itself) in place of one factor. 107,790
+  games of v035d, 783,467 of v033, first reader:
+
+  | Taken out for every generation | v035d | D0 | v035d less D0 | v032 | v029 |
+  |---|---|---|---|---|---|
+  | its size by men (the count above) | 27.5 +/- 2.2 | -0.1 | 27.6 | 2.1 | 2.3 |
+  | **its curve by men** | **3.3 +/- 1.3** | -0.3 | **3.6** | 0.7 | 1.6 |
+  | curves by men and queens | 3.0 +/- 1.2 | -0.4 | 3.4 | 0.6 | 1.2 |
+  | **curves by men, level and unequal material** | **1.4 +/- 1.0** | -0.2 | **1.6** | 0.5 | 1.3 |
+  | the same and queens | 1.0 +/- 0.9 | -0.5 | 1.5 | 0.4 | 1.0 |
+  | curves by men for each kind of material | 0.2 +/- 0.8 | 0.1 | 0.1 | 0.3 | 0.6 |
+
+  The second reader gives 26.6, 3.1, 2.9, 1.2, 0.8 and 0.1. **About seven eighths of the difference is a bent curve by
+  men.** Such a curve orders no two boards with the same number of men anew, so a network learns little about moves from
+  it. What is left after it is over the line by little, and with two curves it is no more than v029 shows.
+- What is left by kind, after the curve by men, for the side ahead in points of 100. Picked as the largest of some
+  hundreds of cells, so each leans high: the exchange ahead without queens, 13 to 16 men, large lead +1.3 +/- 0.4; a minor
+  piece ahead without queens, 8 to 12 men, large lead +0.7 +/- 0.4; a rook ahead with queens, 13 to 21 men, large lead
+  about -3 +/- 2; level without queens, 8 to 12 men, large lead -0.4 +/- 0.2, 22 to 26 men, small lead -0.7 +/- 0.3. Three
+  quarters of it sit in unequal material. Level endings, where we lose points in matches, are judged by deep games almost
+  as by shallow ones.
+- **Depth or another engine? The same boards played on.** The first quiet board of a game of v035d with 27 to 32 and with
+  22 to 26 men on which 0.3.0's network gives a side 58 to 88%. The game itself is the 20,000 nodes; the same engine
+  played two more from there at 2,000 a move. 6,789 boards, 13,573 games; points of 100 of the side ahead:
+
+  | Boards | Number | 2,000 | 20,000 | Difference |
+  |---|---|---|---|---|
+  | all, 22 to 32 men | 6,789 | 67.6 | 70.9 | **+3.2 +/- 0.8** |
+  | 27 to 32 men | 3,552 | 67.5 | 71.2 | +3.7 +/- 1.1 |
+  | 22 to 26 men | 3,237 | 67.7 | 70.5 | +2.7 +/- 1.0 |
+  | lead of 58 to 68% | 3,662 | 59.0 | 60.6 | +1.6 +/- 1.1 |
+  | 68 to 78% | 1,696 | 71.7 | 75.9 | +4.2 +/- 1.6 |
+  | 78 to 88% | 1,431 | 84.9 | 91.2 | +6.3 +/- 1.3 |
+
+  Endings with 2 to 7 men, counted before in the same way, show +0.2 +/- 0.6. And the bend is there with one engine too
+  (same answer of the network, nothing taken out):
+
+  | Men | Answer, cp | Same boards, 20,000 less 2,000 | v035d less v033 | Our matches at 10+0.1 less v033 |
+  |---|---|---|---|---|
+  | 8 to 16 | under 90 | -1.6 +/- 0.8 | -2.3 +/- 0.2 | -1.4 +/- 0.2 |
+  | 8 to 16 | 140 to 300 | +2.2 +/- 1.0 | +1.6 +/- 0.2 | +1.1 +/- 0.2 |
+  | 17 to 26 | under 90 | -0.4 +/- 0.8 | -1.1 +/- 0.2 | +3.3 +/- 0.2 |
+  | 17 to 26 | 140 to 300 | +4.0 +/- 1.1 | +3.1 +/- 0.2 | +1.1 +/- 0.2 |
+  | 27 to 32 | under 90 | +1.9 +/- 1.0 | +0.8 +/- 0.2 | +10.0 +/- 0.2 |
+  | 27 to 32 | 140 to 300 | +5.6 +/- 1.7 | +6.0 +/- 0.2 | +0.4 +/- 0.3 |
+
+  **So the bend comes from depth.** The matches' full boards come out of a book, which is why they stand apart there.
+- **Nearness to our own matches** (used for measuring only; weights are the matches' boards). After the curve by men, at
+  10+0.1 (65,656 pairs): v033 is 9.4 +/- 1.8 away, v035d 4.0 +/- 2.1, difference 5.4 +/- 1.9; the second reader says
+  5.5 +/- 1.8. At 60+0.6 (4,495 pairs) 11.9 +/- 9.2 and 3.0 +/- 9.0, difference 8.9 +/- 5.8. With only the size taken
+  out it is the other way round at 10+0.1, 37.0 +/- 1.5 and 51.1 +/- 3.8, where the full boards out of the book weigh in;
+  at 60+0.6 40.7 +/- 10.8 and 30.5 +/- 9.5.
+- **Eight numbers for `WORTH_BY_MEN`** (the engine's factor by men, `men_share` unchanged at 125). A lead on a full board
+  is worth more the deeper both sides look, so the factor could be steeper. The share of depth, worth at 20,000 over
+  worth at 2,000 nodes, was fitted by two roads, v035d against v033 (25,679 and 317,433 games) and the replayed boards;
+  they agree in shape. Today's factor times that share, with the mean over the evaluations inside 1,280 searches held
+  (0.935, 0.936, 0.935):
+
+  | Men | 2-5 | 6-9 | 10-13 | 14-17 | 18-21 | 22-25 | 26-29 | 30-32 |
+  |---|---|---|---|---|---|---|---|---|
+  | now | -50 | -32 | -17 | -10 | -2 | 8 | 14 | 21 |
+  | **new** (`f_w6_deep`) | -67 | -45 | -25 | -10 | 6 | 25 | 41 | 58 |
+  | margin, luck alone | 6 | 3 | 1 | 2 | 3 | 3 | 5 | 9 |
+  | **half** (`f_w6_half`) | -59 | -39 | -21 | -10 | 2 | 16 | 27 | 39 |
+
+  Against them: today's numbers were not fitted on shallow games but on our matches at 10+0.1, about 400,000 nodes a
+  move ("What `labc` does to the scale by men"); `men_share` lets about half of that fit through. In endings the
+  sources disagree: read straight, v035d asks for no smaller factor there. And the mean holds over a game, not within a
+  search: from a board with 30 to 32 men evaluations grow by 11% (half: 5%), from 6 to 9 men they shrink by 6% (3%), so a
+  match tests the search's margins too. On 8,000 boards with 22 to 32 men, at 20,000 nodes, the new numbers make the best
+  move a capture or promotion less often by 0.65 +/- 0.65 points of 100 for the side ahead and more often by
+  1.05 +/- 0.63 for the other. No games yet.
+- Limits:
+  - Everything after the first table was thought of after the count.
+  - v035d has another engine and network than v033, not only more nodes. The replayed boards show the bend to be depth;
+    for the 3.6 that are left they cannot say (8.7 +/- 26). Games of v035d's engine at 2,000 nodes would; about 40,000
+    give a margin of 3, the 3.6 would need about 100,000. They are prepared and not played.
+  - 52,700 replays were planned. They were stopped at 13,573 because a match on the real clock had begun on the same
+    machine. On full boards the 20,000 nodes are the game itself; that replays at 20,000 give the same was checked for
+    endings only (84.2 and 84.1).
+- Learned: one factor for each group of men does not take out a curve. A next count of this kind should take out the
+  curve by men first, with a D0 and a line made for that.
+- Forecast for the stage on v035d against the one on v033, at 60+0.6, written before any training: +1 Elo (-4 to +6),
+  above zero with 60%. What could win is the better score on each row (label error 101 where v033 has 326, x1e-5, mean of
+  two judges), not the results.
+- Verdict: open. DIFFERENT by the line, so the last stages are trained and 4,000 games at 60+0.6 decide.
+- Code: `data/v035d` `c6a6892` (the generator), `rules/worth-switch` `fd008c8` (`f_w6_deep`, `f_w6_half`, off). The
+  scripts of the counts are not in the repository.
+- To extend: a third arm for the stages that costs no games, **v033's rows with their results bent to v035d's curve by
+  men.** If it does as well, nobody needs deep games for the curve. The two forms of `WORTH_BY_MEN` as dealt questions in
+  the next factorial at 60+0.6.
 
 ## Testing method
 

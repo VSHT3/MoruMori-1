@@ -3,6 +3,7 @@
 
 mod answers;
 mod attacks;
+mod clock;
 mod bench;
 #[cfg(all(target_arch = "wasm32", not(feature = "hosted")))]
 mod board;

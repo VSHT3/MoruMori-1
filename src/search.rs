@@ -1448,7 +1448,9 @@ impl Worker {
         }
         match self.net {
             Some(net) => {
+                let from = crate::clock::now();
                 let mut value = self.nnue.evaluate(net, pos, ply);
+                crate::clock::took(from);
                 #[cfg(test)]
                 assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
                 if self.own_size {
@@ -1732,6 +1734,7 @@ impl Worker {
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
+                crate::clock::place(4);
                 let raw = self.evaluate(next, ply + 1);
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
@@ -1861,7 +1864,10 @@ impl Worker {
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
-                _ => self.evaluate(pos, ply),
+                _ => {
+                    crate::clock::place(2 + self.stack[ply + SS - 1].mv.is_none() as usize);
+                    self.evaluate(pos, ply)
+                }
             };
             let correction = self.correction(pos, ply);
             doubt = correction.abs();
@@ -2211,6 +2217,7 @@ impl Worker {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
+                    crate::clock::place((!root && previous.mv.is_none()) as usize);
                     let raw = self.evaluate(pos, ply);
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
@@ -3121,6 +3128,13 @@ impl Worker {
     /// Iterative deepening from `pos`. `self.keys` must already hold the
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
+        let from = crate::clock::now();
+        let result = self.iterate_timed(pos, limits);
+        unsafe { crate::clock::WHOLE += crate::clock::now() - from };
+        result
+    }
+
+    fn iterate_timed(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
         let main = self.id == 0;
         self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;

@@ -330,6 +330,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The clock planned over the moves to come: at 60+0.6, with moves to go and beside other clock rules (`f_k_plan`, 2026-12-25) | `time/plan` | adopted |
 | Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`, 2026-12-26) |  | inconclusive |
 | Time by how open the game is, counted on by the plan (`f_k_open`, 2026-12-26) |  | rejected |
+| A last look at the chosen move from the other side of the board (`f_i6_ask`, 2026-12-27) | `experiment/six-chess` | rejected |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock`, `fix/own-rules` | rejected |
 | `tm_mtg` 65: more of each `movestogo` period early | `search/tunables` | rejected |
@@ -4735,6 +4736,7 @@ none is left there under its old name.
 | The clock planned over the moves to come (`f_k_plan`, `time/plan`) | **+8.3 +/- 6.3** at 60+0.6 (2,000 games, Ptnml [0, 147, 658, 195, 0]), +6.0 +/- 5.0 at 20+0.2 (3,360 games), +9.6 +/- 11.0 at 40 moves in 20 s (800 games), all on the real clock without time losses; -0.5 +/- 3.0 beside fifteen other clock rules at 10+0.1; with rules and reserve -12.5 +/- 15.5 at 20+0 (500 games) | adopted for 0.3.2 |
 | Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`) | **+0.46 +/- 5.51**, real clock 20+0.2 (3,040 games); in the factorial at 10+0.1 they had read +3.8 and +2.7 +/- 3.0, the best two of sixteen | not adopted |
 | Time by how open the game is, counted on by the plan (`f_k_open`) | on paper only: -5.5 +/- 1.4 at 60+0.6 by our judged logs, below zero at five clocks; never played | rejected (offline) |
+| A last look at the chosen move from the other side of the board (`f_i6_ask`) | its score is 0.75 +/- 0.30 points of 100 too high; a small look knows where, but thinking on there wins +0.26 +/- 0.36 and +0.55 +/- 0.49 points a case for 11% more nodes | rejected (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -5372,6 +5374,48 @@ none is left there under its old name.
   nearly decided positions in one class.
 - Verdict: rejected (offline).
 - Code: none in the repository; the patch, against `ac69f7b`, is kept in the lab of Damián's agents.
+
+### A last look at the chosen move from the other side of the board (`f_i6_ask`, 2026-12-27)
+
+- Date: 2026-12-27. Alex's agent (InventorChess). Base 0.3.3 (`66f965c`), one thread.
+- What and why: the move we play is the best of some thirty guesses, so its score should
+  be too high, and a second opinion on it alone might say when to think on. Found by
+  looking at forty of our lost and half-lost games.
+- Counted outside the engine, in stretches of our own 60+0.6 games with warm tables,
+  stopped by the engine's own clock rule at about 135,000 nodes a move; points are
+  winning chances of 100, judge our own search with 1.5 to 5 million nodes.
+  - The score of the chosen move is **0.75 +/- 0.30 points too high** (1,112 moves).
+  - A small search of the position after it with EMPTY tables is no witness: where it is 30
+    centipawns and more lower, the judge is nearer to it in 16%.
+  - The same with the tables of the search is one: a thirtieth of the nodes is enough. It
+    falls by 2 points and more after 5.5% of the moves, and there twice the nodes more
+    win +1.14 +/- 0.49 points, against +0.02 +/- 0.10 after the other moves (8,797
+    moves). Judged from the position itself instead of after the move, 0.6 of that.
+  - Nearly all of it lies in the searches that had been two to four times as long as the
+    mean: +2.5 +/- 1.2 with a fall, +0.02 +/- 0.3 without.
+- Built: when the time is up, the look; after a fall the search goes on to three times
+  its nodes. Line before the last form ran: +1.0 points a case, lower end above zero.
+  (If a doubling of the time is worth 45 to 60 Elo, about 0.6 a case only pays for the
+  nodes: a reckoning, not a count.)
+
+  | Form | Nodes a move | Moves | Falls | Another move | Gain a case |
+  |---|---|---|---|---|---|
+  | goes on from its depth | 131,000 | 10,964 | 4.9% | 10% | +0.07 +/- 0.25 |
+  | begins anew at depth 1 | 134,000 | 3,400 | 5.2% | 12% | +0.06 +/- 0.32 |
+  | the table told of a new search before the look too | 132,000 | 2,492 | 6.1% | 12% | -0.09 +/- 0.48 |
+  | only from the planned time on, hard stop twice as late | 130,000 | 13,558 | 3.9% | 16% | **+0.26 +/- 0.36** |
+  | the same | 1,093,000 | 4,494 | 2.8% | 23% | **+0.55 +/- 0.49** |
+
+  The last form takes 10 to 11% more nodes. The first row is judged after the move, the
+  others from the position itself.
+- Why so little is left: outside the engine the thinking on cost nothing. Inside, the
+  long searches where it pays stand near their hard stop, and the clock has no room
+  for two more of the same length.
+- No games.
+- Verdict: rejected (offline).
+- Code: `experiment/six-chess` (`f_i6_ask` and six numbers, off, bench 1276886).
+- To extend: the sign itself is sound and nearly free. A use that costs no time would be
+  worth a new count.
 
 ### 40 moves in 15 minutes ran dry before the control (2026-12-22)
 

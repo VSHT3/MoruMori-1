@@ -468,14 +468,17 @@ params! {
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
 
-    // When the clock is up, a small search of its own looks at the position after the
-    // chosen move, for one in ask_part of the nodes spent. If it expects ask_fall
-    // thousandths of a point less than the score did, the search goes on until it
-    // has spent ask_more percent of what it had.
+    // When the clock of a search is up that took ask_long percent of the plan or more,
+    // a small search of its own looks at the position after the chosen move, for one
+    // in ask_part of the nodes spent. If it expects ask_fall thousandths of a point
+    // less than the score did, the search begins anew, until it has spent ask_more
+    // percent of what it had; and its hard stop comes at ask_hard percent.
     f_i6_ask = 0, 0, 1;
     ask_part = 30, 5, 200;
     ask_fall = 20, 0, 200;
     ask_more = 300, 100, 600;
+    ask_long = 100, 0, 400;
+    ask_hard = 200, 100, 400;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

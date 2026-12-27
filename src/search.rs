@@ -3013,6 +3013,9 @@ impl Worker {
         if let Some(net) = self.net {
             self.nnue.reset(net, &next);
         }
+        // For the table a new search: what the look finds takes the place of what the
+        // search has found deeper down.
+        self.sh.tt.new_search();
         (self.draw, self.settled, self.target_ms) = (-self.draw, 0, f64::MAX);
         self.look_until = self.nodes + nodes;
         let (mut score, mut best, mut found) = (0, Move::NONE, false);
@@ -3154,8 +3157,13 @@ impl Worker {
         // Whether the chosen move has been looked at from the other side, and until
         // when the search then goes on, in milliseconds.
         let (mut asked, mut until) = (false, 0f64);
+        // What it had found by then, if it began anew after that: it stands until the
+        // new search has come nearly as deep.
+        let mut before: Option<(SearchResult, Vec<Move>)> = None;
 
-        for depth in 1..=max_depth {
+        let mut depth = 0;
+        while depth < max_depth {
+            depth += 1;
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
             let score = self.aspire(pos, depth, result.score, result.best);
@@ -3245,6 +3253,7 @@ impl Worker {
                             && self.barred.is_empty()
                             && legal.len > 1
                             && depth >= 8
+                            && self.spent_ms() * 100 >= soft_ms * ask_long() as u64
                             && score.abs() < MATE_IN_MAX;
                         if !ask {
                             break;
@@ -3254,8 +3263,22 @@ impl Worker {
                         let points = |v: i32| chances(v, men)[0] - chances(v, men)[2];
                         match self.after(pos, result.best, (self.nodes / ask_part() as u64).max(500)) {
                             Some(v) if points(score) - points(v) >= 2 * ask_fall() => {
+                                // From the first iteration on, and for the table as a new
+                                // search: what was believed of the move has the deeper
+                                // entries, and would outlive what the look has found.
                                 until = spent * ask_more() as f64 / 100.0;
+                                // Long searches end at the hard stop, just where thinking on
+                                // pays most: here it may come later.
+                                let clock = limits.time[pos.stm].unwrap_or(0);
+                                let part = if limits.inc[pos.stm] > 0 { clock * 2 / 5 } else { clock / 4 };
+                                self.hard_ms = self.hard_ms.max((self.hard_ms * ask_hard() as u64 / 100).min(part));
                                 self.over = false;
+                                self.sh.tt.new_search();
+                                self.hist.low.fill(0);
+                                let line = self.root_pv.clone();
+                                let found = SearchResult { ponder: Move::NONE, nodes: 0, ..result };
+                                before = Some((found, line));
+                                (depth, result.score) = (0, 0);
                             }
                             _ => break,
                         }
@@ -3276,6 +3299,15 @@ impl Worker {
                     }
                 }
             }
+        }
+        if let Some((found, line)) = before
+            && result.depth + 2 < found.depth
+        {
+            if !limits.silent {
+                self.print_info(found.depth, self.seldepth, number, found.score, "", &line);
+            }
+            (result.best, result.score, result.depth) = (found.best, found.score, found.depth);
+            self.root_pv = line;
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;

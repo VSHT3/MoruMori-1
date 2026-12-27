@@ -2229,6 +2229,7 @@ impl Worker {
                 && !test_hash
                 && !must_move
                 && eval >= beta
+                && (f_t3_null_raw() == 0 || depth < 9 || raw_eval >= beta)
                 && static_eval
                     >= beta - nmp_margin_depth() * depth + nmp_margin_base() - nmp_trend() * (slope - RISE) / 128
                         + nmp_doubt() * (doubt - DOUBT) / 64

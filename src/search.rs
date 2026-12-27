@@ -2166,6 +2166,15 @@ impl Worker {
 
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
+    fn known_whole(&mut self, pos: &Position, mv: Move, beta: i32, depth: i32, ply: usize, raw_eval: i32, former_pv: bool) -> i32 {
+        if !pos.is_pseudo_legal(mv) {
+            return -INF;
+        }
+        self.known_fast(pos, mv, pos.table_key_after(mv), beta, depth, ply, raw_eval, former_pv)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
     fn known_fast(&mut self, pos: &Position, mv: Move, key: u64, beta: i32, depth: i32, ply: usize, raw_eval: i32, former_pv: bool) -> i32 {
         let Some(e) = self.sh.tt.probe(key, ply + 1) else { return -INF };
         let lack = (depth - 1 - e.depth).max(0);
@@ -2312,11 +2321,19 @@ impl Worker {
                 }
                 return e.score;
             }
+            // (A ply may still come back below.)
+            if lab_form() >= 2 && (f_v_known() | f_v_known_near() | lab_ghost()) != 0
+                && cut_node
+                && !must_move
+                && depth + (previous.spared >= again_back()) as i32 >= known_depth()
+            {
+                self.ask(pos, tt_move);
+            }
         }
 
         crate::lab::at(2);
         // (A ply may still come back below.)
-        let asks = lab_form() != 0
+        let asks = lab_form() == 1
             && (f_v_known() | f_v_known_near() | lab_ghost()) != 0
             && cut_node
             && !testing
@@ -2471,7 +2488,7 @@ impl Worker {
         // the longer look are not made again as long as the last ones hold. (Like idea, for all
         // moves of a node: enhanced transposition cutoffs, common knowledge. The histories learn
         // nothing here, as at any answer of the table.)
-        if lab_form() != 0 {
+        if lab_form() == 1 {
             if lab_ask() == 0 && asks {
                 child = self.ask(pos, tt_move);
             }
@@ -2486,7 +2503,17 @@ impl Worker {
                 }
             }
         }
-        if lab_form() == 0 && f_v_known() | f_v_known_near() != 0
+        if lab_form() == 3 && (f_v_known() | f_v_known_near() | lab_ghost()) != 0 && cut_node && !testing && !must_move && !tt_move.is_none() && depth >= known_depth() {
+            crate::lab::enter(13);
+            let score = self.known_whole(pos, tt_move, beta, depth, ply, raw_eval, former_pv);
+            crate::lab::leave();
+            if lab_ghost() != 0 {
+                std::hint::black_box(score);
+            } else if score != -INF {
+                return score;
+            }
+        }
+        if (lab_form() == 0 || lab_form() == 2) && f_v_known() | f_v_known_near() != 0
             && cut_node
             && !testing
             && !must_move
@@ -2499,7 +2526,7 @@ impl Worker {
             self.sh.tt.store(pos.table_key(), tt_move, score, raw_eval, known.min(depth), BOUND_LOWER, former_pv, ply);
             return score;
         }
-        if lab_form() == 0 && lab_ghost() != 0 && cut_node && !testing && !must_move && !tt_move.is_none() && depth >= known_depth() && beta.abs() < MATE_IN_MAX {
+        if (lab_form() == 0 || lab_form() == 2) && lab_ghost() != 0 && cut_node && !testing && !must_move && !tt_move.is_none() && depth >= known_depth() && beta.abs() < MATE_IN_MAX {
             std::hint::black_box(self.asked(pos, tt_move, None, beta, depth, ply).filter(|a| a.0 >= beta));
         }
         crate::lab::at(4);

@@ -488,7 +488,7 @@ params! {
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     lab_ghost = 0, 0, 1;
-    lab_form = 0, 0, 1;
+    lab_form = 0, 0, 3;
     lab_count = 0, 0, 1;
     lab_ask = 0, 0, 2;
     lab_lean = 0, 0, 1;

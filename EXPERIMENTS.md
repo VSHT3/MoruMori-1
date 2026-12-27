@@ -5169,9 +5169,30 @@ in 0.3.3 are rejected.
 - **At 60+0.6 it is out:** `2f080ba` against 0.3.3 (`66f965c`), bench 1276886 both, real clock, Hash 256, book v5: **-6.1 +/- 6.2**, 1,950
   games (359-393-1,198), Ptnml [0, 175, 659, 141, 0], LLR -3.24 of [0, 10] (run 52086116327). 25 of the 1,000 pairs were lost when a
   machine failed before its first game. The line: at zero or below, out. Forecasts +9 (+2 to +16) and +2 (-2 to +7).
-- Why the two part: at a fixed 43,000 nodes a move the rule reads -1.3 +/- 6.4 (1,642 pairs). It takes 6 to 9% less time up to move 20 and
-  7 to 12% more after that, and on that short clock the hard stop runs dry from move 30 on. So it seems to have won time where the
-  test clock was short of it, and nothing by searching [not proven].
+- **Why the two part: the clock, as far as counts explain it.** At a fixed 43,000 nodes a move the rule reads -1.3 +/-
+  6.4 (1,642 pairs): no gain by searching is seen. Counted by its author, no games: both sides look at the same boards
+  of a line of play, each with its own table and clock, and a coin says whose move is played. 95% by lines.
+
+  | Rule against base | 10+0.1 at 160 nodes a millisecond, 5,882 boards | 60+0.6 at 700, 1,519 boards |
+  |---|---|---|
+  | the base's nodes in the depths left out | 3.4 +/- 0.2% | 16.8 +/- 1.5% |
+  | the stopping rule alone, replayed on the base's own searches | -5.7 +/- 0.9% nodes | -18.1 +/- 2.4% nodes |
+  | nodes spent, own moves 1 to 20 | x0.95 [0.93, 0.97] | x0.88 [0.83, 0.93] |
+  | nodes spent, own moves 21 to 40 | x1.04 [1.00, 1.08] | x0.99 [0.93, 1.06] |
+  | nodes spent, the first 40 moves | **x0.978 [0.969, 0.986]** | **x0.918 [0.893, 0.944]** |
+
+  - **It saves time because the stopping rule sees too little,** not because depths are left out: that rule gives more
+    time the further the expected score travelled over the last six iterations, and after a deep start there are no
+    six yet. Whoever changes the order of the iterations changes the stopping rule too.
+  - At 10+0.1 the clock is nearly empty from move 30 on, and what was saved is spent there. At 60+0.6 it stays on the
+    clock: 8% less thinking, by our price of a doubling (about 65 Elo) up to -8, and -1.7 for the speed (0.982 in the
+    match). Reckoned, not played.
+  - The longer the search, the more is missing of what the depths left out would have taught. At equal nodes the share
+    of nodes that matter without a hash move rises by 0.75 [0.50, 1.01], 1.87 [1.56, 2.24] and 2.91 [2.27, 3.50]
+    percentage points at 43,000, 200,000 and 1,000,000 nodes a move (3,402, 2,160 and 860 boards).
+  - **What it does not say:** where more than about 6 to 8 of the 16.7 came from; and whether the moves are worse at
+    equal nodes: 0.00 +/- 0.08, +0.03 +/- 0.08 and -0.04 +/- 0.07 points of 100 a move at the three sizes, where 0.02
+    would matter.
 - It needs x0.75 of the nodes to a depth at 1,000,000 a move ("What a search takes over from the one before it"): once more no Elo.
 - **Learned:** a rule that saves time early is flattered by 10+0.1 on the node clock. Fixed nodes stood nearer to the truth here. Such
   rules want 60+0.6 on the real clock before anybody believes them.

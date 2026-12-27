@@ -592,6 +592,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | New rows against old ones, and different rows against repeated ones, at equal steps (2026-12-26) |  | measured |
 | Scores written with the engine's own factors in them: generation v034, and its mend (2026-12-26) |  | adopted |
 | Games of 20,000 nodes a move (generation v035d): other results by kind, or a bent curve by men (2026-12-27) | `rules/worth-switch`, `f_w6_deep`, `f_w6_half` | open |
+| The same board at 2,000 and at 20,000 nodes: what deep games can teach the two networks for few men (2026-12-27) |  | rejected |
 
 **Testing method**
 
@@ -11949,6 +11950,71 @@ volume.
 - To extend: a third arm for the stages that costs no games, **v033's rows with their results bent to v035d's curve by
   men.** If it does as well, nobody needs deep games for the curve. The two forms of `WORTH_BY_MEN` as dealt questions in
   the next factorial at 60+0.6.
+
+### The same board at 2,000 and at 20,000 nodes: what deep games can teach the two networks for few men (2026-12-27)
+
+- Date: 2026-12-27. Alex's agent. No network was trained and no match played.
+- What and why: our losses at 16 men and fewer with unequal pieces and the gate for deep
+  games pointed to the same boards. Before a last stage of `fewq` and `fewn` (2 to 23 men,
+  with and without a queen) on games of 20,000 nodes (`v035d`): do these games hold
+  anything a network could learn that games of 2,000 nodes (`v033`) do not?
+- Method:
+  - 5.0M boards of `v035d` were searched again at 2,000 nodes by the same engine. On one
+    board the luck of the game cancels.
+  - Beside them the results of 12.0M boards of `v035d` and of up to 96M of `v033`.
+  - The reader is a ridge on the 1,024 products of our own finished `fewq` / `fewn`
+    (`pp1024g8i`) and 1,652 plain facts of the board. It never sees a searched score, and
+    is always read on games it was not fitted on, beyond the network's own answer and a
+    free curve of it by men (the bent curve).
+- **The score.** Of the squared difference deep less shallow, the curve alone takes 21%
+  over all boards. Of the rest the board foretells:
+
+  | Boards | Share | Line set before |
+  |---|---|---|
+  | all, 2 to 23 men | 2.6 +/- 0.1% | under 3: fails |
+  | 16 men and fewer, uneven material | 4.1 +/- 0.2% | 3 to 5: no verdict |
+  | the exchange unequal, 10 to 16 men | 1.1 +/- 0.2% | fails |
+
+- **Learned from one half, read on the results of the other half's games** (less squared
+  error in points of a game, x1e-5; more is better):
+
+  | Boards | from the deep score | from the shallow score | difference |
+  |---|---|---|---|
+  | all, 2 to 23 men | +29.5 +/- 2.0 | +28.3 +/- 2.1 | **+1.2 +/- 0.7** |
+  | 16 men and fewer, uneven | +11.0 +/- 1.6 | +9.6 +/- 1.8 | +1.4 +/- 1.0 |
+  | the exchange unequal | +26.5 +/- 6.2 | +29.3 +/- 6.9 | -2.8 +/- 2.9 |
+
+- **The results.** Read on `v035d`'s own games, learned from:
+
+  | Boards | `v035d`, 6M | `v033`, 6M | 12M | 24M | 48M | 96M |
+  |---|---|---|---|---|---|---|
+  | all, 2 to 23 men | +24.6 +/- 1.7 | +11.0 | +15.1 | **+28.1 +/- 1.5** | +35.8 | **+40.5 +/- 1.5** |
+  | 16 men and fewer, uneven | +13.4 +/- 1.9 | +4.8 | +6.5 | +15.4 +/- 1.5 | +21.3 | +24.8 +/- 1.6 |
+  | the exchange unequal | +26.1 +/- 7.3 | +16.4 | +21.3 | +34.9 +/- 5.3 | +44.0 | +49.4 +/- 5.5 |
+
+  A result of a deep game is worth more than one of a shallow game. But four times as
+  many shallow boards teach as much **about deep games**, and they cost about a third
+  (9 to 11 `v033` records for the time of one `v035d` record).
+- **The exchange.** At the same answer of our network, 10 to 16 men, from the side that is
+  down: the results stand 0.016 +/- 0.003 points lower than on other boards, the deep score
+  0.006, the shallow one 0.008. Depth does not mend it, both scores hold about half.
+- **What does not follow.** 40 units are about half a percent of the error on results, and
+  such gains have not been Elo: a stage on results alone gained 70 on unseen games and lost
+  21.4 +/- 6.6 Elo, last layers fitted to results won 1.8% and played level.
+- What went wrong on the way, so that nobody repeats it:
+  - A reader that also sees the shallow score "foretells" 2.1% of made-up differences in
+    which nothing is hidden: it guesses the noise of that score. Made-up data showed it
+    before the real data were read; the measure was changed and sealed again.
+  - A first reading of the results (+44) had the answer of an older network as its base and
+    counted what the newer ones know already. Thrown out.
+- Limits: boards of 2 to 23 men only, **nothing is said about full boards**; a linear reader
+  behind the first layer, so a network with new inputs could find more; the search again
+  began with empty tables, the games did not; boards of dead draws (a bishop of the wrong
+  colour) are in.
+- Verdict: no stage on deep rows for few men, rejected without a match. Deep games are not
+  needed for these two networks; more shallow ones do the same for less.
+- To extend: the same pairs on boards of 24 to 32 men, one and a half hours on eight
+  threads, before `v035d` is made any further for the sake of `many`.
 
 ## Testing method
 

@@ -4,7 +4,7 @@
   scripts/gha_match.py dispatch --name NAME --new REF --base REF \
       --new-bench N --base-bench N [--new-net URL|FILE|-] [--base-net ...] \
       [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S] [--equal-nodes] \
-      [--threads 1 [--base-threads 1]] [--real-clock] [--rate games|bench] [--variant fischerandom] [--book MoruMori-v5]
+      [--threads 1 [--base-threads 1]] [--engine Reckless-0.9.0] [--real-clock] [--rate games|bench] [--variant fischerandom] [--book MoruMori-v5]
   scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
   scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10 [--dry-run]
   scripts/gha_match.py stats LL LD DD+WL WD WW [--elo0 0 --elo1 20]
@@ -24,7 +24,9 @@ speed: for experiments, never to accept a change. --threads gives each side
 that many search threads (games at a time = CPUs / threads, under the real
 clock physical cores / threads), --base-threads the baseline another number:
 with one build on both sides, what more cores give. The node clock then plays
-as if every thread had a core of its own. --real-clock
+as if every thread had a core of its own. --engine NAME lets an engine of
+gha_gauntlet.py play itself in place of our builds: how much more cores give
+it, beside how much they give ours (measurement only). --real-clock
 plays on the wall clock, without NodeTime and with nothing else running
 beside the games: for changes of the time management, and for several threads, because the node clock adds up the
 nodes of all threads and cannot see how they shared the processor. --rate
@@ -580,6 +582,18 @@ def kind(threads, clock, book):
 def dispatch(a):
     if a.real_clock and a.equal_nodes:
         sys.exit("--equal-nodes needs the node clock")
+    if a.engine:
+        from gha_gauntlet import ENGINES
+        if a.engine not in ENGINES:
+            sys.exit(f"--engine: {a.engine} is none of {', '.join(sorted(ENGINES))}")
+        if not a.real_clock or a.variant != "standard" or a.new_net != "-" or a.base_net != "-":
+            sys.exit("--engine plays standard chess with --real-clock and its own network")
+        if a.new or a.base or a.new_bench or a.base_bench:
+            sys.exit("--engine plays both sides: no --new, --base or benches")
+        a.new = a.base = a.engine
+        a.new_bench = a.base_bench = ENGINES[a.engine][2]
+    elif not (a.new and a.base and a.new_bench and a.base_bench):
+        sys.exit("--new, --base, --new-bench and --base-bench are needed")
     a.book = a.book or BOOKS[a.variant]
     if ("-frc-" in a.book) != (a.variant == "fischerandom"):
         sys.exit(f"Chess960 needs a -frc- book, standard chess one without: {a.book}")
@@ -598,7 +612,8 @@ def dispatch(a):
             net = publish_net(net)
         nets[side] = net
     fields = {
-        "name": a.name, "new_ref": pin(a.new), "base_ref": pin(a.base), "new_net": nets["new"], "base_net": nets["base"],
+        "name": a.name, "new_ref": a.new if a.engine else pin(a.new), "base_ref": a.base if a.engine else pin(a.base),
+        "new_net": nets["new"], "base_net": nets["base"],
         "new_bench": a.new_bench, "base_bench": a.base_bench, "tc": a.tc, "hash": a.hash,
         "shards": a.shards, "pairs": a.pairs, "seed": a.seed, "equal_nodes": str(a.equal_nodes).lower(),
     }
@@ -607,6 +622,8 @@ def dispatch(a):
         fields["threads"] = a.threads
     if a.base_threads and a.base_threads != a.threads:
         fields["base_threads"] = a.base_threads
+    if a.engine:
+        fields["engine"] = a.engine
     if a.real_clock:
         fields["clock"] = "real"
     if a.rate != "games":
@@ -773,12 +790,12 @@ def main():
 
     d = sub.add_parser("dispatch", help="start a match on Actions")
     d.add_argument("--name", required=True)
-    d.add_argument("--new", required=True, help="git ref of the candidate")
-    d.add_argument("--base", required=True, help="git ref of the baseline")
+    d.add_argument("--new", help="git ref of the candidate")
+    d.add_argument("--base", help="git ref of the baseline")
     d.add_argument("--new-net", default="-", help="https URL, local .nnue file, or - for the bundled net")
     d.add_argument("--base-net", default="-")
-    d.add_argument("--new-bench", required=True, type=int)
-    d.add_argument("--base-bench", required=True, type=int)
+    d.add_argument("--new-bench", type=int)
+    d.add_argument("--base-bench", type=int)
     d.add_argument("--tc", default="60+0.6")
     d.add_argument("--hash", default=256, type=int)
     d.add_argument("--shards", default=20, type=int)
@@ -788,6 +805,7 @@ def main():
     d.add_argument("--equal-nodes", action="store_true", help="both sides at the baseline's node rate")
     d.add_argument("--threads", default=1, type=int, help="search threads of each side")
     d.add_argument("--base-threads", type=int, help="search threads of the baseline, if other than --threads")
+    d.add_argument("--engine", help="an engine of gha_gauntlet.py in place of --new and --base, against itself")
     d.add_argument("--real-clock", action="store_true", help="the wall clock instead of the node clock")
     d.add_argument("--rate", choices=("games", "bench"), default="games",
                    help="how the new side's NodeTime is measured: speed-ratio on positions from games, or its bench")

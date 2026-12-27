@@ -169,6 +169,18 @@ scripts/gha_match.py dispatch --name four-v-one --new REF --base REF --new-bench
     --threads 4 --base-threads 1 --equal-nodes --tc 60+0.6 --hash 256 --shards 40 --pairs 12
 ```
 
+`--engine NAME` puts an engine of `scripts/gha_gauntlet.py` in place of our two
+builds and lets it play itself: how much more cores give it, to lay beside how
+much they give ours. Real clock, standard chess, its own network and its own Move
+Overhead; it is fetched or built once, checked by its bench, and every runner plays the
+same file. Measurement only (CONTRIBUTING.md, project rules): its games stay in the
+run's artifacts.
+
+```
+scripts/gha_match.py dispatch --name cores-reckless --engine Reckless-0.9.0 --threads 4 --base-threads 1 \
+    --real-clock --book MoruMori-v5 --tc 60+0.6 --hash 256 --shards 40 --pairs 6
+```
+
 ### What a node costs
 
 On the node clock a build pays for its nodes at its own rate, so a rate that is

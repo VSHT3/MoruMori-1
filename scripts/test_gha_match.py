@@ -109,6 +109,23 @@ class TwoThreadCounts(unittest.TestCase):
             out, _, _ = shell("Runner", THREADS=str(new), BASE_THREADS=str(base), CLOCK=clock)
             self.assertEqual(out["GAMES_AT_ONCE"], str(games), (new, base, clock))
 
+    def test_an_outside_engine_plays_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "opp").mkdir()
+            (Path(tmp) / "opp/engine").write_text("an engine")
+            (Path(tmp) / "opp/engine.json").write_text('{"sha256": "f00"}')
+            out = Path(tmp) / "env"
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step("The outside engine")], cwd=tmp, check=True, env=os.environ | {"GITHUB_ENV": str(out)})
+            env = dict(line.split("=", 1) for line in out.read_text().splitlines())
+            for side_ in ("new", "base"):
+                binary = Path(tmp) / side_ / "target/release/MoruMori-1"
+                self.assertEqual(binary.read_text(), "an engine")
+                self.assertTrue(os.access(binary, os.X_OK))
+        self.assertEqual(env["ENGINE_SHA"], "f00")
+        new, base, setup, _ = self.games(4, 1, **env, CLOCK="real", NEW_REF="Reckless-0.9.0", BASE_REF="Reckless-0.9.0")
+        self.assertEqual((new, base), ({"option.Threads": "4"}, {"option.Threads": "1"}))
+        self.assertEqual((setup["new"]["ref"], setup["new"]["sha"], setup["base"]["sha"]), ("Reckless-0.9.0", "f00", "f00"))
+
     def test_titles(self):
         for title, plan in (("match a: x vs y 10+0.1 20x100", (20, 100, "1", "node")), ("match a: x vs y 10+0.1 4T real 20x100", (20, 100, "4", "real")),
                             ("match a: x vs y book MoruMori-v5 60+0.6 4v1T 40x12", (40, 12, "4v1", "node"))):
@@ -132,9 +149,17 @@ class TwoThreadCounts(unittest.TestCase):
                 asked.clear()
                 gha_match.dispatch(types.SimpleNamespace(
                     name="m", new="n", base="b", new_net="-", base_net="-", new_bench=1, base_bench=1, tc="60+0.6", hash=256, shards=1, pairs=1,
-                    seed="", ref="", equal_nodes=True, threads=4, base_threads=base, real_clock=False, rate="games", variant="standard", book=None))
+                    seed="", ref="", equal_nodes=True, threads=4, base_threads=base, real_clock=False, rate="games", variant="standard", book=None, engine=None))
                 self.assertIn("threads=4", asked[0])
                 self.assertEqual("base_threads=1" in asked[0], there)
+                self.assertFalse([field for field in asked[0] if field.startswith("engine=")])
+            asked.clear()
+            gha_match.dispatch(types.SimpleNamespace(
+                name="m", new=None, base=None, new_net="-", base_net="-", new_bench=None, base_bench=None, tc="60+0.6", hash=256, shards=1, pairs=1,
+                seed="", ref="", equal_nodes=False, threads=4, base_threads=1, real_clock=True, rate="games", variant="standard", book=None,
+                engine="Reckless-0.9.0"))
+            for field in ("engine=Reckless-0.9.0", "new_ref=Reckless-0.9.0", "base_ref=Reckless-0.9.0", "new_bench=3652336", "base_threads=1", "clock=real"):
+                self.assertIn(field, asked[0])
         finally:
             import time
             gha_match.gh, gha_match.pin, gha_match.time = real[0], real[1], time

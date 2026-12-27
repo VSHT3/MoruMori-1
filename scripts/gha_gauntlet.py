@@ -556,6 +556,10 @@ def main():
     e.add_argument("--set", required=True, choices=sorted(SETS))
     e.set_defaults(func=engines)
 
+    y = sub.add_parser("key", help="(workflow) the key under which one engine is cached")
+    y.add_argument("name", choices=sorted(ENGINES))
+    y.set_defaults(func=lambda a: print(cache_key(a.name)))
+
     f = sub.add_parser("fetch", help="(workflow) download or build one engine into DIR")
     f.add_argument("name", choices=sorted(ENGINES))
     f.add_argument("dir")

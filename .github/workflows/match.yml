@@ -66,6 +66,10 @@ on:
         description: Search threads of the baseline, if other than the candidate's (what do more cores give?)
         required: false
         default: ""
+      engine:
+        description: "An engine of scripts/gha_gauntlet.py that plays itself in place of our builds, or - for none: with base_threads what more cores give it (a yardstick, measurement only; both refs are then its name)"
+        required: false
+        default: "-"
       clock:
         description: "node, or real: the wall clock, no NodeTime, nothing else running beside the games"
         type: choice
@@ -122,6 +126,7 @@ jobs:
           BASE_THREADS: ${{ inputs.base_threads || inputs.threads }}
           CLOCK: ${{ inputs.clock }}
           EQUAL_NODES: ${{ inputs.equal_nodes }}
+          ENGINE: ${{ inputs.engine }}
           VARIANT: ${{ inputs.variant }}
           BOOK: ${{ inputs.variant == 'fischerandom' && inputs.book == 'MoruMori-v4' && 'MoruMori-frc-v1' || inputs.book }}
         run: |
@@ -136,6 +141,8 @@ jobs:
           done
           [[ $CLOCK == node || $CLOCK == real ]] || { echo "clock must be node or real"; exit 1; }
           [[ $CLOCK == node || $EQUAL_NODES != true ]] || { echo "equal_nodes needs the node clock"; exit 1; }
+          # Only our builds have NodeTime, and only they take our networks.
+          [[ $ENGINE == - || ( $CLOCK == real && $NEW_NET$BASE_NET == -- && $VARIANT == standard ) ]] || { echo "an outside engine plays standard chess on the real clock with its own network"; exit 1; }
           [[ $VARIANT == standard || $VARIANT == fischerandom ]] || { echo "variant must be standard or fischerandom"; exit 1; }
           if [[ $VARIANT == fischerandom ]]; then [[ $BOOK == *-frc-* ]]; else [[ $BOOK != *-frc-* ]]; fi || { echo "Chess960 needs a -frc- book, standard chess one without: $BOOK"; exit 1; }
           # The node clock needs an increment or a period that is refilled
@@ -152,8 +159,44 @@ jobs:
           fi
           echo "shards=$(seq -s, 0 $((SHARDS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
-  shard:
+  # Built or fetched once and checked by its bench, as for the gauntlet
+  # (gauntlet.yml, and the same cache): every runner plays the same file.
+  engine:
+    if: inputs.engine != '-'
     needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ENGINE: ${{ inputs.engine }}
+      THREADS: ${{ inputs.threads }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/gha_gauntlet.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: key
+        run: echo "key=$(python3 scripts/gha_gauntlet.py key "$ENGINE")" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v5
+        with:
+          path: ~/opp
+          key: opponent-${{ steps.key.outputs.key }}
+      - name: Download or build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 scripts/gha_gauntlet.py fetch "$ENGINE" ~/opp
+      - name: Check bench
+        run: python3 scripts/gha_gauntlet.py check "$ENGINE" ~/opp --threads "$THREADS"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine
+          path: ~/opp/
+          if-no-files-found: error
+          retention-days: 7
+
+  shard:
+    needs: [plan, engine]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.engine.result == 'success' || needs.engine.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 355
     strategy:
@@ -194,11 +237,13 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/checkout@v7
+        if: inputs.engine == '-'
         with:
           ref: ${{ inputs.new_ref }}
           path: new
           persist-credentials: false
       - uses: actions/checkout@v7
+        if: inputs.engine == '-'
         with:
           ref: ${{ inputs.base_ref }}
           path: base
@@ -240,7 +285,25 @@ jobs:
             fi
           done
           echo "T1=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v8
+        if: inputs.engine != '-'
+        with:
+          name: engine
+          path: opp
+      - name: The outside engine
+        if: inputs.engine != '-'
+        # One file in both places of our builds; its bench was checked above.
+        run: |
+          for side in new base; do
+            mkdir -p $side/target/release
+            cp opp/engine $side/target/release/MoruMori-1
+            chmod +x $side/target/release/MoruMori-1
+          done
+          for rate in NEW_NPS BASE_NPS NEW_RATE BASE_RATE; do echo "$rate=0" >> "$GITHUB_ENV"; done
+          echo "ENGINE_SHA=$(jq -r .sha256 opp/engine.json)" >> "$GITHUB_ENV"
+          echo "T2=$(date +%s)" >> "$GITHUB_ENV"
       - name: Build
+        if: inputs.engine == '-'
         run: |
           # Each build in its own checkout and target dir, native CPU: both
           # run on this runner only. Build from inside the checkout: cargo
@@ -251,6 +314,7 @@ jobs:
           (cd base && MORUMORI_BUNDLE=${BASE_BUNDLE:-} cargo build --release --locked)
           echo "T2=$(date +%s)" >> "$GITHUB_ENV"
       - name: Bench and speed
+        if: inputs.engine == '-'
         run: |
           for side in new base; do
             got=$("$side/target/release/MoruMori-1" bench 2>&1 | tail -1 | cut -d' ' -f1)
@@ -330,9 +394,9 @@ jobs:
             --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --base-threads "$BASE_THREADS" --clock "$CLOCK" --rate "$RATE" --variant "$VARIANT" \
             --book "$BOOK" --book-sha256 "$BOOK_SHA256" \
             --shard "$SHARD" --shards "$SHARDS" --pairs "$PAIRS" --start "$START" --hash "$HASH_MB" \
-            --new-ref "$NEW_REF" --new-sha "$(git -C new rev-parse HEAD)" --new-net "$NEW_NET" \
+            --new-ref "$NEW_REF" --new-sha "${ENGINE_SHA:-$(git -C new rev-parse HEAD)}" --new-net "$NEW_NET" \
             --new-bench "$NEW_BENCH" --new-nps "$NEW_NPS" --new-rate "$NEW_RATE" \
-            --base-ref "$BASE_REF" --base-sha "$(git -C base rev-parse HEAD)" --base-net "$BASE_NET" \
+            --base-ref "$BASE_REF" --base-sha "${ENGINE_SHA:-$(git -C base rev-parse HEAD)}" --base-net "$BASE_NET" \
             --base-bench "$BASE_BENCH" --base-nps "$BASE_NPS" --base-rate "$BASE_RATE"
           # play FIRST COUNT: that many pairs from line FIRST of the shuffled
           # book, appended to the log and the PGN.

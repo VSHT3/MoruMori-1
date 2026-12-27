@@ -74,6 +74,7 @@ impl Engine {
     pub fn new(hash_mb: usize, threads: usize) -> Engine {
         let shared = Shared::new(hash_mb, threads);
         let workers = search::workers(&shared);
+        search::expect(threads);
         Engine {
             pos: Position::startpos(),
             history: Vec::new(),
@@ -144,6 +145,7 @@ impl Engine {
         self.shared = Shared::new(1, 1);
         self.shared = Shared::new(hash_mb, threads);
         *workers = search::workers(&self.shared);
+        search::expect(threads);
         let places = self.shared.crew.places();
         if places > 0 {
             println!("info string {threads} threads on {places} NUMA nodes or processor groups");

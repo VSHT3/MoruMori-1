@@ -245,7 +245,8 @@ def reading(pairs, which, rng, full=True):
     ours, theirs, style, stretch = fit(d, d_sd, r, r_sd, rng)
     if not full:
         print(f"  {TITLES[which]:14s} {interval(ours)}, {n.sum()} games, score {100 * (score * n).sum() / n.sum():.1f}%, "
-              f"draws {100 * (drawn * n).sum() / n.sum():.1f}%")
+              f"draws {100 * (drawn * n).sum() / n.sum():.1f}%, distances x {np.median(stretch):.2f} "
+              f"({np.percentile(stretch, 2.5):.2f} to {np.percentile(stretch, 97.5):.2f})")
         return ours
     print(f"\n{TITLES[which]}, list of {date}")
     print(f"  {'opponent':24s} {'list':>10s} {'games':>6s} {'score':>6s} {'draws':>6s}   alone it says")

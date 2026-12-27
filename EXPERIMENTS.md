@@ -672,7 +672,6 @@ One line for each `###` heading and each table row without a heading, in the ord
 
 | Record | Other names | Verdict |
 |---|---|---|
-| What 0.3.3 costs on ARM and on small caches (`speed/phone`, 2026-12-27) |  | open |
 | The old hash table goes before a new one is made (`fix/reading-2` `998af68`) |  | adopted |
 | Network weights on huge pages |  | adopted |
 | Prefetching input weight rows (at the move, or the second view) |  | rejected |
@@ -13964,7 +13963,7 @@ node count unchanged unless noted.
 | Idea | Result | Verdict |
 |---|---|---|
 | Move picking and feature indexing | about 9% fewer instructions per node | adopted |
-| What 0.3.3 costs on ARM and on small caches (`speed/phone`, 2026-12-27) | time a node over 0.3.2, equal nodes, whole games: +4.5 +/- 0.4% on Neoverse V2, +5.5 +/- 2.7% on a slow core with 4 MB of cache; a model of 1 MB of cache has 37% more loads from memory. No phone timed yet | open |
+| What 0.3.3 costs on ARM and on a phone (`speed/phone`, 2026-12-27) | time a node over 0.3.2, equal nodes, whole games: Galaxy S22 Ultra, one thread, Hash 16 +7.4 +/- 2.3%, Hash 256 +4.9 +/- 2.5%, four threads +12.2 +/- 4.6 and +11.6 +/- 7.9%; Neoverse V2 +4.5 +/- 0.4% | a measurement: as on servers with one thread, no repair needed |
 | Profile-guided builds (`scripts/pgo.sh`) | 5.9% to -1.5%, not reproducible | inconclusive |
 | How the profile of the released files is made (`speed/profile`) | no recipe beats today's: second profile after inlining +0.4 +/- 0.2%, BOLT +0.6 +/- 0.3%, no peeling +0.6 +/- 0.2% CPU time (EPYC 7763) | rejected; the recipe stays |
 | The same search tree once more, after 42 new rules (`speed/four`) | cycles without it +6.1 +/- 0.2% (13900K slow cores, AVX2 with a profile); in games +2.9% nodes a second on Xeon 8488C, +2.8% on Xeon 8168, +0.4 and +1.0% on ARM | adopted |

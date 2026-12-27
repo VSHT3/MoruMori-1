@@ -26,7 +26,8 @@ Two more ZIPs have one static file each: the same two builds for Linux, and
 one for Android phones and 64-bit ARM Linux. They pass the same tests, the ARM
 file also on two emulated phone processors, an old and a newer one. A file that
 fails a step is left out. `scripts/phone_bench.sh FILE` measures the ARM file on
-a phone connected by USB.
+a phone connected by USB. `scripts/phone_race.py OLD NEW` compares versions there
+in whole games.
 
 `python3 scripts/ccrl.py publish` uploads the tested ZIPs to the signed-in
 publisher's separate `MoruMori-1-releases` repository. It creates that

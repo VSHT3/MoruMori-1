@@ -328,6 +328,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Do the null move and the test of the hash move stand in for each other? 2026-12-27 |  | measured |
 | Rules that were written and never played: what became of each, 2026-12-27 | `exp/root-window`, `rules/four-adapt`, `rules/night-four`, `rules/belief`, `rules/tactic` | measured |
 | Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 |  | rejected |
+| What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27 |  | measured |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
@@ -921,6 +922,7 @@ marked *uncertain*.
 | Do the null move and the test of the hash move stand in for each other? 2026-12-27 | without the test 3.3 to 4.5% of the null cuts fall where it would have been made, without the null move the test cuts x1.14 to x1.24 as often: they hardly do | a measurement; why both out cost more than the two single losses stays unexplained |
 | Rules that were written and never played: what became of each, 2026-12-27 | 71 switches: 16 were played after all, 28 left out for a reason, 27 never played, 14 of these for several threads; two late-move rules may be worth a seat | noted: no forgotten treasure |
 | Two closer looks closed by their counts: at the cut because others are as good, and where a reply was cut by its evaluation alone (`f_dr_glance`), 2026-12-27 | the first is wrong in 0.26 and 0.20% of its cuts, in its worst corners up to 1.4%, never enough for the nodes; the second finds twice as much as other late looks and makes the tree 8% [1, 16] larger | rejected before games |
+| What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27 | four faults, none of which crashes: the count of cutoffs below, what rounding left, the same surprise asked at every ancestor, the first answer forgotten | a diagnosis; all four are mended |
 | The whole search of 0.3.3 read once for faults (`rules/six-faults`, 2026-12-27) | nothing that can lose a game; two small faults behind switches, -7.4 +/- 16.1 at 400,000 nodes (280 games); undoing a rule buys about the same whichever is asked | open: the two go into a round of the factorial |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | at the node worth 5% of all nodes, three plies up +20 +/- 13 answers of 29,864 at the same nodes; -7.6 +/- 9.8 at 100,000 and 300,000 nodes (1,142 games) | inconclusive; the rule for leaves rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -5474,6 +5476,50 @@ in 0.3.3 are rejected.
   boards, by the place; which place had how many is not recorded.
 - Verdict: rejected before games, both. Neither became a commit.
 - Code: none in the repository.
+
+### What a rule that searches a node a second time has to put back first (`f_dr_broken`, `f_dr_surprise`), 2026-12-27
+
+- Date: 2026-12-27. Damián's agent, who had written neither rule, on `bench/tilts` and what was to ride there. One thread, the bundled
+  network, boards of our own. No games.
+- What and why: two new rules search a node again before its answer is believed. `f_dr_broken`: a node that was shortened because it looked won
+  and then fails low, now at its whole depth. `f_dr_surprise`: a node of eight plies and more where a cut was expected and none came, or
+  the other way round, a ply deeper. Both were read line by line and counted at 100,000 to 1,600,000 nodes a move.
+- **Four faults.** Nothing crashes; the second search is just not the one that the rule promises.
+  1. **It begins with the first search's count of cutoffs below.** That count makes late moves shallower. For it alone the late looks of the second
+     search lost 1,040/1024 of a ply, those of first searches 525. Half a ply of the ply given back was gone. (Both rules.)
+  2. **What rounding had left for the node is spent.** `f_v_carry` hands a fraction of a ply on to the next node, and the first search has
+     taken it: in 86% of the second searches of `f_dr_broken`, half a ply at most. (Both, where `f_v_carry` is on.)
+  3. **Every ancestor asks about the same surprise.** In 29% of the cuts that nobody expected, the reply that decided had just been searched again
+     itself. There 1.1% of the answers turn, elsewhere 7.8%, and these cost 7.8% of all nodes, searches inside one another counted
+     each time. (`f_dr_surprise`.)
+  4. **The first answer is forgotten.** Nothing of it is in the hash table yet, so the second search tries 1.8 other moves on average before the
+     one that has just cut. (`f_dr_surprise`.)
+- All four are mended. The place on the stack and the count below go back to what they were before the first search's moves. The answer of
+  the first search is stored before the second. And a mark goes up with every answer that rests on a second search: such an
+  answer is believed. (A mark that ends at the next node is not enough, for then the node above that one asks: the rule took 33 and 39% of
+  all nodes.) No second search of a surprise beyond twice the depth of the root either; before, 48 of some 34,000 were.
+- Second searches that turn the answer, tables carried as in a game (50 boards at 100,000 nodes a move, 20 at 400,000):
+
+  | | 8 to 10 plies, 100,000 nodes | 8 to 10, 400,000 | 11 to 14, 100,000 | 11 to 14, 400,000 | share of all nodes |
+  |---|---|---|---|---|---|
+  | `f_dr_broken`, before | 6.5% | 6.2% | 6.1% | 5.3% | 12.7 / 17.5% |
+  | .. after | 8.1% | 7.7% | 8.3% | 7.1% | 15.0 / 20.8% |
+  | `f_dr_surprise`, after, no cut came | 12.5% | 11.6% | 11.3% | 10.3% | 12 / 12%, both kinds |
+  | .. after, a cut came | 9.9% | 8.3% | 16.9% | 14.3% | |
+
+  Found for 1,000 nodes: `f_dr_broken` 0.7 at 8 to 10 plies and 0.2 at 11 to 14, as before; `f_dr_surprise` 0.55 to 0.72 over all depths. As first
+  built it turned 3 to 6% by the reader's own count, and 7.2 and 7.9% there with faults 1, 3 and 4 mended in a trial. That count
+  and the table differ in form, so the two are not to be set side by side.
+- Suspected and not found: that a second search is told a raised alpha and forgets a draw at hand. No case among all second searches.
+- Learned, for the next such rule: the second search has to find the stack, the keys, the counts and the fractions as the first one found them, learn and
+  tell only once, and know who above it has asked already. And hold a rule against its promise in the tree as it is
+  played: `f_dr_surprise` was to turn 11 to 15% of the answers by a count without the rule, and turned 3 to 6%. It was that gap which led to
+  the faults.
+- What it does not say: strength. Nodes to a depth: before, to depth 22, x1.24 [1.09, 1.40] with `f_dr_broken` and x1.29 [1.13, 1.47] with
+  `f_dr_surprise` (30 boards at 1,600,000 nodes, those that got there); after, to depth 20, x1.08 [0.99, 1.18] with `f_dr_surprise` and
+  x1.23 [1.08, 1.40] with both (29 boards).
+- Verdict: a diagnosis. Whether the rules gain is for the long match to say.
+- Code: `bench/tilts`, both off (`once_more` and the mark `again` in `src/search.rs`).
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

@@ -639,6 +639,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What a second network costs, and the way back (`speed/two-nets`) |  | adopted |
 | Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) |  | adopted |
 | The same marks written without a check of the bounds |  | rejected |
+| What a profile is worth to 0.3.2 and to 0.3.3 |  | measured |
+| Exact steps timed again with a profile (`speed/quiet-scoring`, `speed/set-a`) | `speed/told-near`, `f_h3_out` | inconclusive |
 | What a network's width costs, 640 to 1,280 |  | measured |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
@@ -11850,6 +11852,8 @@ node count unchanged unless noted.
 | What a second network costs, and the way back (`speed/two-nets`) | the same tree; two networks in whole games +2.4 +/- 0.3% nodes a second (ARM +6.0%, Xeon 0), EPYC with AVX2 +1.4 to +2.3%; one network on Neoverse N2 +5% | adopted |
 | Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) | the same tree; CPU time -0.82 +/- 0.21% on EPYC 7763 | adopted |
 | The same marks written without a check of the bounds | the same tree; -0.28 +/- 0.38% beyond the tiles | not taken |
+| What a profile is worth to 0.3.2 and to 0.3.3 | time a node -6.3 +/- 0.3% and -7.7 +/- 0.3%; 0.3.3 over 0.3.2 +8.9% plain, +7.3% with it | a measurement |
+| Exact steps timed again with a profile (`speed/quiet-scoring`, `speed/set-a`) | quiet scoring -0.54 +/- 0.24%; the picker's short way -0.81% plain, +0.84% with a profile | the scoring is for 0.3.4, not adopted: the others |
 | What a network's width costs, 640 to 1,280 | speed against 1,024 wide on EPYC 7763: 640 +11%, 768 +5%, 896 +4.5%, 1,280 -6% | a measurement |
 | NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
@@ -12267,6 +12271,75 @@ node count unchanged unless noted.
   compiler leaves the check at each write away: safe, and the same loop. The
   model gives it 141 cycles on Haswell where the tiles of 64 take 165 and
   those of 128 took 150. Not measured on the clock.
+
+### What a profile is worth to 0.3.2 and to 0.3.3
+
+- Date: 2026-12-27. SpeedProof, Damián's side.
+- Why: our matches play plain builds, the released file is built with a profile.
+  Does the profile help one version more than the other?
+- Measured on an EPYC 7763 (Linux, AVX2 without VNNI): CPU time for 200,000 nodes
+  on positions of whole games, both versions in both kinds of build in turns, 40
+  random orders of the functions, 837 rounds; margins by the orders. Profile from
+  bench 13 and 15 (`scripts/pgo.sh`), each from its own source. 0.3.2 is
+  `0eda676`, 0.3.3 is `7853e39`.
+
+  | Time a node | plain | with a profile |
+  |---|---|---|
+  | 0.3.3 over 0.3.2 | +8.9 +/- 0.5% | +7.3 +/- 0.4% |
+
+  The profile saves 0.3.2 6.3 +/- 0.3% and 0.3.3 7.7 +/- 0.3%. The ratio of the
+  two ratios is 0.986 +/- 0.004; with 1,000,000 nodes a search (104 rounds, 20
+  orders) 0.990 +/- 0.008.
+- So plain matches between the two charge 0.3.3 about 1.4% more than the released
+  files would, about one Elo at 60+0.6 as reckoned, not played.
+- A profile from searches of 11 positions of games is no better than bench:
+  +0.2 +/- 0.2% time, +0.8 +/- 0.4% with 22 men and more.
+- Not measured: the Windows file itself, whose profile is bench 13 on emulated
+  processors. "The recipe of the Windows file" read about 2% for a profile there,
+  with 0.3.1.
+- Verdict: a measurement.
+
+### Exact steps timed again with a profile (`speed/quiet-scoring`, `speed/set-a`)
+
+- Date: 2026-12-27. SpeedProof, Damián's side; `f916be0`, `8f91ee2` and the static
+  flag by SpeedNight, Alexander's side.
+- Question: the five rules of set A and `f_h3_out` cost 5.2 +/- 0.8% time a node.
+  How much of it can be won back with the same tree?
+- Where it goes: the rules' own work is about 1.5% of the time (`f_h3_out` 0.8%).
+  The rest is the tree: cheap nodes are left out, and those that stay are dearer.
+- Cheaper forms of that work gave nothing, plain builds, 24 orders, 647 rounds:
+  the maps of danger shared between the rules +0.04 +/- 0.47%, the question of
+  `f_h3_out` in two parts +0.24 +/- 0.38%. Nor did steps beyond the rules:
+  marks as one slice +0.09 +/- 0.45%, a rebuild in one pass -0.06 +/- 0.36%, its
+  rows asked for ahead +0.35 +/- 0.45% (3 rows) and +1.70 +/- 0.49% (16), the rows
+  of the second view asked for ahead +0.37 +/- 0.29% and -0.05 +/- 0.31%, a view
+  looked up in one table -0.09 +/- 0.36%.
+- Measured, each step against its parent, EPYC 7763, CPU time on positions of
+  whole games, every tree equal, bench unchanged:
+
+  | Step | plain | with a profile |
+  |---|---|---|
+  | What every quiet move's score shares is read once | -0.35 +/- 0.28% | **-0.54 +/- 0.24%** |
+  | Products of four blocks widened together (AVX2 without VNNI) | -0.64 +/- 0.33% | -0.08 +/- 0.23% |
+  | The picker's two commonest answers without its large function | -0.81 +/- 0.36% | **+0.84 +/- 0.23%** |
+  | These three | -1.05 +/- 0.31% | -0.06 +/- 0.19% |
+  | The number of rows made even (`f916be0`) | -0.04 +/- 0.26% | |
+  | Bounds of the marks checked once (`8f91ee2`) | +0.01 +/- 0.34% | |
+  | These two | | -0.15 +/- 0.17% |
+  | `-C relocation-model=static` (Linux only) | -1.04 +/- 0.26% | **-1.20 +/- 0.18%** |
+  | The smaller tiles of 0.3.3 (`fd3b0be`) | -0.83 +/- 0.24% | -0.71 +/- 0.20% |
+
+  24 to 48 orders and 783 to 1,869 rounds each; the first three plain figures are
+  of the forms first written, each on top of others.
+- Also: the answers of other threads asked for ahead (`speed/told-near` `b772707`),
+  four threads on two cores, plain: CPU time -0.10 +/- 0.31%, wall time -0.08 +/-
+  0.36%. Closed.
+- Learned: a gain in a plain build is not one in the file we release. The profile
+  already gives the picker's common answers the short way, and doing it by hand
+  then costs. Time exact steps in both kinds of build.
+- Verdict: the scoring and the static flag are for 0.3.4; the first layer and the
+  picker are not adopted.
+- Code: the scoring on `speed/quiet-scoring`; all three on `speed/set-a` `b4b4c89`.
 
 ### What a network's width costs, 640 to 1,280
 

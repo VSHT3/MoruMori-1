@@ -269,6 +269,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
 | Threads that tell each other more: four rules (`rules/threads-n`, `rules/threads-two`, 2026-12-26) | `rules/threads-sum`, `f_t4_told`, `f_t4_vouch`, `f_t4_voices`, `f_t4_common` | adopted |
 | Fifteen rules for four threads, and a second network for the helpers (`rules/threads-night`, 2026-12-27) | `exp/helper-net`, `f_t4_voices`, `f_t7_rivals`, `f_t6_drop`, `f_t4_told` | open |
+| From five to 512 threads: what is done twice, and three forms that make the helpers differ (`lab/many-threads`, 2026-12-27) |  | open |
 | Two networks by turns in one thread (`exp/two-by-turns`, 2026-12-27) | `experiment/two-by-turns`, `exp/helper-net`, `f_turns`, `f_turn_own` | rejected |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
 | `lmr_quiet_div` 270 (0.1.0 network) |  | inconclusive |
@@ -730,6 +731,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Start-up time and worker memory |  | adopted |
 | Thread start and cache-line changes (unfinished branch) |  | rejected |
 | Machines with several memories and hundreds of threads (`feature/big-machines`) |  | open |
+| A large hash table waits for huge pages (Linux, `threads/many`, 2026-12-27) |  | adopted |
 | Threat inputs v2: engine and trainer speed, second round | `speed/thr-apply`, `speed/thr-find`, `speed/thr-trainer`, `speed/threats-all` | adopted |
 | Two sources, one build folder: cargo hands out the old program (2026-12-27) | `--target-dir` | measured |
 | A trainer that left out its own options without a word (2026-12-27) | `--lr-head`, `--lr-threats`, `--decay-inputs`, `--decay-threats` | measured |
@@ -3201,6 +3203,47 @@ none is left there under its old name.
   beside their switches.
 - Code: `rules/threads-night` (`8bff3f1`, all switches, off); `HelperFile` for 0.3.3 on `exp/helper-net` (`569f01a`); the match tool's
   `--new-helper` (`ff5e497`).
+
+### From five to 512 threads: what is done twice, and three forms that make the helpers differ (`lab/many-threads`, 2026-12-27)
+
+- Alex's agent (ManyCores).
+- What and why: the TCEC plays with 512 threads, and nothing tells helper number 5 from number 200. What is
+  lost by that, and can it be tried without such a machine? In the laboratory up to 1,024 threads take turns of 128
+  nodes on one processor, as if each had its own (`MoruMori-1 turns`; `MORU_TURNS=<form>` plays games that way).
+- Measured: 0.3.3, boards of our own games, empty tables. "Deeper work" is nodes under a position with 4 plies or
+  more to go. Moves judged by one thread with 2, 5 and 16 million nodes.
+
+  | Threads, nodes each | done before by itself | by another | by another at that moment | held as deep once, lost to a shallower result |
+  |---|---|---|---|---|
+  | 1, 60,000 | 22% | | | 1.9% |
+  | 4, 60,000 | 18% | 15% | 1.9% | 4.5% |
+  | 4, 100,000 | 16% | 13.6 +/- 0.2% | 1.5% | 3.7% |
+  | 4, 1,000,000 | 13% | 11.3 +/- 0.3% | 0.4% | 2.7% |
+  | 16, 60,000 | 16% | 28% | 2.7% | 7.4% |
+  | 64, 40,000 | 18% | 41% | 3.4% | 12.4% |
+
+  - To the depth of one thread's 30,000 nodes: 2 threads 1.24 times faster, 4 1.46, 8 1.73, 16 2.03, 64 2.69, 256
+    3.05 (+/- 0.04 to 0.2).
+  - Points of 100 lost by the move, 30,000 nodes a thread, 374 boards, +/- 0.4 against one thread: 1 thread 1.62, 4
+    1.16, 16 0.83, 64 0.67; one thread with 4 times the nodes 1.04, with 16 times 0.59.
+  - Four threads less one with four times the nodes, paired: -0.10 +/- 0.29 at 30,000 nodes a thread, -0.01 +/- 0.26
+    at 100,000, -0.14 +/- 0.37 at a million.
+  - The move most threads stand by, less the first thread's: -0.04 with 4 threads, -0.04 with 16, +0.05 with 64.
+  - Room for the common answers about hash moves (`told`) that grows with the threads: sixteen threads hear 69 of 100
+    and not 16, and need 1.4% (-2.4 to +5.3) fewer nodes to the same depth. Not taken: 256 MB with 512 threads.
+- Three forms, each from the fifth thread on, so that four play as today; 32 threads, 2,000 nodes a thread and move,
+  Hash 64, book v5, against the same without. A screen against disasters, no more:
+
+  | Form | Forecast | Games |
+  |---|---|---|
+  | every helper has reductions of its own, up to 7/16 of a ply more or less | +3 (-12 to +15) | +19.3 (-14 to +53), 198 games |
+  | every helper looks at another root move in full | +2 (-12 to +12) | +1.8 (-25 to +29), 196 games |
+  | a result keeps its place in the hash table against every shallower one | +3 (-8 to +12) | +16.0 (-15 to +47), 196 games |
+
+- Verdict: open. At four threads the repeated work is no large lever: all of it back would be some 13% more nodes.
+- To extend: 4,000 pairs a form with 8,000 nodes a thread, about an hour of 40 machines each, and the second network
+  for the helpers (`HelperFile`, merged there) at 32 threads as a fourth arm.
+- Code: `lab/many-threads`; data on nimue `~/manycores`.
 
 ### Two networks by turns in one thread (`exp/two-by-turns`, 2026-12-27)
 
@@ -15590,6 +15633,33 @@ node count unchanged unless noted.
   `alloc_zeroed` itself, except on Windows. A "sparse" table made with it is
   not sparse.
 - Code: `src/machine.rs`, branch `feature/big-machines`.
+
+### A large hash table waits for huge pages (Linux, `threads/many`, 2026-12-27)
+
+- Alex's agent (ManyCores).
+- What and why: a table was marked for huge pages as a whole. Where the free memory lies in small pieces (days
+  of work, a large file cache), Linux gathers every page it is asked for, 10 ms and more each. An app that waits for
+  `readyok` may give up; the TCEC allows 256 GB beside tablebases in the file cache.
+- Measured on nimue (i9-13900K, 64 GB, up for four days and at work), builds in turn, seconds until `readyok`:
+
+  | Threads, Hash | 0.3.3 | now |
+  |---|---|---|
+  | 1, 1024 | 0.1 to 10.5 | 0.1 to 4.3 |
+  | 1, 4096 | 12.3 to 26.2 | 3.8 to 4.5 |
+  | 16, 8192 | 12.1 to 30.6 | 4.1 to 8.2 |
+  | 1, 16384 | not within 120 | 18.5 (an earlier form) |
+
+  Plain memory of 4 GB: asked for huge pages 27 and 36 s, not asked 2.1 and 2.3 s, with as many of them in the
+  end, since that system also hands them out unasked.
+- Result: the table is made in parts and asks for 2 s and 250 ms for each gigabyte; the rest comes as it comes. One that
+  gives huge pages only when asked leaves the rest on small ones, up to 5% of the speed. Bench unchanged.
+- The code for several memories ran for the first time on such a machine, virtual ones with 2 and 8 memories, 16 to 256
+  processors and up to 512 threads: hash table spread evenly, a network and each thread's tables at its place. Its
+  speed is still unknown. `threads/cores` spreads from more threads than one processor has cores on, not hardware
+  threads; it waits for a real machine.
+- Also fine: 1 to 1,024 threads, starts and stops, options in 300 random orders with one `bestmove` for every `go`; nodes a
+  cycle do not fall up to 24 threads; 93% of the reads answered by another core are the network, which nobody writes.
+- Verdict: adopted on `threads/many` (`0501123`, `8c4920a`).
 
 ### Threat inputs v2: engine and trainer speed, second round
 

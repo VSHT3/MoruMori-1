@@ -2089,6 +2089,31 @@ impl Worker {
         self.stack[s + 1].cutoffs = cutoffs_below;
     }
 
+    /// What the table says of `mv`, played at `pos` at `ply`: at least which score, and the
+    /// depth that stands behind it, if that is enough for a node of `depth`.
+    fn known(&mut self, pos: &Position, mv: Move, depth: i32, ply: usize) -> Option<(i32, i32)> {
+        let e = self.sh.tt.probe(pos.table_key_after(mv), ply + 1)?;
+        let lack = (depth - 1 - e.depth).max(0);
+        // (Depth 0 is quiescence, which has seen captures alone.)
+        if e.bound & BOUND_UPPER == 0
+            || e.depth == 0
+            || lack > known_lack() * f_v_known_near()
+            || e.score.abs() >= MATE_IN_MAX
+            || !pos.is_pseudo_legal(mv)
+            || !pos.is_legal(mv)
+        {
+            return None;
+        }
+        let score = -e.score - lack * known_price();
+        // The entry holds on any road. On this one the child may be a draw, or have one at hand.
+        let mut next = *pos;
+        next.make(mv);
+        self.keys.push(pos.hash);
+        let drawn = self.is_draw(&next, ply + 1) || score > self.drawn(ply) && self.can_repeat(&next, ply + 1);
+        self.keys.pop();
+        (!drawn).then_some((score, e.depth + 1))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
@@ -2331,6 +2356,23 @@ impl Worker {
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
             }
+        }
+        // The hash move's child may hold the answer already.
+        // (The histories learn nothing here, as at any answer of the table: they were taught
+        // when the child was searched.)
+        if f_v_known() | f_v_known_near() != 0
+            && cut_node
+            && !testing
+            && !must_move
+            && !tt_move.is_none()
+            && depth >= known_depth()
+            && pos.halfmove < 90
+            && beta.abs() < MATE_IN_MAX
+            && let Some((score, known)) = self.known(pos, tt_move, depth, ply)
+            && score >= beta
+        {
+            self.sh.tt.store(pos.table_key(), tt_move, score, raw_eval, known.min(depth), BOUND_LOWER, former_pv, ply);
+            return score;
         }
         // What the opponent would do if we passed.
         let mut threat = Move::NONE;

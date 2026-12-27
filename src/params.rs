@@ -478,6 +478,22 @@ params! {
     // it and is still possible after it, and half a ply more if two replies were
     // needed or it makes that one impossible.
     f_same_reply = 0, 0, 1;
+    // Where a cut is expected and the table has a move, that move's own child is looked up before
+    // the null move, ProbCut and the test against the others: if it stands there as deep as a
+    // full look and gives beta, that is the answer. Nodes to depth 18 x0.87 [0.82, 0.92] on 151
+    // boards of our games; nearly all of it where the hash move would have been tested and
+    // searched deeper once more. (Found by undoing one act at a time in our own wrong moves: the
+    // table often knows already what a node is about to ask. Like idea, for all moves of a node:
+    // enhanced transposition cutoffs, common knowledge since the 1990s.)
+    f_v_known = 0, 0, 1;
+    // The same, and a child up to `known_lack` plies shallower will do, for `known_price`
+    // centipawns a missing ply: x0.80 [0.75, 0.85], at 1,000,000 nodes x0.78. Of 2,000 such
+    // cuts the search without the rule says the same in 99%, and one four plies deeper finds 3%
+    // wrong, most of them children of full depth. (A rival of `f_v_known`, not a partner.)
+    f_v_known_near = 0, 0, 1;
+    known_depth = 3, 2, 64;
+    known_lack = 4, 0, 20;
+    known_price = 20, 0, 1000;
 
     // ----- Rules of our records that were only read in short searches, or hardly -----
     // The margin by which the other moves have to fall short of the hash move stops growing at

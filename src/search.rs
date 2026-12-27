@@ -568,6 +568,9 @@ pub struct Worker {
     /// The time was up at a score above the window.
     over: bool,
     node_limit: u64,
+    judging: bool,
+    /// Inside what a counted rule would spare.
+    within: bool,
     stopped: bool,
     node_time: u64,
     /// Quiescence has already tried a quiet check on the path to this node:
@@ -1326,6 +1329,8 @@ impl Worker {
             bound_will_do: false,
             over: false,
             node_limit: u64::MAX,
+            judging: false,
+            within: false,
             stopped: false,
             node_time: 0,
             check_spent: false,
@@ -1909,6 +1914,29 @@ impl Worker {
         (bar - score, score)
     }
 
+    /// A node once as today, once with the rule in all below it, once four plies deeper as the judge.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn judge(&mut self, name: &str, judge_with: i32, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool, pushed: bool) {
+        let mut run = |on: i32, d: i32| {
+            crate::tally::apart(|| {
+                self.judging = true;
+                let before = self.nodes;
+                self.node_limit = before + 4_000_000;
+                if pushed {
+                    self.keys.pop();
+                }
+                self.stack[ply + SS].spared = 0;
+                crate::params::set(name, on);
+                let score = self.search(pos, alpha, beta, d, ply, cut_node);
+                [if self.stopped { i64::MIN } else { score as i64 }, (self.nodes - before) as i64]
+            })
+        };
+        let (a, b, j) = (run(0, depth), run(1, depth), run(judge_with, depth + 4));
+        println!("J {name} {depth} {beta} {} {} {} {} {}", a[0], a[1], b[0], b[1], j[0]);
+    }
+
     /// Whether the side to move may be in a squeeze, where every move spoils
     /// the position and only passing would hold it. It then has one piece
     /// beside its pawns, no pawn that could mark time, and few moves in all;
@@ -2236,6 +2264,15 @@ impl Worker {
                 && pos.has_non_pawn_material(pos.stm)
                 && beta > -MATE_IN_MAX
             {
+                let borrowed_lead = depth >= 9 && raw_eval < beta && !self.judging;
+                if borrowed_lead {
+                    let n = crate::tally::add(0, 1);
+                    let every = crate::tally::EVERY[0];
+                    if every != 0 && n % every == every / 2 {
+                        self.judge("f_t3_null_raw", 1, pos, alpha, beta, depth, ply, cut_node, false);
+                    }
+                }
+                let (nodes_then, outer) = (self.nodes, borrowed_lead && !std::mem::replace(&mut self.within, self.within || borrowed_lead));
                 let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
                 // With half a pawn to spare a look a ply shallower says the same in all
                 // but 1 to 4 of 10,000 cases. (Like idea: Stockfish.)
@@ -2252,6 +2289,10 @@ impl Worker {
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
                 let owed = self.borrowed;
                 let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
+                if outer {
+                    self.within = false;
+                    crate::tally::add(1, self.nodes - nodes_then);
+                }
                 self.null_floor = floor;
                 self.keys.pop();
                 if self.stopped {
@@ -2487,6 +2528,7 @@ impl Worker {
         let mut owed_last = owed_before;
 
         self.keys.push(pos.hash);
+        let mut differs = false;
         while let Some(mv) = picker.next(pos, self, Some(at)) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
@@ -2565,6 +2607,7 @@ impl Worker {
             }
 
             // ----- Is it worth a search at all? -----
+            let mut other = false;
             if prunable && best_score > -MATE_IN_MAX {
                 // The depth the move would get, in 1/1024 ply.
                 // (`f_s7_loud_out`: the history once more, for this question alone, less its mean.)
@@ -2572,6 +2615,33 @@ impl Worker {
                 let reach = (depth * PLY - own + louder - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
+                if quiet && !self.judging && !pv_node && !testing {
+                    // Would the other voice decide otherwise?
+                    let out = |reach: i32| {
+                        let near = reach <= prune_depth() * PLY;
+                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64 + fut_trend() * slope / 128 + fut_men() * men(pos) / 8;
+                        let mut loss = see_quiet() * (reach / 32) * (reach / 32) / 1024 * risk / 128;
+                        if at.danger.threatened >> mv.from() & 1 != 0 {
+                            loss += see_hung();
+                        }
+                        near && (!in_check && !checks && alpha < MATE_IN_MAX && hope <= alpha
+                            || hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen
+                            || !pos.see_ge(mv, -loss))
+                    };
+                    let louder = (depth * PLY - own + hist * PLY / eff_hist_quiet() + 424 - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
+                    let (today, then) = (out(reach), out(louder));
+                    crate::tally::add(2, 1);
+                    crate::tally::add(3, (then && !today) as u64);
+                    crate::tally::add(4, (today && !then) as u64);
+                    other = then && !today;
+                    if today != then && !std::mem::replace(&mut differs, true) {
+                        let n = crate::tally::add(5, 1);
+                        let every = crate::tally::EVERY[1];
+                        if every != 0 && n % every == every / 2 {
+                            self.judge("f_s7_loud_out", 0, pos, alpha, beta, depth, ply, cut_node, true);
+                        }
+                    }
+                }
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
                         let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
@@ -2663,6 +2733,7 @@ impl Worker {
                 self.stack[s].extended += 1;
             }
             let mut score = 0;
+            let outer = other && !std::mem::replace(&mut self.within, self.within || other);
 
             // ----- How deep is the first look? -----
             let spared = own + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -2791,6 +2862,10 @@ impl Worker {
             }
             // After more than a small subtree what was asked for before it has
             // been pushed out of the near caches again.
+            if outer {
+                self.within = false;
+                crate::tally::add(6, self.nodes - nodes_before);
+            }
             if self.nodes - nodes_before > 64 {
                 picker.top_asked = false;
             }
@@ -3230,6 +3305,7 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
+        println!("T {} {}", self.nodes, crate::tally::T.iter().map(|x| x.swap(0, Relaxed).to_string()).collect::<Vec<_>>().join(" "));
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }

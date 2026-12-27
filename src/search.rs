@@ -2097,11 +2097,11 @@ impl Worker {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
-        let place = (pos.table_key() >> 44) as usize;
+        let spot = (pos.table_key() >> 44) as usize;
         if !testing {
-            self.stack[s].fresh = pv_node || former_pv && self.fresh[place] == pos.table_key();
+            self.stack[s].fresh = pv_node || former_pv && self.fresh[spot] == pos.table_key();
             if self.stack[s].fresh {
-                self.fresh[place] = pos.table_key();
+                self.fresh[spot] = pos.table_key();
             }
         }
         if let Some(e) = entry {
@@ -2963,7 +2963,7 @@ impl Worker {
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
             if self.stack[s].fresh || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.fresh) {
-                self.fresh[place] = pos.table_key();
+                self.fresh[spot] = pos.table_key();
             }
             // A cut rests on the move that made it, anything else on all of them.
             let owed = if best_score >= beta { owed_last } else { owed_before };

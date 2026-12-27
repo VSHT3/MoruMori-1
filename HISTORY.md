@@ -57,9 +57,11 @@ boards now sees who may still castle. 131 numbers of the search were tuned again
 rules are new in it, two more help several threads, and the shortcut that goes wrong
 in zugzwang has a check of our own.
 
-**It reads 22.1 +/- 6.7 Elo above 0.3.2 at 60+0.6.** That is against ourselves. It has not
-met other engines yet, and there less of it will show: 0.3.2 had won 29 against 0.3.1, and
-15 +/- 8 of them against others. The tables under 0.3.2 are still the newest of that kind.
+**It reads 22.1 +/- 6.7 Elo above 0.3.2 at 60+0.6.** That is against ourselves. Against five
+engines from near the top of the CCRL Blitz list it scores 50.5% in 2,520 games, about
+**3762 +/- 8 on the scale of the CCRL Blitz list and 3616 +/- 8 on that of the 40/15 list**.
+By our own measurement that is 10 more than 0.3.2 had on the Blitz scale, and the first
+version of ours above one half against them.
 
 - **Three networks, chosen by men and queens** (the division by queens and the engine for
   it: Damián's side; training and networks: Alexander's side). Up to 21 men one network
@@ -242,10 +244,26 @@ met other engines yet, and there less of it will show: 0.3.2 had won 29 against 
     report, not in a game; what they had played by then is counted.
   - **The parts fitted that whole:** networks +11.8, numbers +4.9, the new check +1.0
     and the hash table -0.2 make +17.5 +/- 12.2.
+- **Against other engines** (`66f965c`, plain build, real clock 60+0.6, Hash 64, one thread,
+  run 52073522607, 2,520 games, read an hour after the release, no time losses on either
+  side; in brackets the ratings on the Blitz and the 40/15 list):
+
+  | Five near the top | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | PlentyChess 8.0.0 (3773, 3617) | 71, 89, 344 | 48.2% | 3761 | 3605 |
+  | Reckless 0.9.0 (3769, 3621) | 67, 96, 341 | 47.1% | 3749 | 3601 |
+  | Viridithas 20.0.0 (3751, 3610) | 85, 68, 351 | 51.7% | 3763 | 3622 |
+  | Obsidian 16.0 (3749, 3605) | 83, 65, 356 | 51.8% | 3761 | 3617 |
+  | Stormphrax 8.0.0 (3747, 3607) | 99, 60, 345 | 53.9% | 3774 | 3634 |
+
+  About **3762 +/- 8** on the Blitz scale and **3616 +/- 8** on the 40/15 scale. These margins
+  are the luck of the games alone; by how far the five disagree they are +/- 11 and +/- 17.
+  Against the same five 0.3.2 had 3752 +/- 11 and 3607 +/- 11, 0.3.1 3737 +/- 11 and 3592
+  +/- 11.
 - Runs marked "fork" are in `damiankovac0-pixel/MoruMori-1` on GitHub, Damián's copy of
   this repository.
-- **Not measured:** this version against other engines, as a whole with more than one
-  thread, in Chess960, and at any clock but 60+0.6.
+- **Not measured:** this version against weaker engines than these five, as a whole with
+  more than one thread, in Chess960, and at any clock but 60+0.6.
 - **Tried and not taken** (each has its record in `EXPERIMENTS.md`):
   - Less time for the first moves and more patience when no move looks good, the best two
     of sixteen clock rules in an earlier test: +0.5 +/- 5.5 (3,040 games at 20+0.2, real

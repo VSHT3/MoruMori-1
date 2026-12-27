@@ -37,19 +37,23 @@ boards learned to see who may still castle, which won another 7, give or take 7 
 games, with a newer training). 131 numbers of the search were tuned again in games against
 itself, and six rules are new in it.
 
-0.3.3 has not played other engines yet. 0.3.2 played 2,744 games against 16 engines from
-the CCRL lists, some of the strongest among them. The answer depends on who sits on the
-other side:
+0.3.3 also played 2,520 games against five engines from near the top of the CCRL Blitz
+list, at the same clock. It won 405, drew 1,737 and lost 378. That is 50.5%: the first
+time that a version of ours got more than half of the points against them. On the scale
+of that list it makes about **3762**, give or take 8:
 
-| Opponents | Games | Won, drawn, lost | On the CCRL Blitz scale |
+| Opponent | Its rating | Won, drawn, lost | Our score |
 |---|---|---|---|
-| Five near the top: PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax | 1,080 | 156, 751, 173 | about **3752** |
-| Eight about as strong as we are, such as Quanticade, Hobbes, Igel and Berserk | 960 | 154, 661, 145 | about **3751** |
-| Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | 314, 349, 41 | about **3799** |
+| PlentyChess 8.0.0 | 3773 | 71, 344, 89 | 48.2% |
+| Reckless 0.9.0 | 3769 | 67, 341, 96 | 47.1% |
+| Viridithas 20.0.0 | 3751 | 85, 351, 68 | 51.7% |
+| Obsidian 16.0 | 3749 | 83, 356, 65 | 51.8% |
+| Stormphrax 8.0.0 | 3747 | 99, 345, 60 | 53.9% |
 
-Each number can be off by 11 to 18 points. These are our own estimates: CCRL has not
-tested these versions yet. On 24 December 2026 its 40/15 list had our version 0.2.7 at
-3527, give or take 35.
+0.3.2 had about 3752 against the same five, give or take 11. The give or take is the luck
+of the games; which engines sit on the other side can move the number by about as much
+again. These are our own estimates: CCRL has not tested these versions yet. On 24
+December 2026 its 40/15 list had our version 0.2.7 at 3527, give or take 35.
 
 Before that, 0.3.2 was about 29 Elo stronger than 0.3.1, give or take 6 (2,000 games).
 [HISTORY.md](HISTORY.md) says what each version changed.

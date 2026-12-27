@@ -436,6 +436,7 @@ struct Stack {
     number: i32,
     /// The node is or was on a principal variation.
     former_pv: bool,
+    fresh: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,
 }
@@ -452,6 +453,7 @@ const EMPTY_STACK: Stack = Stack {
     spared: 0,
     number: 0,
     former_pv: false,
+    fresh: false,
     pawns: 0,
 };
 
@@ -591,6 +593,8 @@ pub struct Worker {
     borrowed: u64,
     /// Depth of the last search of this game (`f_r2_snooze`).
     slept: i32,
+    fresh: Vec<u64>,
+    tally: [[u64; 3]; 30],
     /// The last moves of the game before the root, each with the position it was
     /// played in, the oldest first. Whoever has none leaves it empty.
     pub trail: Vec<(Position, Move)>,
@@ -1356,6 +1360,8 @@ impl Worker {
             check_spent: false,
             borrowed: 0,
             slept: 0,
+            fresh: vec![0; 1 << 20],
+            tally: [[0; 3]; 30],
             trail: Vec::with_capacity(TRAIL),
             last: LastSearch::default(),
         }
@@ -2091,6 +2097,13 @@ impl Worker {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
+        let place = (pos.table_key() >> 44) as usize;
+        if !testing {
+            self.stack[s].fresh = pv_node || former_pv && self.fresh[place] == pos.table_key();
+            if self.stack[s].fresh {
+                self.fresh[place] = pos.table_key();
+            }
+        }
         if let Some(e) = entry {
             // The first thread borrows the last ply from a helper's result, and
             // whatever it finds with it is told to the table a ply less deep: so
@@ -2767,6 +2780,13 @@ impl Worker {
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
+                if !pv_node && !self.stopped && !testing {
+                    let kind = if !former_pv { 0 } else if self.stack[s].fresh { 1 } else { 2 };
+                    let c = &mut self.tally[kind * 10 + cut_node as usize * 5 + (depth as usize / 3).min(4)];
+                    c[0] += 1;
+                    c[1] += (score > alpha) as u64;
+                    c[2] += self.nodes - nodes_before;
+                }
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
@@ -2942,6 +2962,9 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
+            if self.stack[s].fresh || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.fresh) {
+                self.fresh[place] = pos.table_key();
+            }
             // A cut rests on the move that made it, anything else on all of them.
             let owed = if best_score >= beta { owed_last } else { owed_before };
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, self.signed(depth, owed), bound, keep_pv, ply);
@@ -3099,6 +3122,8 @@ impl Worker {
         self.node_time = limits.node_time;
         self.nodes = 0;
         self.stopped = false;
+        self.fresh.fill(0);
+        println!("info string entry {:?}", self.probe(pos, 0).map(|e| (e.mv.to_uci(), e.score, e.depth, e.bound)));
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         // One move of ours and one reply after the root of the last search.
         let goes_on = self.keys.len() >= 2 && self.keys[self.keys.len() - 2] == self.last.root;
@@ -3336,6 +3361,9 @@ impl Worker {
                 }
             }
             before = score;
+        }
+        if main {
+            println!("info string tally {:?}", self.tally);
         }
         self.slept = result.depth;
         self.last = LastSearch {

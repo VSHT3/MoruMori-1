@@ -239,8 +239,8 @@ pub const fn count_asked(heavy: Heavy) -> usize {
     rows
 }
 
-/// For each view and pair of piece codes (attacker << 4 | target, codes as
-/// in `Position::board`): the pair's first feature (bits 0-23), the
+/// For each view and pair of piece codes (attacker | target << 4, as they
+/// stand side by side in a `Delta`): the pair's first feature (bits 0-23), the
 /// attacker's pattern kind (bits 24-26), bit 30 whether the pair is a
 /// feature at all, bit 31 whether it is mutual (same type both ways).
 const PAIRS: [[u32; 256]; 2] = {
@@ -255,7 +255,7 @@ const PAIRS: [[u32; 256]; 2] = {
                 if at != KING && tt != KING && TARGETS[at] >> tt & 1 != 0 {
                     let a = ((attacker / 6) ^ persp) * 5 + at;
                     let v = ((target / 6) ^ persp) * 5 + tt;
-                    t[persp][attacker << 4 | target] =
+                    t[persp][attacker | target << 4] =
                         PAIR_BASE[a][v] | (kind(a) as u32) << 24 | 1 << 30 | ((at == tt) as u32) << 31;
                 }
                 target += 1;
@@ -267,18 +267,31 @@ const PAIRS: [[u32; 256]; 2] = {
     t
 };
 
-/// One change of the threat set, the same for both views: attacker's square
-/// (bits 0-5), target's square (bits 8-13), attacker and target piece codes
-/// (bits 16-23, attacker << 4 | target), and in bit 31 whether the threat
-/// appeared (1) or disappeared (0). The bit positions are those of
-/// Stockfish's `DirtyThreat`.
+/// One change of the threat set, the same for both views. The attacker has the
+/// lower half and the target the upper one, squares outside and piece codes (as
+/// in `Position::board`) inside: attacker's square in bits 0-5, its code in 12-15,
+/// target's code in 16-19, its square in 24-29. Bit 31 says whether the threat
+/// appeared (1) or disappeared (0).
+///
+/// (Stockfish has the idea too, that a move leaves a list of such changes and each
+/// view reads it for itself: its `DirtyThreat`.) The layout is ours. It follows
+/// from who writes and reads the changes here:
+/// - The codes touch, so that plain code and ARM take both as one number, the
+///   index of `PAIRS`, with one shift and one mask.
+/// - The attacker's code ends its half: with AVX2 a shift of 16-bit numbers brings
+///   it down with nothing above it, and no mask is needed. The target's fills a byte
+///   alone and is a shuffle's index where it stands.
+/// - The attacker's square is wanted as a number by itself (`rows`), so it needs no
+///   shift. Each square has a byte of its own, for AVX-512 writes the changes byte by
+///   byte (`rays`).
+/// - Vector code reads the sign of eight changes at once from the top bits.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Delta(pub u32);
 
 impl Delta {
     #[inline(always)]
     fn new(attacker: usize, from: usize, target: usize, to: usize, add: bool) -> Delta {
-        Delta((from | to << 8 | (attacker << 4 | target) << 16) as u32 | (add as u32) << 31)
+        Delta((from | attacker << 12 | target << 16 | to << 24) as u32 | (add as u32) << 31)
     }
     #[cfg_attr(target_feature = "avx2", allow(dead_code))]
     #[inline(always)]
@@ -301,9 +314,9 @@ impl Delta {
 #[inline(always)]
 pub fn index(persp: usize, flip: usize, d: Delta) -> (usize, bool) {
     let raw = d.0 as usize;
-    let pair = unsafe { *PAIRS.get_unchecked(persp).get_unchecked(raw >> 16 & 0xFF) };
+    let pair = unsafe { *PAIRS.get_unchecked(persp).get_unchecked(raw >> 12 & 0xFF) };
     debug_assert!(pair >> 30 & 1 != 0, "not a feature: {d:?}");
-    let (f, s) = ((raw & 63) ^ flip, (raw >> 8 & 63) ^ flip);
+    let (f, s) = ((raw & 63) ^ flip, (raw >> 24 & 63) ^ flip);
     let keep = pair >> 31 == 0 || f < s;
     let k = (pair >> 24 & 7) as usize;
     let before = unsafe { *BEFORE.get_unchecked(k).get_unchecked(f) } as usize;
@@ -394,8 +407,8 @@ mod places {
     #[inline(always)]
     pub fn row(persp: usize, flip: usize, d: Delta) -> (usize, bool) {
         let raw = d.0 as usize;
-        let (attacker, target) = (raw >> 20 & 15, raw >> 16 & 15);
-        let (f, s) = ((raw & 63) ^ flip, (raw >> 8 & 63) ^ flip);
+        let (attacker, target) = (raw >> 12 & 15, raw >> 16 & 15);
+        let (f, s) = ((raw & 63) ^ flip, (raw >> 24 & 63) ^ flip);
         let a = seen(persp, attacker);
         let span = SPAN[a % 5];
         let place = place(s.wrapping_sub(f)) & ((1 << span) - 1);
@@ -463,7 +476,7 @@ mod places {
                 _mm256_permutex2var_epi32(_mm256_loadu_si256(t), i, _mm256_loadu_si256(t.add(1)))
             };
             let t = TABLES.get_unchecked(persp);
-            let flip = _mm256_set1_epi32((flip * 0x0101) as i32);
+            let flip = _mm256_set1_epi32((flip | flip << 24) as i32);
             let square = _mm256_set1_epi32(63);
             let (mut na, mut ns) = (0, 0);
             let mut k = 0;
@@ -471,12 +484,12 @@ mod places {
                 let d = _mm256_loadu_si256(deltas.list.as_ptr().add(k).cast());
                 let live = _bzhi_u32(0xFF, (deltas.n - k) as u32) as u8;
                 // The lookups read only the lowest bits of their indices.
-                let attacker = _mm256_srli_epi32::<20>(d);
+                let attacker = _mm256_srli_epi32::<12>(d);
                 let start = table(&t.start, attacker);
                 let target = table(&t.target, _mm256_srli_epi32::<16>(d));
                 let x = _mm256_xor_si256(d, flip);
                 let f = _mm256_and_si256(x, square);
-                let s = _mm256_and_si256(_mm256_srli_epi32::<8>(x), square);
+                let s = _mm256_and_si256(_mm256_srli_epi32::<24>(x), square);
                 let place = _mm512_castsi512_si256(_mm512_permutex2var_epi8(
                     _mm512_loadu_si512(PLACE_TABLE.0.as_ptr().cast()),
                     _mm512_castsi256_si512(_mm256_sub_epi32(s, f)),
@@ -559,29 +572,30 @@ mod places {
             let places = [load(&PLACES[0]), load(&PLACES[1])];
             // Also 64 more for the target's square, so that its distance from
             // the attacker's is never below zero.
-            let flip = _mm256_set1_epi32((flip * 0x0101 | 64 << 8) as i32);
-            // Shuffles write zeros where the top bit of a byte is set.
-            let above = _mm256_set1_epi32(0x8080_8000u32 as i32);
+            let flip = _mm256_set1_epi32((flip | (flip | 64) << 24) as i32);
+            // Shuffles write zeros where the top bit of a byte is set: around the
+            // attacker's code in the lowest byte, and the target's in the third.
+            let tops = [0x8080_8000u32, 0x8000_8080].map(|t| _mm256_set1_epi32(t as i32));
             let (mut na, mut ns) = (0, 0);
             let mut k = 0;
             while k < deltas.n {
                 let d = _mm256_loadu_si256(deltas.list.as_ptr().add(k).cast());
                 let left = deltas.n - k;
                 let live = if left >= 8 { 0xFF } else { (1u32 << left) - 1 };
-                let attacker = _mm256_or_si256(_mm256_srli_epi32::<20>(d), above);
-                let target = _mm256_and_si256(_mm256_srli_epi32::<16>(d), _mm256_set1_epi32(15));
-                let target = _mm256_or_si256(target, above);
+                let attacker = _mm256_or_si256(_mm256_srli_epi16::<12>(d), tops[0]);
+                let target = _mm256_or_si256(d, tops[1]);
                 let x = _mm256_xor_si256(d, flip);
                 let f = _mm256_and_si256(x, _mm256_set1_epi32(63));
-                // The lower 16 bits: 64 and the distance.
-                let apart = _mm256_sub_epi16(_mm256_srli_epi16::<8>(x), f);
+                // 64 and the distance (without the sign, which stands above).
+                let s = _mm256_and_si256(_mm256_srli_epi32::<24>(x), _mm256_set1_epi32(127));
+                let apart = _mm256_sub_epi32(s, f);
                 let place = _mm256_xor_si256(
                     _mm256_shuffle_epi8(places[0], apart),
                     _mm256_shuffle_epi8(places[1], _mm256_srli_epi16::<2>(apart)),
                 );
                 let place = _mm256_and_si256(place, _mm256_shuffle_epi8(cuts, attacker));
                 let start = _mm256_madd_epi16(_mm256_shuffle_epi8(starts, attacker), _mm256_set1_epi32(UNIT as i32));
-                let row = _mm256_or_si256(_mm256_slli_epi32::<6>(_mm256_shuffle_epi8(seens, target)), f);
+                let row = _mm256_or_si256(_mm256_srli_epi32::<10>(_mm256_shuffle_epi8(seens, target)), f);
                 let row = _mm256_sllv_epi32(row, _mm256_shuffle_epi8(spans, attacker));
                 let row = _mm256_add_epi32(_mm256_add_epi32(row, start), place);
                 // As in the AVX-512 version.
@@ -593,7 +607,8 @@ mod places {
                 // Of two pieces of one type that hit each other, only the
                 // threat from the lower square is a feature: a distance above
                 // zero, 64 and more here.
-                let mutual = _mm256_cmpeq_epi32(_mm256_shuffle_epi8(types, attacker), _mm256_shuffle_epi8(types, target));
+                let hit = _mm256_srli_epi32::<16>(_mm256_shuffle_epi8(types, target));
+                let mutual = _mm256_cmpeq_epi32(_mm256_shuffle_epi8(types, attacker), hit);
                 let upward = _mm256_slli_epi32::<25>(apart);
                 let mask = |x: __m256i| _mm256_movemask_ps(_mm256_castsi256_ps(x)) as u32;
                 let keep = live & !mask(_mm256_andnot_si256(upward, mutual));
@@ -702,7 +717,7 @@ pub fn every(mut f: impl FnMut(Delta)) {
             continue;
         }
         for from in 0..64 {
-            let mut reach = PATTERN[(PAIRS[WHITE][attacker << 4 | target] >> 24 & 7) as usize][from];
+            let mut reach = PATTERN[(PAIRS[WHITE][attacker | target << 4] >> 24 & 7) as usize][from];
             while reach != 0 {
                 f(Delta::new(attacker, from, target, pop_lsb(&mut reach), true));
             }
@@ -782,16 +797,16 @@ impl Board<'_> {
 
         let reach = pawn_attacks(piece / 6, sq) & m.reach[0] | knight & m.reach[1] | b & m.reach[2] | r & m.reach[3];
         let targets = p[KNIGHT] | p[ROOK] | (p[PAWN] | p[BISHOP]) & m.minor | p[QUEEN] & m.queen;
-        let own = sign | (piece << 20 | sq) as u32;
-        let n = extend(list, n, reach & targets & occ, |to| own | (prev.board[to] as u32) << 16 | (to as u32) << 8);
+        let own = sign | (piece << 12 | sq) as u32;
+        let n = extend(list, n, reach & targets & occ, |to| own | (prev.board[to] as u32) << 16 | (to as u32) << 24);
 
         let pawns = pawn_attacks(BLACK, sq) & prev.colors[WHITE] | pawn_attacks(WHITE, sq) & prev.colors[BLACK];
         let from = knight & p[KNIGHT]
             | (r | b) & p[QUEEN]
             | (b & p[BISHOP] | r & p[ROOK]) & m.by_slider
             | pawns & p[PAWN] & m.by_pawn;
-        let on = sign | (piece << 16 | sq << 8) as u32;
-        extend(list, n, from & occ, |from| on | (prev.board[from] as u32) << 20 | from as u32)
+        let on = sign | (piece << 16 | sq << 24) as u32;
+        extend(list, n, from & occ, |from| on | (prev.board[from] as u32) << 12 | from as u32)
     }
 
     /// Put `piece` on `sq` (`add`), or take it off. Not inlined: `record`
@@ -995,21 +1010,23 @@ mod rays {
         t
     };
 
-    /// Where the bytes of up to 16 changes come from: in each group of four,
-    /// one from the first register and byte 2 from the second (`LEFT`: byte
-    /// 0, the attacker's square; `RIGHT`: byte 1, the target's).
-    const fn places(first: usize) -> Bytes {
+    /// Where the bytes of up to 16 changes come from: in each group of four a
+    /// square from the first register and a piece's code from the second (`LEFT`:
+    /// bytes 0 and 1, the attacker; `RIGHT`: bytes 3 and 2, the target).
+    const fn places(square: usize, code: usize) -> Bytes {
         let mut t = Bytes([0; 64]);
         let mut k = 0;
         while k < 16 {
-            t.0[4 * k + first] = k as u8;
-            t.0[4 * k + 2] = 64 + k as u8;
+            t.0[4 * k + square] = k as u8;
+            t.0[4 * k + code] = 64 + k as u8;
             k += 1;
         }
         t
     }
-    static LEFT: Bytes = places(0);
-    static RIGHT: Bytes = places(1);
+    static LEFT: Bytes = places(0, 1);
+    static RIGHT: Bytes = places(3, 2);
+    const LEFT_BYTES: u64 = 0x3333_3333_3333_3333;
+    const RIGHT_BYTES: u64 = !LEFT_BYTES;
 
     #[inline(always)]
     unsafe fn load(b: &Bytes) -> __m512i {
@@ -1072,16 +1089,16 @@ mod rays {
                 let sign = (add as u32) << 31;
                 let own = _mm512_mask_test_epi8_mask(self.seen, self.kinds, load(hit));
                 let (squares, codes) = self.pick(own, self.squares);
-                let changes = _mm512_maskz_permutex2var_epi8(0x6666_6666_6666_6666, squares, load(&RIGHT), codes);
-                let same = _mm512_set1_epi32((sign | (piece << 20 | self.sq) as u32) as i32);
+                let changes = _mm512_maskz_permutex2var_epi8(RIGHT_BYTES, squares, load(&RIGHT), codes);
+                let same = _mm512_set1_epi32((sign | (piece << 12 | self.sq) as u32) as i32);
                 _mm512_storeu_si512(list.add(n).cast(), _mm512_or_si512(changes, same));
                 let n = n + own.count_ones() as usize;
 
                 let on = _mm512_mask_test_epi8_mask(self.seen, self.kinds, load(hit_by));
                 let (squares, codes) = self.pick(on, self.squares);
                 let codes = _mm512_slli_epi16::<4>(codes);
-                let changes = _mm512_maskz_permutex2var_epi8(0x5555_5555_5555_5555, squares, load(&LEFT), codes);
-                let same = _mm512_set1_epi32((sign | (piece << 16 | self.sq << 8) as u32) as i32);
+                let changes = _mm512_maskz_permutex2var_epi8(LEFT_BYTES, squares, load(&LEFT), codes);
+                let same = _mm512_set1_epi32((sign | (piece << 16 | self.sq << 24) as u32) as i32);
                 _mm512_storeu_si512(list.add(n).cast(), _mm512_or_si512(changes, same));
                 debug_assert!(n + on.count_ones() as usize <= MAX_DELTAS);
                 n + on.count_ones() as usize
@@ -1103,9 +1120,9 @@ mod rays {
                 let to = self.first.rotate_left(32) & lanes(from);
                 let opposite = _mm512_shuffle_i64x2::<0b01_00_11_10>(self.squares, self.squares);
                 let (squares, codes) = self.pick(from, self.squares);
-                let left = _mm512_maskz_permutex2var_epi8(0x5555_5555_5555_5555, squares, load(&LEFT), _mm512_slli_epi16::<4>(codes));
+                let left = _mm512_maskz_permutex2var_epi8(LEFT_BYTES, squares, load(&LEFT), _mm512_slli_epi16::<4>(codes));
                 let (squares, codes) = self.pick(to, opposite);
-                let right = _mm512_maskz_permutex2var_epi8(0x6666_6666_6666_6666, squares, load(&RIGHT), codes);
+                let right = _mm512_maskz_permutex2var_epi8(RIGHT_BYTES, squares, load(&RIGHT), codes);
                 let sign = _mm512_set1_epi32((!add as i32) << 31);
                 _mm512_storeu_si512(list.add(n).cast(), _mm512_ternarylogic_epi32::<0xFE>(left, right, sign));
                 n + from.count_ones() as usize

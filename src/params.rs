@@ -472,6 +472,15 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+
+    // ----- Candidates of 28 December, off -----
+    // What a quiet move loses of the evaluation is measured against so many centipawns
+    // and not against nothing: that is what quiets lose on average (110 in bench).
+    f_swing_level = 0, 0, 300;
+    // Or against what the node's other quiets have lost so far.
+    f_swing_kin = 0, 0, 1;
+    // Taken off the sum of the histories, so that as many quiets are left out as before.
+    f_hist_level = 0, -20000, 20000;
 }
 
 #[cfg(feature = "tune")]

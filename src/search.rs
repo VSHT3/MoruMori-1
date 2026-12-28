@@ -425,6 +425,8 @@ struct Stack {
     former_pv: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,
+    /// How many swings of the evaluation the quiets of this node have shown, and their sum.
+    swings: (i32, i32),
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -440,6 +442,7 @@ const EMPTY_STACK: Stack = Stack {
     number: 0,
     former_pv: false,
     pawns: 0,
+    swings: (0, 0),
 };
 
 pub struct SearchResult {
@@ -1106,6 +1109,7 @@ impl Picker {
             let piece = pos.piece_on(from);
             let pt = type_of(piece);
             let mut s = w.quiet_history(pos, m, at)
+                + f_hist_level()
                 + at.danger.stake(pt, from, to) * order_threat() / 32;
             s += order_check() * at.danger.gives_check(pt, to) as i32;
             s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
@@ -1492,6 +1496,7 @@ impl Worker {
             + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
             + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four())
             / 128
+            - f_hist_level()
     }
 
     /// Continuation histories remember longer than the from-to table: they
@@ -2271,7 +2276,14 @@ impl Worker {
             // was probably a good one, whatever the search later says.
             // (Like idea: Stockfish, Obsidian, Clover, Viridithas, Triumviratus.)
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
-                let bonus = (-hist_swing() * swing).clamp(-swing_most(), swing_most());
+                let lost = if f_swing_kin() != 0 {
+                    let (n, sum) = previous.swings;
+                    self.stack[s - 1].swings = (n + 1, sum + swing.clamp(-300, 300));
+                    if n > 0 { swing - sum / n } else { 0 }
+                } else {
+                    swing - f_swing_level()
+                };
+                let bonus = (-hist_swing() * lost).clamp(-swing_most(), swing_most());
                 hint(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
@@ -2547,6 +2559,7 @@ impl Worker {
         let Some(at) = &at else { unreachable!() };
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
+        self.stack[s].swings = (0, 0);
         let mut picker = Picker::new(tt_move, false);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
@@ -4427,9 +4440,9 @@ mod slow_tests {
             w.learn_quiet(&pos, mv, &at, 1000);
             let of = |side: usize| w.hist.main[main_index(side, at.danger.by_any, mv)];
             assert!(of(pos.stm) > 0 && of(pos.stm ^ 1) == 0, "{fen}");
-            assert!(w.quiet_history(&pos, mv, &at) > 0, "{fen}");
+            assert!(w.quiet_history(&pos, mv, &at) + f_hist_level() > 0, "{fen}");
             w.clear();
-            assert_eq!(w.quiet_history(&pos, mv, &at), 0, "{fen}");
+            assert_eq!(w.quiet_history(&pos, mv, &at) + f_hist_level(), 0, "{fen}");
         }
         deep(move || {
             w.iterate(&Position::startpos(), &Limits { depth: Some(8), silent: true, ..Limits::default() });

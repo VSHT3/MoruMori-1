@@ -1394,7 +1394,8 @@ marked *uncertain*.
 - Code: `riders/thrift` (`3273f92`, `191396f`).
 - To extend: when does the engine not get its large pages? On the same machine it got few of them at one time and all of
   them an hour later. The state of the memory may be the cause, or our own limit of two seconds for clearing the hash
-  table. Being measured; until then nothing is claimed for `MADV_COLLAPSE`.
+  table. (Measured since: it is the memory in small pieces, and neither `MADV_COLLAPSE` nor more patience brings
+  them: "Huge pages on Linux when the memory is in small pieces: asking once more".)
 
 ### Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26)
 

@@ -5,6 +5,7 @@
       [--tc 10+0.1] [--steps 3] [--r-end 0.04] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
       [--flip 0.75 [--switches "--on f_a"]]   (a factorial of the switches instead: scripts/factorial.py)
       [--book MoruMori-v4]                    (a file of books/ on the default branch, without .epd)
+      [--switches=--real-clock]               (a tune on the wall clock, one game a core: each side pays for its own dearer nodes)
       [--dry-run]                             (check the order and print it, send nothing)
   scripts/gha_spsa.py combine RUN_ID [--write]
 
@@ -62,7 +63,9 @@ def dispatch(a):
     fields = {"name": a.name, "ref": a.ref if a.dry_run else pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     if a.flip:
-        fields |= {"flip": a.flip, "switches": a.switches}
+        fields["flip"] = a.flip
+    if a.flip or a.switches:
+        fields["switches"] = a.switches
     if a.book != BOOK:
         fields["book"] = a.book
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
@@ -132,7 +135,7 @@ def combine(a):
     w, l, d = (sum(c[k] for c in chains) for k in ("wins", "losses", "draws"))
     s = chains[0]["settings"]
     print(f"{n} chains, {sum(games)} games ({min(games)}-{max(games)} per chain, of {s['games']} scheduled), "
-          f"+{w} -{l} ={d}; {s['tc']} node clock, r_end {s['r_end']}, Hash {s['hash']}, book {book}")
+          f"+{w} -{l} ={d}; {s['tc']} {'node' if 'NodeTime' in s['fixed'] else 'real'} clock, r_end {s['r_end']}, Hash {s['hash']}, book {book}")
     short = [g for g in games if 2 * g < sorted(games)[n // 2]]
     if short:
         print(f"WARNING: {len(short)} chains broke off early, after {', '.join(map(str, sorted(short)))} games, and count as much as the others")
@@ -181,7 +184,7 @@ def main():
     d.add_argument("--exclude", default="tm_soft tm_share tm_travel")
     d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance; or lean: scripts/leanings.py, --tc nodes:share,...")
     d.add_argument("--lane", help="branch whose workflow and books to run (default: the default branch)")
-    d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"')
+    d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"; for a tune only =--real-clock')
     d.add_argument("--dry-run", action="store_true", help="check the order and print it, send nothing")
     d.add_argument("--book", default=BOOK, help="a file of books/ on the default branch, without .epd")
     c = sub.add_parser("combine")

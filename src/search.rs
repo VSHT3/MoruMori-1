@@ -2532,6 +2532,9 @@ impl Worker {
             }
         }
 
+        // The depth is settled: what late quiets are spared at it.
+        prefetch(&SPARE[1][depth.min(63) as usize]);
+
         // ----- The facts of the node, as effort spared to each of its moves -----
         let mut node = 0;
         node += eff_cut() * cut_node as i32;

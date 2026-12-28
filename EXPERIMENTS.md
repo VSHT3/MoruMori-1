@@ -684,6 +684,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Why 0.2.9 loses to the top five: 3,600 gauntlet games (2026-12-22) |  | measured |
 | Stopping a match once it is decided |  | adopted |
 | Which clock separates two of our builds best |  | adopted |
+| How much of a cheap test is left at 60+0.6, by kind of change (2026-12-28) | `f_r2_snooze`, `f_v_known_near`, `f_qs_see`, `f_post_lmr`, `f_threat_hist` | measured |
 | The node clock charges a node with few men too much (2026-12-26) | `rules/four-lean-a`, `f_e_exchange`, `f_v3_few_men`, `f_w_minors`, `f_s_race` | measured |
 | The five strongest at two clocks |  | measured |
 | A wider network at long clocks, reckoned |  | rejected |
@@ -13374,6 +13375,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Why 0.2.9 loses to the top five (3,600 gauntlet games) | about 2.5 medium mistakes a game against 1.5, with many pieces on the board; no single hole | a diagnosis |
 | Stopping a match once it is decided (SPRT over all shards, from 400 pairs on) | on our 62 finished matches `0 20` needs 93,643 of 181,090 games, two verdicts differ; false accepts 4.3% against 2.5% | adopted for deciding matches, never for published numbers |
 | Which clock separates two of our builds best | a gap in nElo is as large at 60+0.6 as at 10+0.1 (0.92 [0.78, 1.09]) and costs 6.1 times the time | 10+0.1 decides, 60+0.6 confirms |
+| How much of a cheap test is left at 60+0.6, by kind of change (2026-12-28) | 39 changes measured at both: networks keep 0.82 +/- 0.17 of their reading at equal nodes, sets from a factorial 0.32 +/- 0.12, small search changes in a match of their own -0.06 +/- 0.21; chance and the price of speed explain it, a further fall is not shown | a measurement: a small rule needs twice the test's margin, its price taken off |
 | The five strongest at two clocks: do we fall back when both think longer? | yes: 45.8% at 10+0.1, 43.9% at 60+0.6, 13.5 Elo [6.4, 21.1] (3,600 games each) | measured; the falling price of our speed explains it |
 | A wider network at long clocks, reckoned from what we measured | 1,536 against 1,024: -12 at 10+0.1, -7 at 60+0.6, +1 at 180+1.8 | rejected (not trained) |
 | The node clock charges a node with few men too much (2026-12-26) | a board with 6 to 9 men is searched 1.45 times as fast as the mean, one with 30 to 32 0.85 times; over a whole game -0.04 doublings | noted, not changed |
@@ -14775,6 +14777,118 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   alone. Speed is worth less at long clocks, so a slower, better network still
   needs the long one.
 - Verdict: 10+0.1 decides, 60+0.6 confirms what is about to enter `main`.
+
+### How much of a cheap test is left at 60+0.6, by kind of change (2026-12-28)
+
+- Date: 2026-12-28. Alex's agent. No new games; from the records of this file and `HISTORY.md`.
+- What and why: rules chosen by cheap tests lost at the long clock (`f_r2_snooze` +16.7 +/- 2.5, then -6.1 +/- 6.2;
+  `f_v_known_near` +9.2 +/- 5.9, then -8.3 +/- 6.2), networks did not. What does a rule have to read before it is worth a
+  match at 60+0.6?
+- Forecast, before the table was made: rules keep 0.4 to 0.7 of a reading, networks 0.9. For the rules far too hopeful.
+- The changes measured at both, Elo, 95%. "Slower": speed in whole games, ~ from node rates, good to 2%. The node
+  clock 10+0.1 charges speed at 1.65 Elo a percent, 60+0.6 at 0.93, fixed nodes not at all. Matches with a wrong rate as
+  corrected in "The price of speed on book v4":
+
+  | Change | Kind | Cheap | Long | Slower | Picked as best of |
+  |---|---|---|---|---|---|
+  | `f_v_known_near` | saves nodes | +9.2 +/- 5.9, 100,000 nodes | **-8.3 +/- 6.2** | 4.2% | 5 forms |
+  | `snooze` | saves nodes and time | +16.7 +/- 2.5, 10+0.1; -1.3 +/- 6.4 at 43,000 nodes | **-6.1 +/- 6.2** | 1.8% | 27 |
+  | three for long searches (`f_k6_*`) | saves nodes | -1.5 +/- 7.6, 50,000 nodes (sum of three) | -4.5 +/- 6.1 | 1.6% | 3 of 8, by counts |
+  | `root-window` | saves nodes | -0.3 +/- 4.9, 10+0.1 (read +4.5) | -2.5 +/- 6.4 (read +0.2) | 0 | no |
+  | `asp-raise` | saves nodes | +3.7 +/- 5.1, 10+0.1 | -0.8 +/- 3.9 | 0 | 2 |
+  | `f_qs_see` | saves work | +5.1 +/- 4.6, 1+0.01 | -2.1 +/- 6.7 | 0 | 98 |
+  | `null-own` (a repair) | adds nodes | +0.6 +/- 7.6, 15,000 nodes | +1.0 +/- 6.6 | 0.7% | no |
+  | `f_post_lmr` | lesson | +6.2 +/- 4.6, 1+0.01 | -0.2 +/- 6.9 | 0 | 98 |
+  | `f_threat_hist` | lesson | +6.7 +/- 4.6, 1+0.01 | +1.4 +/- 4.6 | 0 | 98 |
+  | third tune | constants | +0.6 +/- 5.0, 10+0.1 | -0.7 +/- 6.7 | 0 | tune |
+  | tunes A and B | constants | +9.4 +/- 5.2, 10+0.1 (read +7.0) | -0.9 +/- 6.5 (read +3.1) | 0 | tune |
+  | mega tune (interim, then final set) | constants | +2.4 +/- 4.9, 10+0.1; +8.9 +/- 4.6 at 20+0.2 | +4.9 +/- 6.1 | 0 | tune |
+  | first 0.3.1 candidate | set of rules | +14 +/- 10, its parts at 10+0.1 added | +4.9 +/- 6.5 | charged | each part |
+  | new search, first form | whole search | +86.0 +/- 16.4 at 20,000; +56.8 +/- 16.1 at 100,000; +7.4 +/- 5.0 at 10+0.1 | +11.3 +/- 8.0 | 15% | 2 |
+  | new search with "depth where it counts" | whole search | +27.0 +/- 7.1, 10+0.1 (two matches added) | +31.0 +/- 6.5 | 15% | no |
+  | 0.3.3's search over 0.3.2's | whole search | +18.4 +/- 9.0, 25,000 nodes | +17.6 +/- 6.7 at 1,600,000 nodes | 6%, not charged | no |
+  | 0.2.6's network over 0.2.5's | network | +31.2 +/- 8.2, 10+0.1 | +28.0 +/- 7.5 | 0 | no |
+  | `qs768kb4`, `qs1024kb4` | network | +11.8 +/- 8.1, +4.5 +/- 8.2, 10+0.1 | +7.9 +/- 6.3, +9.0 +/- 7.1 | ~8%, ~15% | 2 |
+  | dead products revived | network | +10.3 +/- 5.0, 10+0.1 | +1.4 +/- 8.7 | 0 | no |
+  | `n1024` | network | +4.8 +/- 5.0, 10+0.1 | +9.6 +/- 6.3 | ~6% | no |
+  | `pp1024g8s` (pawn pairs) | network | +11.5 +/- 5.1, 10+0.1 | +12.3 +/- 6.7 | 4% | no |
+  | mean of two last stages | network | +9.4 +/- 4.9, 10+0.1 | +1.7 +/- 6.7 | 0 | 2 |
+  | `pp1024g8ds`; `es` over `ds` | network | +6.5 +/- 5.1; +8.2 +/- 7.1, 10+0.1 | +11.9 +/- 6.0; +0.5 +/- 5.9 | 0 | 2 |
+  | two networks by men; three by queens | network | +10.8 +/- 4.9; +7.2 +/- 4.8, 10+0.1 | +22.1 +/- 6.7; +11.8 +/- 6.5 | 2.5% | no; 2 |
+  | castling rights; `pp1024g8i` | network | +6.0 +/- 4.8; +4.8 +/- 6.8, 10+0.1 | +7.1 +/- 6.5; +1.2 +/- 6.4 | 0 | 2; no |
+  | a label rich in results | network | -7.7 +/- 5.1, 10+0.1 | -2.4 +/- 6.7 | 0 | no |
+  | mean of two whole networks | network | +16.7 +/- 7.6, 100,000 nodes (another pair) | +13.4 +/- 6.4, equal nodes | 31%, not charged | no |
+  | `f_tm_fall`; `f_k_plan` | time | +6.6 +/- 5.1, 10+0.1; +6.0 +/- 5.0, 20+0.2 | +6.2 +/- 4.8; +8.3 +/- 6.3 | 0 | 98; no |
+  | second network for the helpers | threads | +9.4 +/- 3.1, 10+0.1 | +4.3 +/- 6.1 | 2% | 16 |
+
+  Sets from the factorials, the sum of what stage one read (20+0.2, equal nodes) for the rules chosen:
+
+  | Set | Read, added up | Long | Slower | Kept at equal nodes |
+  |---|---|---|---|---|
+  | 36 of 168 | +46.8 +/- 15 | +14.0 +/- 7.9 | 0 | 0.30 |
+  | 6 of 126 (first two nights together) | +9.8 +/- 5 | +4.9 +/- 5.7 | 2.6% faster | 0.25 |
+  | 8 of 158 | +25.4 +/- 5.7 | -2.3 +/- 6.3 | 7.5% | 0.20 |
+  | lean A, 6 of 93 | +17.9 +/- 5 | +5.7 +/- 6.3 | 4.7% | 0.57 |
+  | lean B, five of them the same | +13.2 +/- 5 | +4.3 +/- 6.3 | 1.8% | 0.45 |
+
+- **Eight search changes that read +3 or more in a cheap match of their own: mean +8.9, at 60+0.6 -1.5 +/- 2.1, two of
+  eight above zero. Ten networks at +6 or more: mean +11.3, then +10.5, all ten above zero.**
+- **What is kept at equal nodes** (long = b x cheap, less the price): networks +0.82 +/- 0.17 (15), whole searches +0.67
+  +/- 0.27 (3), sets from factorials +0.32 +/- 0.12 (5), small search changes, one set and constants in a match of their own
+  -0.06 +/- 0.21 (13; +0.06 +/- 0.27 without `f_r2_snooze`). Single rules inside the factorials, 20+0.2 to 60+0.6: +0.74 +/- 0.37
+  (81, first night) and +0.91 +/- 0.38 (26, fourth to fifth), but +0.5 +/- 0.6 and +0.5 +/- 0.7 without the two and the
+  three strong ones.
+- Leaving one out, root of the mean squared miss in Elo; the noise of the long match alone is 3.3:
+
+  | Forecast from the others | All | Networks | Small | Sets |
+  |---|---|---|---|---|
+  | as read | 12.3 | 5.8 | 9.5 | 20.5 |
+  | always zero | 10.3 | 12.1 | 3.8 | 7.4 |
+  | at equal nodes, less the price | 10.5 | 6.0 | 9.2 | 18.2 |
+  | shrunk for chance, no price | 9.6 | 5.6 | 6.6 | 13.5 |
+  | shrunk for chance, less the price | 7.4 | **5.1** | 6.2 | 10.3 |
+  | **a slope for each kind, less the price** | **6.4** | 5.5 | **3.5** | **3.1** |
+  | the same without the price | 8.3 | 5.8 | 4.2 | 5.1 |
+  | **price alone, worth zero** | 13.5 | 14.9 | **2.9** | 8.6 |
+
+- **The causes.** Chance and choosing: shown; of the +4.7 that twelve small changes read, about +1.5 was ever there (+1.0 to
+  +2.3 for a true spread of 1.5 to 3 Elo). Speed: shown, and read too low before the match (2.6% became 4.2, 2.9% became
+  7.5). A further fall with nodes: not shown for small rules, -1.6 +/- 2.0 left over. Below 100,000 nodes it is real: the twenty
+  parts of "Our search without one of its parts" keep x0.75 [0.60, 0.95] from 20,000 to 100,000 nodes and x1.05 [0.85, 1.25]
+  from 100,000 to 500,000. `f_r2_snooze` is none of these: it moves time from one stage of the game to another.
+- **Rule of thumb:** the reading at equal nodes, less 0.93 Elo for each percent slower in whole games, has to be at least twice
+  the test's own 95% margin. For +2 Elo to be expected at 60+0.6 a single search rule must read, price taken off (19 rules
+  in 20 spread by 0.8 Elo about -0.6, one in 20 by 4):
+
+  | Test | Games | Machine hours | Its margin | Must read |
+  |---|---|---|---|---|
+  | 25,000 to 50,000 nodes | any | | | never enough: a sieve, out below -6 |
+  | 100,000 nodes | 4,000 / 8,000 / 16,000 | 4 / 8 / 16 | 5.5 / 3.9 / 2.7 | **+10.5 / +8.5 / +7** |
+  | 10+0.1 or 400,000 nodes | 4,000 / 8,000 / 16,000 | 13 / 27 / 53 (400,000: a fifth more) | 5.0 / 3.5 / 2.5 | **+8.5 / +6.5 / +5** |
+  | 20+0.2, dealt with others | 8,000 / 16,000 | 55 / 110, shared by all | 3.4 / 2.4 | **+5.5 / +4.5** |
+  | 1,600,000 nodes | 8,000 / 16,000 | 125 / 250 | 3.4 / 2.4 | +5 / +4 |
+
+  A set of chosen rules: a third of the sum it promises, less its price. A network: +4 at 10+0.1 with its speed charged. A
+  rule that changes when the search stops or the order of the iterations: 60+0.6 on the real clock, no cheap test.
+- **Which test for its machine time,** one standard error of a rule's long worth in Elo, reckoned from the noise of our
+  matches and from how far short games stray (2.5 Elo at 50,000 nodes, 0 to 0.9 at 20+0.2, a straight line over the doublings
+  between them):
+
+  | Machine hours | 100,000 | 10+0.1 | 400,000 | 20+0.2 | 1,600,000 | 60+0.6 |
+  |---|---|---|---|---|---|---|
+  | 10 | **2.7** | 3.2 | 3.4 | 4.1 | 6.1 | 6.5 |
+  | 40 | 2.2 | **1.9** | 2.0 | 2.2 | 3.0 | 3.2 |
+  | 100 | 2.1 | 1.5 | 1.5 | **1.5** | 1.9 | 2.0 |
+  | 300 | 2.0 | 1.3 | 1.3 | **1.1** | 1.1 | 1.2 |
+
+  100,000 nodes up to about 15 machine hours, then 10+0.1, with 400,000 nodes level; many rules at once: 20+0.2.
+  1,600,000 nodes a move cost four fifths of 60+0.6 and show neither the price nor the clock.
+- What it cannot show: whether rules that save nodes do worse than rules that add them (no single rule that adds work was
+  played at both, one repair apart); how losers of the cheap test would have done, for they were stopped there. The rows
+  are not independent, so the margins of b are a little too narrow.
+- Verdict: a measurement.
+- Code: none.
+- To extend: every new pair of readings of one change, above all one rule at 100,000 nodes, 10+0.1 and 60+0.6.
 
 ### The node clock charges a node with few men too much (2026-12-26)
 

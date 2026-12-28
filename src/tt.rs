@@ -494,7 +494,27 @@ impl TT {
         prefetch(self.bucket(hash));
     }
 
+    /// Which slots hold `hash`, a bit each.
+    #[inline(always)]
+    fn holds(bucket: &Bucket, hash: u64) -> u32 {
+        let mut mask = 0;
+        for (i, e) in bucket.0.iter().enumerate() {
+            mask |= ((e[0].load(Relaxed) ^ e[1].load(Relaxed) == hash) as u32) << i;
+        }
+        mask
+    }
+
     pub fn probe(&self, hash: u64, ply: usize) -> Option<TTEntry> {
+        if crate::lab::ask() == 4 {
+            let bucket = self.bucket(hash);
+            let mask = TT::holds(bucket, hash);
+            if mask == 0 {
+                return None;
+            }
+            let mut entry = unpack(bucket.0[mask.trailing_zeros() as usize & 3][1].load(Relaxed));
+            entry.score = score_from_tt(entry.score, ply);
+            return Some(entry);
+        }
         if crate::lab::ask() >= 1 {
             let mut found = 0;
             for e in self.bucket(hash).0.iter().rev() {
@@ -577,6 +597,51 @@ impl TT {
             }
             let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);
             let slot = &bucket.0[at & 3];
+            slot[0].store(hash ^ data, Relaxed);
+            slot[1].store(data, Relaxed);
+            return;
+        }
+        if crate::lab::ask() >= 3 {
+            let mask = TT::holds(bucket, hash);
+            let slot = if mask != 0 {
+                let e = &bucket.0[mask.trailing_zeros() as usize & 3];
+                let data = e[1].load(Relaxed);
+                if bound == BOUND_NONE {
+                    return;
+                }
+                let old = unpack(data);
+                let old_age = (data >> 59) as u8;
+                if mv.is_none() {
+                    mv = old.mv;
+                }
+                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth {
+                    if mv != old.mv {
+                        let patched = (data & !0xFFFF) | mv.0 as u64;
+                        e[0].store(hash ^ patched, Relaxed);
+                        e[1].store(patched, Relaxed);
+                    }
+                    return;
+                }
+                e
+            } else {
+                let mut slot = &bucket.0[0];
+                let mut worst = i32::MAX;
+                for e in &bucket.0 {
+                    let data = e[1].load(Relaxed);
+                    if data == 0 {
+                        slot = e;
+                        break;
+                    }
+                    let old_age = (data >> 59) as u8;
+                    let quality = (data >> 48 & 127) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32;
+                    if quality < worst {
+                        worst = quality;
+                        slot = e;
+                    }
+                }
+                slot
+            };
+            let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);
             slot[0].store(hash ^ data, Relaxed);
             slot[1].store(data, Relaxed);
             return;

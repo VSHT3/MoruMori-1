@@ -1771,7 +1771,9 @@ impl Worker {
     fn play(&mut self, pos: &Position, next: &mut Position, mv: Move, ply: usize) {
         next.make(mv);
         self.sh.tt.prefetch(next.table_key());
-        self.nnue.push(ply + 1, pos, mv);
+        // SAFETY: `pos` is lent for the whole node, and what lies below it is
+        // evaluated nowhere else.
+        unsafe { self.nnue.push(ply + 1, pos, mv) };
         self.stack[ply + SS].mv = mv;
         self.stack[ply + SS].cont = cont_row(pos, mv);
         self.prefetch_corr(next, ply + 1);

@@ -588,6 +588,7 @@ fn network_updates_are_exact() {
     let mut checked = 0;
     for game in 0..300 {
         let mut pos = Position::from_fen(crate::PERFT_SUITE[game % crate::PERFT_SUITE.len()].0).unwrap();
+        let mut line = vec![pos; 101];
         acc.reset(&net, &pos);
         for ply in 1..=100 {
             let legal = pos.legal_moves();
@@ -602,7 +603,8 @@ fn network_updates_are_exact() {
             } else {
                 legal.get(rng.next() as usize % legal.len)
             };
-            acc.push(ply, &pos, mv);
+            line[ply] = pos;
+            unsafe { acc.push(ply, &line[ply], mv) };
             pos.make(mv);
             // Evaluating only sometimes leaves chains of pending updates.
             if rng.next() % 3 == 0 {

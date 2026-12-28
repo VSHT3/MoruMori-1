@@ -1298,8 +1298,12 @@ impl Accumulators {
 
     /// Record how `mv`, played in `prev`, changes the features. `ply` is the
     /// ply of the position after the move.
+    ///
+    /// # Safety
+    /// `prev` is not copied: it must stay where it is, as it is, for as long as
+    /// `ply` or a later one is evaluated.
     #[inline]
-    pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
+    pub unsafe fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
         let e = &mut self.memory.stack[ply];
         e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];
@@ -1331,7 +1335,10 @@ impl Accumulators {
             e.refresh[us] = view(&self.maps, us, from) != view(&self.maps, us, to);
         }
         #[cfg(threats)]
-        self.push_threats(ply, prev, mv);
+        // SAFETY: the caller's promise.
+        unsafe {
+            self.push_threats(ply, prev, mv)
+        }
     }
 
     /// A null move changes no features.
@@ -1814,6 +1821,7 @@ mod lean_tests {
             for game in 0..300 {
                 let starts = crate::threats::tests::STARTS;
                 let mut pos = Position::from_fen(starts[game % starts.len()]).unwrap();
+                let mut line = vec![pos; 112];
                 (0..2).for_each(|i| accs[i].reset(&nets[i], &pos));
                 for ply in 1..=110 {
                     let legal = pos.legal_moves();
@@ -1821,7 +1829,8 @@ mod lean_tests {
                         break;
                     }
                     let mv = legal.get(next(legal.len));
-                    (0..2).for_each(|i| accs[i].push(ply, &pos, mv));
+                    line[ply] = pos;
+                    (0..2).for_each(|i| unsafe { accs[i].push(ply, &line[ply], mv) });
                     pos.make(mv);
                     if next(3) == 0 {
                         let [a, b] = [0, 1].map(|i| accs[i].evaluate(&nets[i], &pos, ply));

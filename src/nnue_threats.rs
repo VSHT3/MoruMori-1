@@ -3,8 +3,8 @@
 //! `docs/threats-v2.md`.
 //!
 //! What changes against the plain build:
-//! - `push` also keeps the move, the position before it and the kings'
-//!   squares. The move's raw threat changes (`threats::record`) are worked out
+//! - `push` also keeps the move, where the position before it lies and the
+//!   kings' squares. The move's raw threat changes (`threats::record`) are worked out
 //!   once, when the first view needs them.
 //! - A view is brought up to date only when evaluated: each ply on the way
 //!   turns its raw changes into that view's features and applies them with
@@ -60,7 +60,7 @@ pub(super) struct Ply {
     /// positions that no evaluation needs.
     waiting: bool,
     mv: Move,
-    prev: MaybeUninit<Position>,
+    prev: *const Position,
     deltas: Deltas,
     #[cfg(pawn_pairs)]
     pawns: Skeletons,
@@ -73,8 +73,8 @@ impl Ply {
     #[inline(always)]
     fn find_changes(&mut self) {
         if std::mem::take(&mut self.waiting) {
-            // SAFETY: written by `push_threats`, which alone sets `waiting`.
-            let prev = unsafe { self.prev.assume_init_ref() };
+            // SAFETY: set by `push_threats`, which alone sets `waiting`.
+            let prev = unsafe { &*self.prev };
             threats::record(prev, self.mv, &mut self.deltas);
             count!(DELTAS, self.deltas.n);
             #[cfg(pawn_pairs)]
@@ -508,12 +508,12 @@ fn last_move(stack: &[Entry], mut ply: usize) -> usize {
 
 impl Accumulators {
     #[inline(always)]
-    pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
+    pub(super) unsafe fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
         let e = &mut self.memory.stack[ply];
         e.passed = false;
         e.th.waiting = true;
         e.th.mv = mv;
-        e.th.prev.write(*prev);
+        e.th.prev = prev;
         count!(PUSHES, 1);
         let us = prev.stm;
         let from = mv.from();
@@ -618,7 +618,7 @@ impl Accumulators {
         // The rooks that may no longer castle.
         let lost = if net.castles && e.n_sub > 0 {
             // SAFETY: not a null move, so `push_threats` wrote it.
-            unsafe { e.th.prev.assume_init_ref() }.castling_lost(e.th.mv)
+            unsafe { &*e.th.prev }.castling_lost(e.th.mv)
         } else {
             0
         };
@@ -632,7 +632,7 @@ impl Accumulators {
             if was != v {
                 count!(THREAT_ROWS, na[k] + ns[k]);
                 // SAFETY: the king of `persp` moved, so `push_threats` wrote it.
-                let prev = unsafe { e.th.prev.assume_init_ref() };
+                let prev = unsafe { &*e.th.prev };
                 let rooks = castling_rooks(net, prev);
                 let mut now = prev.board;
                 for &(_, sq) in &e.sub[..e.n_sub as usize] {
@@ -736,7 +736,7 @@ impl Accumulators {
             }
             if e.n_sub > 0 {
                 // SAFETY: not a null move, so `push_threats` wrote it.
-                let prev = unsafe { e.th.prev.assume_init_ref() };
+                let prev = unsafe { &*e.th.prev };
                 (pos.castling, pos.apart) = (prev.castling, prev.apart);
             }
         }
@@ -879,6 +879,7 @@ mod tests {
         for game in 0..1500 {
             let start = crate::threats::tests::STARTS[game % crate::threats::tests::STARTS.len()];
             let mut pos = Position::from_fen(start).unwrap();
+            let mut line = vec![pos; 111];
             acc.reset(&net, &pos);
             for ply in 1..=110 {
                 let legal = pos.legal_moves();
@@ -908,7 +909,8 @@ mod tests {
                         apart += (!mirror && changed[0] != changed[PARTS - 1]) as usize;
                     }
                     specials += (mv.is_castle() || mv.is_en_passant() || mv.is_promo()) as usize;
-                    acc.push(ply, &pos, mv);
+                    line[ply] = pos;
+                    unsafe { acc.push(ply, &line[ply], mv) };
                     #[cfg(pawn_pairs)]
                     {
                         Skeletons::of(&pos, mv).changes(|_| pairs += 1);
@@ -983,7 +985,9 @@ mod tests {
         for (net, games) in nets.iter().zip([1200, 200]) {
             let mut acc = Accumulators::new();
             for game in 0..games {
-                let mut line = vec![Position::from_fen(STARTS[game % STARTS.len()]).unwrap()];
+                // (With room for all of it, so that no position moves.)
+                let mut line = Vec::with_capacity(128);
+                line.push(Position::from_fen(STARTS[game % STARTS.len()]).unwrap());
                 assert!(line[0].castling_rooks().count_ones() >= 2, "{}", line[0].fen());
                 acc.reset(net, &line[0]);
                 for _ in 0..160 {
@@ -1010,7 +1014,7 @@ mod tests {
                         let takes: Vec<Move> = from.iter().copied().filter(|m| m.is_capture()).collect();
                         let from = if !takes.is_empty() && rng.next() % 3 == 0 { &takes } else { from };
                         let mv = from[rng.next() as usize % from.len()];
-                        acc.push(ply, &pos, mv);
+                        unsafe { acc.push(ply, &line[ply - 1], mv) };
                         next.make(mv);
                         let lost = pos.castling_lost(mv);
                         assert_eq!(next.castling_rooks(), rooks & !lost, "{} in {}", mv.to_uci(), pos.fen());

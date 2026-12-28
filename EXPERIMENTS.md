@@ -645,6 +645,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Is the factorial's speed column right? The tune build against the plain one, on the same trees |  | measured |
 | Is a bench rate fair to a wider or slower build? |  | measured |
 | Rates from whole games, and the verdicts they move | `own-rules`, `--equal-nodes` | adopted |
+| A price in time belongs to whole games, by men on the board, 2026-12-28 | `f_v_known_near` | measured |
 | The price of speed on book v4, and eight verdicts to ask again | `exp/v4-own-C`, `f_z_razor`, `f_x_prune`, `f_z_see_hist`, `f_l_hist_keep` | measured |
 | Opening book v4: one side leads by 40 to 75 cp |  | adopted |
 | Fixed-node gains on the clock | `f_eval_hist`, `f_cutoff_cnt`, `f_cont_corr` | adopted |
@@ -13417,6 +13418,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Do v4's openings far from level tell less again? (book v5 is v4 without them; 52,331 new pairs) | the 1,840 openings 95 cp or more from level carry 0.58 of the average information per game (90% range 0.42 to 0.76), p = 0.0002 | adopted: v5 may be asked for, v4 stays the default |
 | Fixed-node gains on the clock | search gains vanish with depth; network gains keep about two thirds | adopted as a rule |
 | Node clock (`NodeTime`) | deterministic under load; charges a slower build | adopted |
+| A price in time belongs to whole games: why `f_v_known_near` cost 4.4% in its match and 2.6 to 2.8% before | by men on the board +3.2% (29 to 32) to +5.7% (8 and fewer); all of it instructions, none of it memory | measured |
 | Error by kind of position (tree lab) | 0.2.6: game 25, beside 50, tree quiet 80, tree capture 479 | a diagnosis; does not predict Elo |
 | Round-robin opening rotation | games repeated; margins 2.4 to 3.2x too small | fixed (`scripts/nets.sh`) |
 | SPRT bounds, adjudication, core affinity, book size | `0 5` needed 25,000+ games | adopted |
@@ -13584,6 +13586,19 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   of 4,000 games each; play them again only if something else speaks for them.
   (Since then: `v4C` is answered by the first night's factorial, -0.04 +/- 2.4 and
   closed; the averaged net is asked again.)
+
+### A price in time belongs to whole games, by men on the board, 2026-12-28
+
+- The question: `f_v_known_near` ran 4.4 +/- 0.3% slower a node in its match (2,000 games,
+  60+0.6 on the real clock, `Hash` 256). Before it 2.6% had been measured in searches of
+  2,000,000 nodes and 2.8% by instructions.
+- From the match's own PGNs, time a node by men on the board: 29 to 32 +3.2 +/- 0.3%, 25 to 28
+  +3.9, 17 to 24 +4.6, 9 to 16 +5.6 +/- 0.5%, 8 and fewer +5.7 +/- 1.1%.
+- Counted in 14 whole games (949 moves, both builds side by side, tables kept, ordinary pages):
+  +5.2 +/- 0.5% instructions, +5.1 +/- 0.6% cycles, cycles beyond instructions -0.1 +/- 0.4%. So the
+  rule waits for no memory. Likely it takes away nodes that are cheaper than those that stay.
+- Verdict: measured. Price a rule over whole games with the tables kept. A match on the real
+  clock gives it for nothing: its PGNs hold the speed of every move.
 
 ### The price of speed on book v4, and eight verdicts to ask again
 
@@ -16844,8 +16859,10 @@ node count unchanged unless noted.
   and there was nothing left to ask for. Five areas of 256 MB that came short were asked for again, a
   quarter of a second at a time, 3 to 120 seconds later: three filled within ten
   seconds, one had 192 MB after two minutes, one 30.
-- On GitHub's Linux runners (Xeon 8573C, kernel 7.0) every start had all its pages, one engine
-  or eight at once, and no request was refused: no match of ours was played without them there.
+- GitHub's Linux runners have them. One look (Xeon 8573C, kernel 7.0): every start had all its
+  pages, one engine or eight at once, and no request was refused. In a price run on nine runners with six
+  kinds of processors 1,292 of 1,330 engines had all 336 MB, the least of them 268. So our matches there
+  are hardly touched by this.
 - What they are worth, cycles a node when an area lies on ordinary pages, the
   same tree, one thread, the busy i9-13900K (14 sessions at `Hash` 16, 5 at 256):
 

@@ -550,6 +550,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Where the error lies that all our networks share (2026-12-26) |  | measured |
 | What the inputs do not say: 215 facts about a position, counted (offline, 2026-12-27) |  | measured |
 | Attacks on the squares about the kings as inputs, and what an input may cost (`net/ring-material`, 2026-12-27) | `net/material` | rejected |
+| Facts that change rarely as inputs, twenty of them, and an exam that was half training (offline, 2026-12-28) | `--pins`, `--material 2`, `f_t5_quiet_fade` | rejected |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) |  | measured |
 | Labels rich in results, played again at the long clock (`full3-full4-60`, `rl-v90` to `rl-v94`, 2026-12-27) |  | rejected |
 | A last stage on results alone: it loses, and what had foretold it (`pp1024g8i`, 2026-12-27) | `exp/castle-rows` | rejected |
@@ -8836,6 +8837,7 @@ Recipe, loss, schedule.
 | Forks of one run: the mean of their weights and the mean of their answers (offline, 2026-12-26) | forked half way the mean of the weights keeps 70% of what the mean of the answers wins, at twice the length 28%; +1 to +3 on the ruler. Mean of the answers of two whole runs +10, with other starts +18.5, speed not charged | rejected for the weights |
 | What the inputs do not say: 215 facts about a position, counted (offline, 2026-12-27) | told all facts of the board, boosted trees take 3.1 / 3.4 / 3.0% off the finished network's error (full boards / with queens / without); as new rows no fact wins more than 0.05 +/- 0.09%, where castling rights had won 3.09 +/- 0.22%; line 0.5% | a measurement: no input to train |
 | Attacks on the squares about the kings as inputs, and what an input may cost (`net/ring-material`, 2026-12-27) | 1.05 +/- 0.26% less error in the last stage of `fewq`, at +18% cycles a node on its boards, +11.8 +/- 0.8% in whole games with `fewq` and `fewn`; x% less error pays for about 3x% of speed at 60+0.6 | rejected for its price; `material` alone (+1.2%) goes on |
+| Facts that change rarely as inputs, twenty of them, and an exam that was half training (offline, 2026-12-28) | beside `material` seven facts at once -0.06 +/- 0.26 and +0.36 +/- 0.22% error, rows that name a pawn shape +1.3 to +2.5% (they learn games by heart); lines to the kings through one man -0.31 +/- 0.21%, about their price; the counter of quiet moves is missing, and a factor behind the network takes it for nothing. 30 and 63% of one exam of the small nets stood in their training rows | rejected: nothing of this class is worth a training of its own |
 | An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26) | twice the steps 2.6 to 3.8% less error, a wider first layer 0.6 to 1.5%, half the rows 0.2 to 1.5% more; rows beside the games weighed three times: leaves -3.5%, **-6.5 +/- 5.4** in 4,000 games at 10+0.1, Ptnml [19, 477, 1075, 418, 11] | a measurement |
 | The width trained in two halves that do not know of each other (`--split`, `exp/luck-gamma`, 2026-12-26) | joined half way, at the rate of the full runs: 0.67% less error, at double length 0.88%, two seeds each; games at twice that rate, 10+0.1: **+3.7 +/- 5.2** (4,000, two seeds); at 4 billion rows +0.22 +/- 0.14% more error; never joined 2.7 +/- 1.1% more error between moves | rejected |
 | Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, four seeds, +4.4 +/- 4.9 at 5+0.05 and +0.5 +/- 6.7 at 60+0.6 (2,000 games, Ptnml [2, 187, 618, 192, 1]) | rejected |
@@ -11137,6 +11139,77 @@ Recipe, loss, schedule.
 - Limits: priced on one processor, with rows of zeros. The gain in Elo is reckoned, not played.
 - Code: `net/ring-material` (engine, format, `src/kings.rs`). There bit 14 of header word 13 means both inputs, on
   `net/material` material alone; a program of one refuses files of the other by their size.
+
+### Facts that change rarely as inputs, twenty of them, and an exam that was half training (offline, 2026-12-28)
+
+- Date: 2026-12-28. Alexander's agents. No games, no engine code.
+- What and why: castling rights gave +6 to +7 Elo and `material` about 0.5 to 0.9% less error for 1.2% of speed; attacks
+  about the kings, which change with nearly every move, cost four times what they bring. So the class that could pay is a fact
+  that changes RARELY and that no sum of piece squares, threats and pawn pairs says. Twenty were written down before the first count, with the
+  line: at least half of what `material` shows, on top of it, no worse beside the games, +1 Elo after the price.
+- **Ruler 1, the finished network of 0.3.3 held still:** the slope of its answer along the 384 numbers that such rows
+  add to; new rows fitted by least squares to what it misses, on 5 to 7 million boards dealt out at random with the trainer's
+  own label, stopped on 1.0 to 1.5 million others. It finds castling rights at -1.52 +/- 0.07% in the network that lacks them (a full
+  stage won 2.8 to 5.1%), and 0.00 for the men's squares once more. **It sees a fact that is missing, not one that is only learned faster:** `material` stands at -0.14% in the
+  network without queens and -0.02% in the one with them.
+- **Ruler 2, small nets of the full shape from nothing,** 73,242 steps, the same seed with `material` alone beside each, two sets of rows on two cards.
+  Error of 1.96 million unread boards of games, percent, minus = better than `material` alone:
+
+  | Beside `material`, or in its place | Rows a view | Set A (0.36 billion rows) | Set B (0.81 billion) |
+  |---|---|---|---|
+  | seven facts of few states at once: files locked, castling spent, wings of the kings, islands, majorities, pawn steps left, pieces at home | 2 + 8 | -0.06 +/- 0.26 | +0.36 +/- 0.22 |
+  | six rows that say nothing: the pawns' places thrown into 1,024 boxes (one seed) | 2 + 6 | +1.79 +/- 0.37 | |
+  | kind of material with both numbers of pawns, in the place of `material` | 1 | +0.54 +/- 0.27 | |
+  | all twelve facts of the board, whole pawn shapes among them (one seed) | 2 + 15 | **+2.46 +/- 0.45** | **+1.30 +/- 0.35** |
+  | pawns once more by the kinds beside them (`--material 2`) | 3 | 0.00 +/- 0.22 | -0.02 +/- 0.19 |
+  | **lines to the kings through one man (`--pins`)** | 2 + a few | -0.45 +/- 0.15 (four seeds) | -0.17 +/- 0.14 (four seeds) |
+  | for comparison `material` against no such rows | 2 | -0.52 +/- 0.28 | -0.90 +/- 0.23 |
+
+- **A row that names a whole pawn shape names the game.** Sets of files with pawns or passed pawns (65,536 rows), pawns by
+  shade with the bishops (10,000): 7.5% and 2.8% less loss on the rows in training, more error on all others, -20 +/- 4 and -4 +/- 4 Elo by the ruler of whole games. Small nets learn the luck of
+  their games by heart that way; the finished network asked by ruler 1 has no use for these names either.
+- **The twenty, ruler 1** (same kind of rows, without / with queens, percent; `0` = the first step already does harm on other boards, "names games" = see above):
+
+  | Fact | Rows changed a move, both views, 22+ men / fewer | Without queens | With queens | Fate |
+  |---|---|---|---|---|
+  | files that hold pawns, both sides as one row | 0.49 / 0.42 | -0.07 | -0.02 | names games |
+  | far pawns of c, d, e, f | 1.02 / 0.48 | 0 | 0 | nothing |
+  | files locked head to head | 0.33 / 0.16 | 0 | 0 | nothing |
+  | pawns by shade, with the bishops' shades | 1.09 / 0.88 | -0.04 | 0 | names games |
+  | the same, locked pawns only | 0.45 / 0.24 | 0 | 0 | nothing |
+  | how far castling is spent | 0.26 / 0.22 | -0.01 | -0.02 | nothing |
+  | kings' wings with queens and rooks | 0.15 / 0.37 | -0.01 | -0.05 | nothing |
+  | islands and lonely pawns | 0.38 / 0.34 | 0 | 0 | nothing |
+  | majorities by wing, passed or not | 0.52 / 0.43 | 0.00 | 0 | nothing |
+  | files with passed pawns | 0.14 / 0.30 | 0 | 0 | names games |
+  | pawn steps left before the lock | 0.64 / 0.71 | 0 | 0 | nothing |
+  | pieces still at home | 1.11 / 0.30 | 0 | 0 | nothing |
+  | kind of material with both numbers of pawns | 0.52 / 0.51 | -0.18 | -0.04 | worse than `material` in small nets |
+  | reach of the pawns by file, with the kind of material | 0.08 / 0.26 | -0.10 | -0.08 | what `material` says |
+  | men's squares apart by the heavy pieces left | 6.3 / 6.1 | 0 | not reached | nothing |
+  | `material`, for comparison | 0.90 / 0.70 | -0.14 | -0.02 | goes on |
+
+  The men's squares apart by the other king's place, by locked files, open files, minor pieces ahead or bishops' shades: nothing either (without queens).
+- **The past** (five facts, own unread games of 20,000 nodes a move, the engine's `fade` taken off first; error to the label / to results):
+  - What took what last, and on which square: -0.7 to -1.1 / -0.2 to -0.4%, **and all of it is a capture of the last six plies.** Older than that: 0.0. Rows whose best move is a capture are never
+    written, so "just taken, and no taking back" says that something was won; a search asks the evaluation without that choice. No input.
+  - The last pawn move: -0.05 to -0.19 / 0.0 to -0.05%. The age of the game: 0.
+  - **Quiet moves in a row: the only fact of the twenty that is really missing,** -1.11 +/- 0.21 / -0.67 +/- 0.17% without queens, -0.43 +/- 0.11 / -0.29 +/- 0.09% with them, -0.13 / -0.04% on full boards.
+    **A factor behind the network takes it for nothing:** the rule `f_t5_quiet_fade` -0.98 +/- 0.18 / -0.77 +/- 0.16% without queens; a table fitted by counter and men -0.31 / -0.50% more; after that table rows win no result any more
+    (-0.05 +/- 0.08%). Beside `fade` the table multiplies the first 300 centipawns at 16, 24, 36, 56 quiet half-moves by 0.96, 0.90, 0.83, 0.67 with 7 men and fewer, 0.93, 0.87, 0.80, 0.71 with 8 to 13, 0.96, 0.88, 0.77, 0.66 with 14 to 21. On nodes of the
+    search tree nothing shows: 4% of them have a counter of 16 or more.
+- **An exam that was half training.** Of the 1.0 million boards that small nets on these two cards were read on as "rows, mine", 63% (set B) and 30% (set A) stand in the training rows
+  themselves, and 54 and 21% of "moves of a root"; found by comparing the boards with all rows. The other sets are clean above 9 men (0.0 to 0.5%). The net that knows its games by heart
+  shows it: -2.98% on that half, +1.30% on the clean one. **"GAME ROWS" in the tables of 27 December is the mean of both, and the lines "up to 21 men" are the bad half alone:** there `material` read -0.66 and -1.11%, clean it is -0.52 and -0.90;
+  `--material 2` read 0.1 to 0.2% before it, clean 0.0. The readings of finished networks at full size use other boards; those were not checked.
+- `--pins`: eight pairs, all put together here: -0.32, -0.57, -0.67, -0.24 on set A, +0.11, -0.06, -0.44, -0.28 on set B, mean -0.31 +/- 0.21 (by the scatter of the pairs); leaves -0.6, whole games +1.5 by the ruler; it
+  helps with 10 to 21 men. A move changes 0.13 to 0.19 of its rows, `material` 0.3 to 0.9. **The line set before its witness trained was missed:** the first four pairs together had to say -0.30 and said -0.21; the other four were added after that. At 3 to 4 Elo a percent of error it
+  is worth about +1 before its price, which nobody has timed. The engine finds the pinned men of the side to move already, those of the other side would be a second search along the lines. Not a training of its own; it can ride in a last stage that `material` gets anyway, if rows of
+  zeros cost less than 0.7% of cycles.
+
+- Limits: full boards were not asked by ruler 1, the machine was needed for a game; small nets are a fortieth of a training and flatter an input that is learned fast. Prices by rows changed, not timed.
+- Verdict: rejected. Beside `material` no fact of this class is left that deserves a training of its own.
+- To extend: the steeper factor by the counter is a rule for the search, not a network's input. Before a small net is read again, compare the exam's boards with its rows.
 
 ### An error budget of the network in its true shape: steps, rows, width, noise, and rows beside the games (2026-12-26)
 

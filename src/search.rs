@@ -592,6 +592,60 @@ impl Histories {
     }
 }
 
+/// Kinds of moves that `Leaps` tells apart: piece, square and what is taken. As
+/// the kind of a move: there was none.
+const LEAPS: usize = 12 * 64 * 8;
+const LEAP_GRAIN: i32 = 16;
+
+/// The kind of `mv`, to be made in `pos`.
+#[inline(always)]
+fn leap(pos: &Position, mv: Move) -> usize {
+    (pos.piece_on(mv.from()) * 64 + mv.to()) * 8 + victim(pos, mv)
+}
+
+/// How the network's evaluation changes with one kind of move, for its mover, and
+/// how far a guess made from that misses on average (1/16 centipawn); and for each
+/// ply of the path what the network said there and which kind of move came next.
+struct Leaps {
+    kinds: Vec<(i32, i32)>,
+    raw: [i32; MAX_PLY + 1],
+    made: [u16; MAX_PLY + 1],
+}
+
+impl Leaps {
+    fn new() -> Leaps {
+        let kinds = (0..LEAPS).map(|kind| (SEE_VALUE[(kind % 8).min(6)] * LEAP_GRAIN, 60 * LEAP_GRAIN)).collect();
+        Leaps { kinds, raw: [NO_SCORE; MAX_PLY + 1], made: [LEAPS as u16; MAX_PLY + 1] }
+    }
+
+    /// The network said `raw` at `ply`.
+    #[inline(always)]
+    fn learn(&mut self, ply: usize, raw: i32) {
+        let (before, kind) = (self.raw[ply - 1], self.made[ply - 1] as usize);
+        if before == NO_SCORE || kind == LEAPS {
+            return;
+        }
+        let (change, miss) = &mut self.kinds[kind];
+        let off = ((-raw - before) * LEAP_GRAIN - *change).clamp(-300 * LEAP_GRAIN, 300 * LEAP_GRAIN);
+        *miss += (off.abs() - *miss) / 16;
+        *change += off / 16;
+    }
+}
+
+/// By how much the evaluation must lie above beta for reverse futility: more for
+/// every ply, and by the facts of the node. (`rfp_hung` comes on top.)
+#[inline(always)]
+fn ahead_by(pos: &Position, depth: i32, trend: i32, swing: i32, doubt: i32, quiet_hash: bool, number: i32) -> i32 {
+    rfp_margin() * depth + rfp_curve() * depth * depth / 16
+        - rfp_better() * (trend > 0) as i32
+        - rfp_swing() * (swing > 0) as i32
+        + rfp_quiet() * quiet_hash as i32
+        + rfp_doubt() * doubt / 64
+        - rfp_trend() * (trend.clamp(-128, 128) - RISE) / 128
+        + rfp_men() * men(pos) * depth / 64
+        - rfp_place() * place(number) / 8
+}
+
 /// One thread's part of the search, on pages of its own: what a thread writes
 /// at every node shares no cache line with a neighbour's, nor a memory.
 #[cfg_attr(not(single), repr(align(4096)))]
@@ -603,6 +657,8 @@ pub struct Worker {
     hist: Own<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
+    /// For `f_e_guess`.
+    leaps: Leaps,
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
     /// Hashes of every position before the current one (game, then search path).
@@ -1386,6 +1442,7 @@ impl Worker {
             hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
+            leaps: Leaps::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
@@ -1427,6 +1484,7 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        self.leaps = Leaps::new();
         self.plan = [[0; 64]; 2];
     }
 
@@ -1460,7 +1518,11 @@ impl Worker {
                 if pos.pieces[PAWN] & seventh != 0 {
                     value = value * worth_seventh() / 1024;
                 }
-                value.clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
+                let value = value.clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1);
+                if f_e_guess() != 0 && ply > 0 {
+                    self.leaps.learn(ply, value);
+                }
+                value
             }
             None => eval::evaluate(pos),
         }
@@ -1722,16 +1784,67 @@ impl Worker {
         Some(entry)
     }
 
+    /// Whether reverse futility will surely cut the node at `ply`, to be searched
+    /// to `depth`, whatever the network says: then a guess of its evaluation, as
+    /// `adjusted` gives it. Only for a position the hash table does not hold.
+    ///
+    /// The guess is what the network said before the move, and what moves of its
+    /// kind have changed. Surely means that it lies above the bar by more than
+    /// such guesses miss, the more so the deeper the node: a wrong cut costs
+    /// more there and saves the same. It is told to no table.
+    /// (Several engines ask a second, small network there. Counted by us on
+    /// 25 December, "Reverse futility on a guess" in EXPERIMENTS.md.)
+    #[inline]
+    fn surely_ahead(&self, pos: &Position, beta: i32, depth: i32, ply: usize) -> Option<i32> {
+        if ply < 2 {
+            return None;
+        }
+        let (before, kind) = (self.leaps.raw[ply - 1], self.leaps.made[ply - 1] as usize);
+        if before == NO_SCORE || kind == LEAPS || pos.pieces[PAWN] == 0 || beta.abs() >= MATE_IN_MAX || depth > prune_depth() {
+            return None;
+        }
+        let (change, miss) = self.leaps.kinds[kind];
+        let raw = -(before + change / LEAP_GRAIN);
+        let room = miss * (e_guess_errors() + e_guess_deeper() * (depth - 1).min(8)) / (16 * LEAP_GRAIN) + e_guess_room();
+        // Most end here, before the corrections are read.
+        let least = rfp_margin() * depth + rfp_curve() * depth * depth / 16 - rfp_better() - rfp_swing();
+        if raw - room < beta + (least - 64).max(0) {
+            return None;
+        }
+        let correction = self.correction(pos, ply);
+        let own = self.adjusted(pos, raw, correction);
+        // Everything is reckoned as if the guess were too high by all that `room`
+        // allows: a lower evaluation has not improved as much either.
+        let low = own - room;
+        let previous = &self.stack[ply + SS - 1];
+        let swing = if previous.static_eval == NO_SCORE { 0 } else { low + previous.static_eval };
+        let two = self.stack[ply + SS - 2].static_eval;
+        let two = if two != NO_SCORE { two } else { self.stack[ply + SS - 4].static_eval };
+        let trend = if two == NO_SCORE { 1 } else { low - two };
+        let lead = low - lean(swing, trend) - beta;
+        let margin = ahead_by(pos, depth, trend, swing, correction.abs(), false, previous.number);
+        let sure = lead >= margin.max(depth * 4)
+            && (lead >= margin + 2 * rfp_hung()
+                || lead >= margin + rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32);
+        sure.then_some(own)
+    }
+
     /// Static evaluation of `next`, reached by the move just played at `ply`
     /// and not in check, for the side that moved, with what the hash table
     /// holds on it. The raw evaluation stays in the table for the search of
-    /// that position to find.
+    /// that position to find. `beta` is what that search will ask.
     #[inline(always)]
-    fn evaluate_after(&mut self, next: &Position, ply: usize) -> (i32, Option<TTEntry>) {
+    fn evaluate_after(&mut self, next: &Position, beta: i32, ply: usize) -> (i32, Option<TTEntry>) {
         let entry = self.probe(next, ply + 1);
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
+                if f_e_guess() != 0
+                    && entry.is_none()
+                    && let Some(own) = self.surely_ahead(next, beta, 1, ply + 1)
+                {
+                    return (-own, None);
+                }
                 let raw = self.evaluate(next, ply + 1);
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
@@ -1750,6 +1863,9 @@ impl Worker {
         self.nnue.push(ply + 1, pos, mv);
         self.stack[ply + SS].mv = mv;
         self.stack[ply + SS].cont = cont_row(pos, mv);
+        if f_e_guess() != 0 {
+            self.leaps.made[ply] = leap(pos, mv) as u16;
+        }
         self.prefetch_corr(next, ply + 1);
     }
 
@@ -1857,6 +1973,9 @@ impl Worker {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
             self.stack[ply + SS].static_eval = NO_SCORE;
+            if f_e_guess() != 0 {
+                self.leaps.raw[ply] = NO_SCORE;
+            }
             best = -INF;
         } else {
             raw_eval = match entry {
@@ -1867,6 +1986,9 @@ impl Worker {
             doubt = correction.abs();
             let own_eval = self.adjusted(pos, raw_eval, correction);
             self.stack[ply + SS].static_eval = own_eval;
+            if f_e_guess() != 0 {
+                self.leaps.raw[ply] = raw_eval;
+            }
             let [two, one] = [2, 1].map(|back| self.stack[ply + SS - back].static_eval);
             let swing = if one == NO_SCORE { 0 } else { own_eval + one };
             let trend = if two == NO_SCORE { 0 } else { own_eval - two };
@@ -2211,6 +2333,15 @@ impl Worker {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
+                    // (The ply that hindsight may still give counts as given.)
+                    if f_e_guess() != 0
+                        && !pv_node
+                        && !must_move
+                        && entry.is_none()
+                        && let Some(own) = self.surely_ahead(pos, beta, depth + (previous.spared >= again_back()) as i32, ply)
+                    {
+                        return beta + (own - beta) * rfp_keep() / 100;
+                    }
                     let raw = self.evaluate(pos, ply);
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
@@ -2223,6 +2354,9 @@ impl Worker {
             self.adjusted(pos, raw_eval, correction)
         };
         self.stack[s].static_eval = own_eval;
+        if f_e_guess() != 0 && !testing {
+            self.leaps.raw[ply] = raw_eval;
+        }
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
         let swing = if in_check || previous.static_eval == NO_SCORE { 0 } else { own_eval + previous.static_eval };
@@ -2287,14 +2421,8 @@ impl Worker {
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
             if !in_check && !former_pv && depth <= prune_depth() + 1 && eval < MATE_IN_MAX && beta > -MATE_IN_MAX {
-                let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
-                    - rfp_better() * improving as i32
-                    - rfp_swing() * (swing > 0) as i32
-                    + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
-                    + rfp_doubt() * doubt / 64
-                    - rfp_trend() * (slope - RISE) / 128
-                    + rfp_men() * men(pos) * depth / 64
-                    - rfp_place() * place(previous.number) / 8;
+                let quiet_hash = !tt_move.is_none() && !tt_move.is_noisy();
+                let margin = ahead_by(pos, depth, trend, swing, doubt, quiet_hash, previous.number);
                 // Up to two pieces of ours under attack by cheaper ones move the
                 // margin; they are only looked for where that decides.
                 let beats = |more: i32| eval - beta >= (margin + more).max(depth * 4);
@@ -2341,6 +2469,9 @@ impl Worker {
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
                 self.stack[s].number = 0;
+                if f_e_guess() != 0 {
+                    self.leaps.made[ply] = LEAPS as u16;
+                }
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
                 let owed = self.borrowed;
@@ -2762,7 +2893,7 @@ impl Worker {
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
-                    let (after, child) = self.evaluate_after(&next, ply);
+                    let (after, child) = self.evaluate_after(&next, -alpha, ply);
                     if alpha.abs() < MATE_IN_MAX {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;

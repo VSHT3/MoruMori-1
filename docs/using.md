@@ -12,12 +12,17 @@ cargo build --release
 ```
 
 The engine is then `target/release/MoruMori-1` (on Windows
-`target\release\MoruMori-1.exe`). It is one file with its network inside, so you
+`target\release\MoruMori-1.exe`). It is one file with its networks inside, so you
 can copy it anywhere. It is built for the CPU it is compiled on
 (`target-cpu=native`, see `.cargo/config.toml`) and may not start on an older
 one. If the build stops because your Rust is too old, run `rustup update`. How to
 build it for other systems and processors, and where it was tried:
 [platforms](platforms.md).
+
+On a 64-bit PC or Mac the file has about 85 MB, half of it for a second network that only
+searches with several threads use. To leave that out, on a small computer for example,
+build with `cargo build --release --no-default-features`: the file is half as large,
+several threads need less memory, and with one thread it plays the same moves.
 
 ## In a chess app
 
@@ -41,8 +46,9 @@ the computer has cores to spare, and a quarter to half of the free memory.
   switch off. Use the openings and the adjudication of your app.
 - It plays standard chess and Chess960 (`UCI_Chess960`), no other variant. Its
   network has learned from standard chess only.
-- Besides `Hash` it takes about 70 to 120 MB of memory with up to 8 threads, and
-  about 6 MB for each thread more.
+- Besides `Hash` it takes about 80 MB of memory with one thread, 135 to 180 MB with
+  four and up to 290 MB with sixteen. Of that, 50 to 90 MB are the second network, which
+  comes in with the second thread (`HelperFile`, below).
 - `Move Overhead` can stay at 30. If it still loses on time, please open an
   issue with the time control and the app.
 - On Windows it uses large memory pages if the account has the right to them (see
@@ -69,7 +75,7 @@ account, one that is not an administrator: it gets this one right and no other.
    chess app as always.
 
 When it worked, the engine says so before the first move, in the app's engine log:
-`info string 336 MB in large pages`, for example, with `Hash` at 256. That is the
+`info string 336 MB in large pages`, for example, with `Hash` at 256 and one thread. That is the
 hash table and about 80 MB of networks and other tables. If the number is smaller
 than `Hash`, Windows did not have enough memory in one piece, and the hash table lies
 on ordinary pages as before; soon after the PC was started that is least likely. If
@@ -125,7 +131,7 @@ UCI options, as a chess app shows them:
 | `UCI_Chess960` | Plays Chess960 (Fischer random chess): the king and rooks castle from wherever they start, castling is written as the king taking its own rook (`f1h1`), and `KQkq` in a position mean the outermost rooks. Chess apps set it themselves (default off). Normal chess is the same with it, but for the way castling is written. |
 | `Move Overhead` | Milliseconds kept back on every move for the app and the system (default 30, at most 5000). What a slow app takes beyond that, the engine measures during the game and plans with, so there is no need to raise it. |
 | `EvalFile` | A network file to use instead of the built-in one; `<none>` switches to the hand-written evaluation. |
-| `HelperFile` | Only in programs with a second network: for 64-bit PCs, built with `--features helper`. With several threads every second helper thread (the second thread, the fourth, ...) asks that network instead of the first one. Two networks err in different places, and what one finds the other reads in the hash table. `<built-in>` (default) is the partner of the built-in first network and of no other: if `EvalFile` names a file, all threads ask that file, unless a file is named here too, which must have the same shape. `<none>`: all threads ask the first network. Measured with four threads only (+6 ± 4 Elo at 60+0.6). It takes about 55 MB of memory, from the moment `Threads` goes above 1 until it goes back; with one thread it changes nothing and is not in memory. It is ready with `readyok`; a program that sends `go` without `isready` after setting `Threads` loses about a tenth of a second of the clock once. |
+| `HelperFile` | A second network, for searches with several threads. The files for Windows and Linux PCs have one, and so has what you build yourself on a 64-bit PC or Mac; the file for phones and ARM and the web page do not, and do not know this option. With several threads every second helper thread (the second thread, the fourth, ...) asks that network instead of the first one. Two networks err in different places, and what one finds the other reads in the hash table. `<built-in>` (default) is the partner of the built-in first network and of no other: if `EvalFile` names a file, all threads ask that file, unless a file is named here too, which must have the same shape. `<none>`: all threads ask the first network. Measured with four threads only: +6.3 ± 4.2 Elo in 4,000 games at 60 seconds and 0.6 a move. It takes 50 to 90 MB of memory, from the moment `Threads` goes above 1 until it goes back; with one thread it changes nothing and is not in memory. It is ready with `readyok`; a program that sends `go` without `isready` after setting `Threads` loses about a tenth of a second of the clock once. |
 | `NodeTime` | For testing only: when set, the engine counts that many nodes as one millisecond and keeps its own clock for the game, so a match on the clock is immune to machine load. Leave it at 0. |
 
 ## For programmers

@@ -28,8 +28,9 @@
 // ranks), which fixes PAIR_RANKS; MORUMORI_PAIR_RANKS sets it for made-up
 // rows (default 5).
 //
-// A second network for every second helper thread (src/nnue_second.rs) comes with
-// --features helper, on 64-bit computers alone (`has_helpers`). It is
+// A second network for every second helper thread (src/nnue_second.rs) comes with the
+// feature `helper`, which every build has unless it asks for --no-default-features, but
+// on 64-bit computers alone (`has_helpers`). It is
 // nets/MoruMori-1-helper.nnue, the partner of the first by default, or the file
 // named by MORUMORI_HELPER; with `none` or without a file the program has none until
 // HelperFile names one. It has the shape of the first.

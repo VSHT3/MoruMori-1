@@ -279,7 +279,7 @@ Linux and Termux: chmod +x {exe}, then use it in your chess GUI.'''
     instructions = f'''{TITLE} — {CREDIT}
 {what}UCI engine, not a standalone board.
 {how}
-The neural network is embedded. No other downloads or opening book required.
+The neural networks are embedded. No other downloads or opening book required.
 Use Threads=1, Hash={'16 MB or more' if build == ARM else '256 MB'}, pondering off, EvalFile=<built-in>.
 Free software under the GNU GPL, version 3 or later (LICENSE.txt). Source code: https://github.com/{PROJECT}/tree/v{VERSION}
 AI-assisted development. Our own engine; many ideas come from other open-source engines (README). Weights trained only on our self-play.
@@ -352,7 +352,7 @@ Against 0.3.2 it scored +22 ± 7 Elo in 1,950 games at 60+0.6 (468 wins, 344 los
 Windows x64 download (one file for every processor with AVX2; on many newer ones it uses AVX-512): {url}
 SHA-256: {digest}
 
-Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, MultiPV, Ponder, Clear Hash, UCI_ShowWDL, UCI_Chess960, EvalFile (leave it built-in), NodeTime (for our own tests, leave it at 0). Defaults: 1 thread, 256 MB hash, ponder off.
+Extract the ZIP and load the .exe in a UCI GUI. The networks are embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, MultiPV, Ponder, Clear Hash, UCI_ShowWDL, UCI_Chess960, EvalFile{' and HelperFile, a second network that only searches with several threads use (leave both built-in)' if WITH_HELPER else ' (leave it built-in)'}, NodeTime (for our own tests, leave it at 0). Defaults: 1 thread, 256 MB hash, ponder off.
 
 The engine now calls itself {TITLE}. Version 0.2.7 still said “MoruMori-1 0.2.7”, which became “MoruMori 1.0.2.7” on your 40/15 list. Could you please list the new one as {TITLE} and keep the two together? Thank you for all the games of 0.2.7.
 

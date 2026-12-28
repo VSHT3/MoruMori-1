@@ -81,6 +81,8 @@ On one core of a laptop the engine searches about a million positions a second.
 A small neural network gives each position a score, and the search goes deeper
 into the moves that score best. There are three such networks: one for full
 boards, one for emptier ones with a queen and one for emptier ones without.
+With several threads, every second thread asks another set of three, so that
+not all of them make the same mistakes.
 
 The first network was trained on games played with a simple evaluation we wrote
 by hand. Later networks were trained on games of later versions.

@@ -527,15 +527,25 @@ impl TT {
         let (depth, lent) = (depth & (LENT - 1), depth & LENT);
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
-        let mut slot = &bucket.0[0];
-        let mut worst = i32::MAX;
-        for e in &bucket.0 {
-            let data = e[1].load(Relaxed);
-            if data == 0 {
-                slot = e;
-                break;
-            }
-            if e[0].load(Relaxed) ^ data == hash {
+        // The first slot that is empty or holds the position already, or else the
+        // shallowest, oldest entry. Every slot is looked at, as in `probe`: which
+        // it is cannot be foretold.
+        let (mut ours, mut worst) = (0u32, i32::MAX);
+        // (Read once: another thread may write between two looks.)
+        let known = bucket.0.each_ref().map(|e| e[1].load(Relaxed));
+        for (i, (e, &data)) in bucket.0.iter().zip(&known).enumerate() {
+            ours |= ((data == 0) as u32 | (e[0].load(Relaxed) ^ data == hash) as u32) << i;
+            let old_age = (data >> 59) as u8;
+            let quality = (data >> 48 & 127) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32;
+            // (Of equal ones the first, by the number below the quality.)
+            worst = worst.min(quality * BUCKET_ENTRIES as i32 + i as i32);
+        }
+        let mut slot = &bucket.0[worst as usize % BUCKET_ENTRIES];
+        if ours != 0 {
+            let i = ours.trailing_zeros() as usize % BUCKET_ENTRIES;
+            slot = &bucket.0[i];
+            let data = known[i];
+            if data != 0 {
                 // An evaluation is never worth more than what is already known.
                 if bound == BOUND_NONE {
                     return;
@@ -551,20 +561,11 @@ impl TT {
                 {
                     if mv != old.mv {
                         let patched = (data & !0xFFFF) | mv.0 as u64;
-                        e[0].store(hash ^ patched, Relaxed);
-                        e[1].store(patched, Relaxed);
+                        slot[0].store(hash ^ patched, Relaxed);
+                        slot[1].store(patched, Relaxed);
                     }
                     return;
                 }
-                slot = e;
-                break;
-            }
-            // Otherwise replace the shallowest, oldest entry.
-            let old_age = (data >> 59) as u8;
-            let quality = (data >> 48 & 127) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32;
-            if quality < worst {
-                worst = quality;
-                slot = e;
             }
         }
         let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);

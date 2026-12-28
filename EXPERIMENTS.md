@@ -16793,7 +16793,7 @@ node count unchanged unless noted.
 | What a profile is worth to 0.3.2 and to 0.3.3 | time a node -6.3 +/- 0.3% and -7.7 +/- 0.3%; 0.3.3 over 0.3.2 +8.9% plain, +7.3% with it | a measurement |
 | Exact steps timed again with a profile (`speed/quiet-scoring`, `speed/set-a`) | quiet scoring -0.54 +/- 0.24%; the picker's short way -0.81% plain, +0.84% with a profile | the scoring and the static flag adopted for 0.3.4, the others not |
 | What a network's width costs, 640 to 1,280 | speed against 1,024 wide on EPYC 7763: 640 +11%, 768 +5%, 896 +4.5%, 1,280 -6% | a measurement |
-| Narrower networks, timed on x86 in whole games (`bench/price-shape`, 2026-12-28) | 896 wide with threat rows 128 +2.9 +/- 1.2%, 896 +2.55 +/- 0.31%, threat rows 128 alone 0.0 +/- 1.1%, 768 +5.8 +/- 0.4% | rejected, but for 768, which waits for its error |
+| Narrower networks, timed on x86 in whole games (`bench/price-shape`, 2026-12-28) | 896 wide with threat rows 128 +2.9 +/- 1.2%, 896 +2.55 +/- 0.31%, threat rows 128 alone 0.0 +/- 1.1%, 768 +5.8 +/- 0.4% | rejected, 768 too: it loses 1.3% of error |
 | NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
@@ -17551,7 +17551,10 @@ node count unchanged unless noted.
   | 1,024 / 128 | 0.00 +/- 1.11 | -0.74 +/- 1.11 | +1.72 +/- 0.47 | +2.5 | |
   | 768 / 192 | +5.77 +/- 0.37 | +5.82 +/- 0.43 | +5.63 +/- 1.84 | +7 | -9.2 +/- 3.6 |
 
-- Verdict: rejected, 896 / 128 (line set before: +5%) and 896 / 192; 768 may still lose 1.0% of error, not read yet. The M2 promised too much: price a shape on x86.
+- 768 read later the same day: the network for full boards cut to 768 and trained 2,400 steps on, against the uncut one after the same steps,
+  error +1.29 +/- 0.29% (results +1.32 +/- 0.43%) on boards no network has read; the line was +1.0%. The steps were too coarse (2e-4: the
+  uncut network lost 2.1% by them), so a next test of this kind takes a lower rate and first asks that the uncut one keeps its error.
+- Verdict: rejected, all: 896 / 128 (line set before: +5%), 896 / 192 and 768 / 192. The M2 promised too much: price a shape on x86.
 - Threat rows of 128 gain nothing with AVX-512 through our code (read, not timed): `avx512::span` has a tile for 192 numbers and none for 128,
   so two tiles of 64 walk the list of rows twice instead of once. AVX2 has one. Who wants rows of 128 writes that tile first.
 

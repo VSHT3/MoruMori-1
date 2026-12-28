@@ -598,6 +598,7 @@ impl Histories {
 /// at every node shares no cache line with a neighbour's, nor a memory.
 #[cfg_attr(not(single), repr(align(4096)))]
 pub struct Worker {
+    bare: Vec<i32>,
     pub id: usize,
     pub sh: Arc<Shared>,
     /// The network to ask, chosen when a search begins.
@@ -1382,6 +1383,7 @@ impl Picker {
 impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
         Worker {
+            bare: vec![NO_SCORE; MAX_PLY + SS + 8],
             id,
             net: sh.network(id),
             sh,
@@ -1510,6 +1512,9 @@ impl Worker {
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         learn_aloud(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
+        if count::on() {
+            count::searched(main_index(pos.stm, at.danger.by_any, mv), bonus, 0);
+        }
         learn_aloud(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
         if let Some(low) = at.low {
             learn(&mut self.hist.low[low + mv.from_to()], bonus);
@@ -2240,6 +2245,9 @@ impl Worker {
             self.adjusted(pos, raw_eval, correction)
         };
         self.stack[s].static_eval = own_eval;
+        if count::on() && !testing {
+            self.bare[ply] = raw_eval;
+        }
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
         let swing = if in_check || previous.static_eval == NO_SCORE { 0 } else { own_eval + previous.static_eval };
@@ -2275,6 +2283,12 @@ impl Worker {
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let bonus = (-hist_swing() * swing).clamp(-swing_most(), swing_most());
                 hint(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                if count::on() {
+                    let bare = raw_eval + self.bare[ply - 1];
+                    let bare = if self.bare[ply - 1] == NO_SCORE { swing } else { bare };
+                    let first = entry.is_none_or(|e| e.bound == BOUND_NONE);
+                    self.swung(pos, ply, swing, bare, bonus, first);
+                }
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
@@ -2571,6 +2585,13 @@ impl Worker {
         let Some(at) = &at else { unreachable!() };
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
+        if count::on() {
+            Self::door(ply);
+            if !testing && !in_check && !root && !must_move && alpha.abs() < MATE_IN_MAX {
+                let facts = [cut_node as i32, pv_node as i32, tt_move.is_none() as i32, tt_move.is_noisy() as i32, static_eval - alpha, raw_eval - alpha, doubt, trend, swing, men(pos), (pos.pieces[QUEEN] != 0) as i32];
+                self.ask_quiets(pos, ply, depth, at, alpha, &facts);
+            }
+        }
         let mut picker = Picker::new(tt_move, false);
         let mut left = [0i32; 7];
         let mut best_score = -INF;
@@ -2707,6 +2728,17 @@ impl Worker {
                         let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
                             + fut_trend() * slope / 128
                             + fut_men() * men(pos) / 8;
+                        if count::on() && !testing {
+                            let lifted = at.danger.attacks_dearer(pt, mv.to())
+                                || picker.lifted[0] & bit(mv.from()) != 0 && picker.lifted[1] & bit(mv.to()) != 0;
+                            let sweeps = hope <= alpha && !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            let facts = [hope - alpha, static_eval - alpha, own_eval - alpha, raw_eval - alpha, doubt, trend, swing, improving as i32, cut_node as i32, pv_node as i32, former_pv as i32, tt_move.is_none() as i32, tt_noisy as i32, best_score - alpha, count, seen as i32, previous.number, ply as i32, at.danger.threatened.count_ones() as i32, eval - alpha];
+                            let mut done = [Move::NONE; 64];
+                            for k in 0..n_quiets {
+                                done[k] = unsafe { quiets[k].assume_init() };
+                            }
+                            self.hopeless(pos, ply, depth, reach, at, mv, &done[..n_quiets], alpha, hope <= alpha, sweeps, &facts);
+                        }
                         if hope <= alpha {
                             // The moves still to come have less history,
                             // unless this one was put before them for
@@ -3054,6 +3086,9 @@ impl Worker {
             let bonus = (previous.number * upset_step()).min(upset_max());
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
             learn_aloud(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+            if count::on() {
+                count::searched(main_index(pos.stm ^ 1, previous.threats, previous.mv), bonus, 2);
+            }
             learn_aloud(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);

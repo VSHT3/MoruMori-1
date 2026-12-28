@@ -30,6 +30,21 @@ pub struct Lab {
     pub test: Seen,
     text: String,
     pub events: [u64; 4],
+    /// Tables that learn beside the real ones and steer nothing.
+    pub t: Vec<Vec<i32>>,
+    /// Sums over all lessons, by the place of the move: n, corrected swing, bare swing, bonus, its size, at the limit, seen before.
+    pub sums: [[f64; 12]; 4],
+    pub taught: [[f64; 2]; 3],
+    /// For the moves of the node at a ply: how many swings, and their sum.
+    sib: Vec<(i32, i32)>,
+    q_in: u64,
+    pub live: bool,
+    f_in: u64,
+}
+pub const T: usize = 9;
+fn pull(e: &mut i32, b: i32) {
+    let b = b.clamp(-HIST_MAX, HIST_MAX);
+    *e += b - *e * b.abs() / HIST_MAX;
 }
 static mut LAB: Option<Box<Lab>> = None;
 static mut ON: bool = false;
@@ -147,6 +162,9 @@ impl Worker {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn tested(&mut self, pos: &Position, mv: Move, beta: i32, depth: i32, ply: usize, cut_node: bool, pv: bool, short: i32, score: i32, plies: i32, facts: &[i32]) {
         let l = lab();
+        if l.scale == 0 {
+            return;
+        }
         l.events[2] += 1;
         l.events[3] += (short > 0) as u64;
         let mut one_in = [0, 0, 0, 0, 0, 0, 0, 100, 80, 60, 40, 25, 15][depth.min(12) as usize] * l.scale;
@@ -287,6 +305,13 @@ pub fn run(a: &[String]) {
             test: Seen::default(),
             text: String::new(),
             events: [0; 4],
+            t: (0..T).map(|k| vec![0; 32768]).collect(),
+            sums: [[0.0; 12]; 4],
+            taught: [[0.0; 2]; 3],
+            sib: vec![(0, 0); MAX_PLY + 8],
+            q_in: n(7),
+            live: false,
+            f_in: n(8),
         }));
     }
     let nodes = n(3);
@@ -305,21 +330,202 @@ pub fn run(a: &[String]) {
             let _ = draw(1);
             let start = (lab().seed >> 16) as i64 as u64 as usize % most as usize;
             engine.new_game();
+            lab().t.iter_mut().for_each(|t| t.fill(0));
             for k in 0..warm + own {
                 engine.set_position(fen, &moves[..start + 2 * k]).unwrap();
-                unsafe { ON = k >= warm };
+                unsafe { ON = true };
+                lab().live = k >= warm;
                 lab().events = [0; 4];
+                for i in 0..T {
+                    lab().t[i].iter_mut().for_each(|e| *e = *e * 88 / 100);
+                }
                 let r = engine.go_sync(Limits { nodes: Some(nodes), silent: true, ..Limits::default() });
                 unsafe { ON = false };
                 if k >= warm {
                     let l = lab();
                     println!("G {g} {round} {} {} {} {} {} {} {}", start + 2 * k, r.score, r.depth, l.events[0], l.events[1], l.events[2], l.events[3]);
                     print!("{}", l.text);
+                    for (i, x) in l.sums.iter().enumerate() {
+                        println!("U {i} {}", x.iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join(" "));
+                    }
+                    println!("V {:?}", l.taught);
+                    l.sums = [[0.0; 12]; 4];
+                    l.taught = [[0.0; 2]; 3];
                     l.text.clear();
                     use std::io::Write;
                     std::io::stdout().flush().unwrap();
                 }
             }
         }
+    }
+}
+
+impl Worker {
+    /// The quiet move into the node at `ply` has got its lesson from the swing.
+    pub(super) fn swung(&mut self, pos: &Position, ply: usize, swing: i32, bare: i32, bonus: i32, first: bool) {
+        let l = lab();
+        let s = ply + SS;
+        let p = self.stack[s - 1];
+        let i = main_index(pos.stm ^ 1, p.threats, p.mv);
+        let pt = pos.piece_on(p.mv.to()) * 64 + p.mv.to();
+        let k = match p.number { 0..=1 => 0, 2..=4 => 1, 5..=10 => 2, _ => 3 };
+        for (e, v) in l.sums[k].iter_mut().zip([1, swing, bare, bonus, bonus.abs(), (bonus.abs() >= swing_most()) as i32, !first as i32, (swing > 0) as i32, (swing - bare).abs(), swing.abs()]) {
+            *e += v as f64;
+        }
+        let (n, sum) = l.sib[ply - 1];
+        let mean = if n > 0 { sum / n } else { 0 };
+        l.sib[ply - 1] = (n + 1, sum + swing.clamp(-300, 300));
+        pull(&mut l.t[1][i], bonus);
+        let by = |x: i32| (-hist_swing() * x).clamp(-swing_most(), swing_most());
+        pull(&mut l.t[2][i], by(swing - 60));
+        pull(&mut l.t[3][i], by(swing - 120));
+        let v = (-swing.clamp(-300, 300) * 16 - l.t[6][i]) / 16;
+        l.t[6][i] += v;
+        if n > 0 {
+            pull(&mut l.t[7][i], by(swing - mean));
+            pull(&mut l.t[4][i], by(swing - mean));
+            pull(&mut l.t[8][i], by(swing - mean) * 2);
+        }
+        pull(&mut l.t[5][i], by(swing - 120));
+    }
+    pub(super) fn door(ply: usize) {
+        lab().sib[ply] = (0, 0);
+    }
+    /// Up to seven quiets of a node by lot, each judged from an empty table a ply deeper.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn ask_quiets(&mut self, pos: &Position, ply: usize, depth: i32, at: &Lookup, alpha: i32, facts: &[i32]) {
+        let l = lab();
+        if !l.live {
+            return;
+        }
+        let one_in = [0, 0, 0, 400, 250, 120, 60, 40, 30][depth.min(8) as usize] * l.q_in;
+        if !draw(one_in) {
+            return;
+        }
+        let cap = l.cap;
+        let mut all: Vec<Move> = pos.legal_moves().as_slice().iter().copied().filter(|m| !m.is_noisy()).collect();
+        if all.len() < 4 {
+            return;
+        }
+        for i in 0..all.len().min(7) {
+            let n = (all.len() - i) as u64;
+            draw(1);
+            let j = i + ((l.seed >> 20) % n) as usize;
+            all.swap(i, j);
+        }
+        all.truncate(7);
+        let mut t = format!("Q {one_in} {depth} {ply}");
+        for x in facts {
+            let _ = write!(t, " {x}");
+        }
+        for mv in all {
+            let said = match split() {
+                Err(fd) => {
+                    let s = ply + SS;
+                    let mut next = *pos;
+                    self.stack[s].number = 5;
+                    self.play(pos, &mut next, mv, ply);
+                    self.keys.push(pos.hash);
+                    let raw = self.evaluate(&next, ply + 1);
+                    let after = -self.adjusted(&next, raw, self.correction(&next, ply + 1));
+                    judge(self, cap);
+                    let mut said = [-9999, 0];
+                    for d in 0..=depth {
+                        let v = -self.search(&next, -INF, INF, d, ply + 1, false);
+                        if self.stopped {
+                            break;
+                        }
+                        said = [far(v - alpha) as i64, d as i64];
+                    }
+                    tell(fd, &[said[0], said[1], far(after - alpha) as i64, far(-raw - alpha) as i64, next.in_check() as i64])
+                }
+                Ok(v) => v,
+            };
+            let i = main_index(pos.stm, at.danger.by_any, mv);
+            let pt = pos.piece_on(mv.from()) * 64 + mv.to();
+            let l = lab();
+            let _ = write!(t, " | {} {} {} {} {} {}", said[0], said[1], said[2], said[3], said[4], self.quiet_history(pos, mv, at));
+            for x in [
+                hist_entry(&self.hist.main, i),
+                hist_entry(&self.hist.pawn, at.pawns + pt),
+                hist_entry(&self.hist.cont, at.rows[0] + pt),
+                hist_entry(&self.hist.cont, at.rows[1] + pt),
+                hist_entry(&self.hist.cont, at.rows[2] + pt),
+                at.danger.stake(type_of(pos.piece_on(mv.from())), mv.from(), mv.to()),
+            ] {
+                let _ = write!(t, " {x}");
+            }
+            for k in 0..T {
+                let j = i;
+                let _ = write!(t, " {}", l.t[k][j]);
+            }
+        }
+        t.push('\n');
+        lab().text += &t;
+    }
+    /// At the question whether the evaluation can reach alpha: a quiet by lot, today's look and a judge.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn hopeless(&mut self, pos: &Position, ply: usize, depth: i32, reach: i32, at: &Lookup, mv: Move, tried: &[Move], alpha: i32, left_out: bool, sweeps: bool, facts: &[i32]) {
+        let l = lab();
+        let d = ((reach + PLY / 2) / PLY).max(1);
+        let one_in = [0, 700, 400, 200, 90, 50, 25, 15, 10][d.min(8) as usize] * l.f_in;
+        let one_in = if left_out { one_in / 3 } else { one_in }.max(1);
+        if !l.live || !draw(one_in) {
+            return;
+        }
+        let cap = l.cap;
+        let mut asked = vec![(mv, left_out as i32, 1)];
+        let rest: Vec<Move> = pos.legal_moves().as_slice().iter().copied().filter(|m| !m.is_noisy() && *m != mv && !tried.contains(m)).collect();
+        if sweeps && !rest.is_empty() {
+            draw(1);
+            asked.push((rest[(l.seed >> 20) as usize % rest.len()], 2, rest.len() as i32));
+        }
+        for (mv, kind, many) in asked {
+            let mut said = Vec::new();
+            for deep in [false, true] {
+                said.extend(match split() {
+                    Err(fd) => {
+                        let s = ply + SS;
+                        let mut next = *pos;
+                        self.stack[s].number = 9;
+                        self.play(pos, &mut next, mv, ply);
+                        let after = self.evaluate_after(&next, ply).0;
+                        let from = if deep { judge(self, cap) } else { self.node_limit = self.nodes + cap; self.nodes };
+                        let mut v = 0;
+                        for k in if deep { 1..=depth + 1 } else { d..=d } {
+                            v = -self.search(&next, -alpha - 1, -alpha, k, ply + 1, true);
+                            if self.stopped {
+                                break;
+                            }
+                        }
+                        tell(fd, &[if self.stopped { -9999 } else { far(v - alpha) as i64 }, (self.nodes - from) as i64, far(after - alpha) as i64, next.in_check() as i64])
+                    }
+                    Ok(v) => v,
+                });
+            }
+            let pt = type_of(pos.piece_on(mv.from()));
+            let i = main_index(pos.stm, at.danger.by_any, mv);
+            let l = lab();
+            let mut t = format!("F {one_in} {kind} {many} {depth} {reach} {} {} {} {} {} {} {} {}", said[0], said[1], said[4], said[2], said[3], self.quiet_history(pos, mv, at), at.danger.stake(pt, mv.from(), mv.to()), at.danger.attacks_dearer(pt, mv.to()) as i32);
+            for x in [l.t[1][i], l.t[6][i], pt as i32, pos.occ().count_ones() as i32, (pos.pieces[QUEEN] != 0) as i32].iter().chain(facts) {
+                let _ = write!(t, " {x}");
+            }
+            t.push('\n');
+            l.text += &t;
+        }
+    }
+}
+
+/// A lesson of a search for the from-to table.
+pub fn searched(i: usize, bonus: i32, kind: usize) {
+    let l = lab();
+    let k = if kind == 0 { (bonus < 0) as usize } else { kind };
+    l.taught[k][0] += 1.0;
+    l.taught[k][1] += bonus.abs() as f64;
+    for k in [0, 4, 5, 8] {
+        pull(&mut l.t[k][i], bonus);
     }
 }

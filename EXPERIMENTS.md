@@ -767,6 +767,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Machines with several memories and hundreds of threads (`feature/big-machines`) |  | open |
 | Threat inputs v2: engine and trainer speed, second round | `speed/thr-apply`, `speed/thr-find`, `speed/thr-trainer`, `speed/threats-all` | adopted |
 | Two sources, one build folder: cargo hands out the old program (2026-12-27) | `--target-dir` | measured |
+| What a look into the hash table costs, and two exact changes found on the way (2026-12-28) | `speed/table-door`, `rules/replies-fast`, `rules/known-fast`, `f_v_known`, `f_v_known_near` | open |
 | A trainer that left out its own options without a word (2026-12-27) | `--lr-head`, `--lr-threats`, `--decay-inputs`, `--decay-threats` | measured |
 | Matches on GitHub Actions |  | adopted |
 
@@ -16046,6 +16047,7 @@ node count unchanged unless noted.
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
 | Child hash prefetch and other search speed work | cycles -5.35% (512), -4.79% (768) | adopted |
+| What a look into the hash table costs, and two exact changes (`speed/table-door`, `rules/known-fast`, `rules/replies-fast`, 2026-12-28) | `f_v_known`: +5% cycles a node, nearly all of it another mix of nodes; the table asked without a jump -0.25 +/- 0.10% (13900K), -0.51 +/- 0.06% (Xeon 8581C); `f_v_replies` -0.56 +/- 0.04% | open |
 | The old hash table goes before a new one is made (`fix/reading-2` `998af68`) | most memory held with Hash 400 and then Threads 2: 1,139 MB before, 719 MB after; same bench | fixed in `next/0.3.1` |
 | Hash table on huge pages | not measured | open |
 | Network weights on huge pages | +1.4% nps Nimue P-core, +2.2% oci1; node clock SPRT [-10, 0] passed | adopted |
@@ -17221,6 +17223,48 @@ node count unchanged unless noted.
 - **Cure:** a build folder for each source, or `touch src/*.rs build.rs` before each build. A pass of the tests counts only
   from a folder of its own. Our match scripts build each side in a folder of its own and were not touched by it.
 - Verdict: noted.
+
+### What a look into the hash table costs, and two exact changes found on the way (2026-12-28)
+
+- Date: 2026-12-27 and 28, Alexander's agent. Base `977d30c`, bench 1276886.
+- What and why: `f_v_known` and `f_v_known_near` ask the table about the position after the hash
+  move and cost 3 to 5% of the nodes a second. Is it the wait for memory, the work of the look,
+  or another mix of nodes? Only the first two can be mended.
+- Measured, i9-13900K (fast cores) under load, Hash 64, whole stretches of our games:
+  - Cycles, instructions and loads from memory of every node by the place where it ended,
+    124.8 million nodes a build at 600,000 a move: near +5.3%, full +5.1% cycles a node, of
+    which **+5.5 and +5.1% from other shares of the kinds of nodes** and -0.3 and 0.0% from the
+    same kind being dearer. Network evaluations for 100 nodes: 41.8 without, 45.5 and 44.8
+    with the rule, which saves nodes that cost next to nothing.
+  - The look made and its answer thrown away, on the tree without the rule (11 looks for 100
+    nodes): +0.47 +/- 0.06% cycles; its entry asked for before the node is weighed +0.36 +/- 0.05%.
+  - All mends together on the rule's own tree: near -0.25 +/- 0.06%, full -0.16 +/- 0.07%.
+- For the search without the rule, the same tree (`speed/table-door`):
+
+| | i9-13900K | Xeon 8581C |
+|---|---|---|
+| All four slots of a bucket compared, the entry chosen without a jump | -0.25 +/- 0.10% cycles | -0.51 +/- 0.06% |
+| .. storing without a jump too | +0.31 +/- 0.11% | +0.27 +/- 0.24% |
+| .. asking and storing by a mask of the slots | | 0.00 +/- 0.07% |
+| A call with no depth left goes straight to quiescence, not through the large function | -0.14 +/- 0.06%, -0.06 +/- 0.08% | -0.06 +/- 0.06% |
+
+- `f_v_replies`, which asks about all replies before the test of the hash move: the look costs
+  +1.47 +/- 0.09%; with all keys worked out together, once, and one question to each entry +1.00
+  +/- 0.08%. With the rule on -0.56 +/- 0.04% (`rules/replies-fast`, the same tree, bench
+  1038790 on).
+- How it was measured: both forms of an exact change in one program, in turn every 1,024 nodes
+  of the same search, which is made once for each form with the turns moved on by one. Every
+  stretch of nodes is walked by each form, in the same memory. It reads 0.05 to 0.1% in ten
+  minutes where new processes in pairs read 1.2 to 1.8%. It does not see what the compiler
+  makes of the finished form elsewhere.
+- A trap: the look timed by itself, counters before and after it, showed 0.9% where it costs
+  0.2, because reading the counters ends what the processor does beside it.
+- Not measured: finished builds against each other (-0.3 +/- 1.3% says nothing), builds with a
+  profile as released, AMD, ARM and small processors.
+- Verdict: the rule cannot be made cheap, **closed**; `speed/table-door` and `rules/replies-fast`
+  **open**.
+- Code: `rules/known-fast`, `speed/table-door`, `rules/replies-fast`; the counters and the turns
+  on `count/known-speed` and `count/replies-speed`.
 
 ### A trainer that left out its own options without a word (2026-12-27)
 

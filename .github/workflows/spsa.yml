@@ -54,7 +54,7 @@ on:
         required: false
         default: ""
       switches:
-        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock --threads N"
+        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock --threads N. A tune takes --real-clock alone"
         required: false
         default: ""
       book:
@@ -107,6 +107,7 @@ jobs:
           [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
           [[ -z $FLIP || $FLIP =~ ^(1|0?\.[0-9]+)$ ]] || { echo "flip must be above 0 and at most 1"; exit 1; }
           [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--threads\ [1-9][0-9]*\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --threads N, --on or --out-of-play and names"; exit 1; }
+          [[ -n $FLIP || -z $SWITCHES || $SWITCHES == --real-clock ]] || { echo "switches: a tune takes --real-clock alone"; exit 1; }
           echo "chains=$(seq -s, 0 $((CHAINS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
   chain:
@@ -191,11 +192,17 @@ jobs:
             echo "$((lines - 1)) pairs"
             exit
           fi
+          # --real-clock: the wall clock for both sides, so that a side pays for
+          # its own dearer nodes. A game needs a core of its own then (match.yml).
+          CLOCK=$RATE CPUS=0-$((NPROC - 1))
+          if [[ $SWITCHES == --real-clock ]]; then
+            CLOCK=0 CPUS=$(lscpu -p=CPU,CORE,SOCKET | awk -F, '!/^#/ && !seen[$2 "," $3]++ { print $1 }' | paste -sd, -)
+          fi
           # spsa.py saves after every point and stops cleanly on TERM, so the
           # time limit only ends the chain; its state is the result.
           timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/spsa.py --engine target/tune/release/MoruMori-1 \
-            --games "$GAMES" --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --r-end "$R_END" --c-scale "$C_SCALE" \
-            --seed "$SEED" --cpus "0-$((NPROC - 1))" --nice 0 \
+            --games "$GAMES" --tc "$TC" --node-time "$CLOCK" --hash "$HASH_MB" --r-end "$R_END" --c-scale "$C_SCALE" \
+            --seed "$SEED" --cpus "$CPUS" --nice 0 \
             --state "$OUT/spsa.json" --pgn none --print-every 100 ${EXCLUDE:+--exclude $EXCLUDE} \
             2>&1 | tee "$OUT/spsa.log" || true
           python3 scripts/spsa.py --state "$OUT/spsa.json" --report | tee "$OUT/report.txt"

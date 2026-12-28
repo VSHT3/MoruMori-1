@@ -719,6 +719,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Record | Other names | Verdict |
 |---|---|---|
 | The old hash table goes before a new one is made (`fix/reading-2` `998af68`) |  | adopted |
+| A small table of its own for quiescence, 2026-12-28 |  | rejected |
 | Network weights on huge pages |  | adopted |
 | Prefetching input weight rows (at the move, or the second view) |  | rejected |
 | One horizontal sum for both views |  | rejected |
@@ -16137,6 +16138,7 @@ node count unchanged unless noted.
 | What a look into the hash table costs, and two exact changes (`speed/table-door`, `rules/known-fast`, `rules/replies-fast`, 2026-12-28) | `f_v_known`: +5% cycles a node, nearly all of it another mix of nodes; the table asked without a jump -0.25 +/- 0.10% (13900K), -0.51 +/- 0.06% (Xeon 8581C); `f_v_replies` -0.56 +/- 0.04% | open |
 | The old hash table goes before a new one is made (`fix/reading-2` `998af68`) | most memory held with Hash 400 and then Threads 2: 1,139 MB before, 719 MB after; same bench | fixed in `next/0.3.1` |
 | Hash table on huge pages | not measured | open |
+| A small table of its own for quiescence, 2026-12-28 | Counted only (`count/q-table` 64ba66ac; 16 whole games, 1,000,000 nodes a move, `Hash` 256): quiescence makes 22% of the looks at the table, so at most 2.3% of the cycles go to its page walks without huge pages; of its nodes the search's entries answer 18%, its own 13%, and 1 MB would keep 46% of its own. The big table has to be asked all the same: under 2% to win at best, before the lost answers | not worth it: never built |
 | Huge pages on Linux when the memory is in small pieces: asking once more (`MADV_COLLAPSE`), or waiting longer | neither brings them; without them 13.8% more cycles at `Hash` 256, 6.8% at 16 | not worth it |
 | Network weights on huge pages | +1.4% nps Nimue P-core, +2.2% oci1; node clock SPRT [-10, 0] passed | adopted |
 | Prefetching input weight rows (at the move, or the second view) | -1.3% to -9.5% nps, +1.4% to +5.3% cycles | rejected |

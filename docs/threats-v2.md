@@ -97,15 +97,16 @@ says so in its header, and `build.rs` then builds the engine for them.
 
 ## Change records
 
-`threats::Delta`, 4 bytes, the same for both views. The bit positions are
-those of Stockfish's `DirtyThreat`:
+`threats::Delta`, 4 bytes, the same for both views. The list of changes is
+an idea that Stockfish has too; the layout is ours, its reasons stand at the
+type:
 
 | Bits | Field |
 |---|---|
 | 0-5 | attacker's square (absolute) |
-| 8-13 | target's square |
-| 16-19 | target piece code (colour x 6 + type, as `Position::board`) |
-| 20-23 | attacker piece code |
+| 12-15 | attacker's piece code (colour x 6 + type, as `Position::board`) |
+| 16-19 | target's piece code |
+| 24-29 | target's square |
 | 31 | 1 = the threat appeared, 0 = it disappeared |
 
 A ply's list holds at most 108 changes (`MAX_DELTAS` = 112): a step that

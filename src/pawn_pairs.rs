@@ -202,13 +202,17 @@ impl Skeletons {
         let pawns = prev.pieces[PAWN] & MID;
         let before = [pawns & prev.colors[WHITE], pawns & prev.colors[BLACK]];
         let (from, to) = (mv.from(), mv.to());
-        let mut after = before;
+        // Ours and theirs, not an array entered by side: that lay in memory and
+        // was read back whole before its halves had arrived there.
+        let (ours, theirs) = (pawns & prev.colors[us], pawns & prev.colors[us ^ 1]);
         // A pawn of theirs on the square a capture empties; castling and
         // quiet moves end on a square without one.
-        after[us ^ 1] &= !bit(to ^ (mv.is_en_passant() as usize) << 3);
+        let theirs = theirs & !bit(to ^ (mv.is_en_passant() as usize) << 3);
         // Our pawn from its square to the next; one that promotes leaves MID.
-        let pawn = after[us] >> from & 1;
-        after[us] = after[us] & !bit(from) | pawn << to & MID;
+        let pawn = ours >> from & 1;
+        let ours = ours & !bit(from) | pawn << to & MID;
+        let side = |white: u64, black: u64| std::hint::select_unpredictable(us == WHITE, white, black);
+        let after = [side(ours, theirs), side(theirs, ours)];
         Skeletons { before, after }
     }
 
@@ -218,7 +222,7 @@ impl Skeletons {
     #[inline(always)]
     pub fn changes(&self, mut each: impl FnMut(Change)) {
         let (b, a) = (self.before, self.after);
-        if b == a {
+        if (b[WHITE] ^ a[WHITE]) | (b[BLACK] ^ a[BLACK]) == 0 {
             return;
         }
         let mut now = b;

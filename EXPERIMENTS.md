@@ -1381,6 +1381,11 @@ marked *uncertain*.
      the base, read from -2.3 to +1.1% for the small facts and from -4.7 to +0.3% for the swing lesson (about +/- 1%
      of each is the count itself). One build of each says nothing under 2%. Orders are cheap: compile once with `-C
      save-temps`, link again with lld and `--shuffle-sections=.text*=SEED`.
+- **The same two on the machines of the match (2026-12-28):** time a node in whole recorded games, `Hash` 256, 28 GitHub
+  runners with seven kinds of processors, 224 orders of the functions, off against itself +0.01 +/- 0.13%:
+  `f_no_small_facts` -1.35 +/- 0.31% (305 seats), `f_no_swing` -1.71 +/- 0.29% (304). Both agree with the cycles above.
+  Intel and AMD differ by more than their margins only in the swing lesson (-2.15 +/- 0.45% against -1.43 +/- 0.40%), one
+  of twelve comparisons.
 - Verdict: a measurement for all parts; the two switches are open. Each saves more than its margin, so each gets a
   seat of its own in the next match at equal nodes, with the price measured on the machines of the match.
 - Code: `riders/thrift` (`3273f92`, `191396f`).

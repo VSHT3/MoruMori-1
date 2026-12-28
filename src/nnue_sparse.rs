@@ -1115,11 +1115,11 @@ mod avx2 {
     #[inline(always)]
     pub unsafe fn layer1<const VNNI: bool>(head: &Head, l1: &Input) -> [i32; L1] {
         // V vectors of eight sums cover the outputs of one block; eight
-        // registers of sums in all, so U blocks go into separate sums: a
+        // or twelve registers of sums in all, so U blocks go into separate sums: a
         // multiply-add takes five cycles before its sum can take the next
-        // one, and two can start every cycle (U = 4 at L1 = 16, 2 at 32).
+        // one, and two can start every cycle (U = 6 at L1 = 16, 2 at 32).
         const V: usize = L1 / 8;
-        const U: usize = 8 / V;
+        const U: usize = if V == 2 { 6 } else { 8 / V };
         const { assert!(L1 == 16 || L1 == 32) };
         unsafe {
             let mut list = MaybeUninit::<[u16; HIDDEN / 4 + 8]>::uninit();
@@ -1128,7 +1128,7 @@ mod avx2 {
             // The last group is filled with the block of zeros after the
             // input. It meets the bytes after the weights (the bias), which
             // it multiplies by zero.
-            _mm_storel_epi64(list.add(n).cast(), _mm_set1_epi16((HIDDEN / 4) as i16));
+            _mm_storeu_si128(list.add(n).cast(), _mm_set1_epi16((HIDDEN / 4) as i16));
             let w = (head as *const Head).cast::<i8>();
             const { assert!(std::mem::offset_of!(Head, l1_w) == 0 && std::mem::offset_of!(Input, bytes) == 0) };
             const { assert!(std::mem::offset_of!(Input, zero) == HIDDEN) };
@@ -1165,12 +1165,20 @@ mod avx2 {
             let w = head.l2_w.as_ptr().cast::<i8>();
             let x = x.as_ptr().cast::<i32>();
             let b = head.l2_b.as_ptr().cast::<__m256i>();
+            // Two sums for each vector of outputs, for blocks of even and of odd
+            // number, for the same reason as in `layer1`.
             let mut s = [_mm256_loadu_si256(b), _mm256_loadu_si256(b.add(1)), _mm256_loadu_si256(b.add(2)), _mm256_loadu_si256(b.add(3))];
-            for j in 0..2 * L1 / 4 {
-                let xj = _mm256_set1_epi32(x.add(j).read_unaligned());
+            let mut odd = [_mm256_setzero_si256(); 4];
+            const { assert!(2 * L1 / 4 % 2 == 0) };
+            for j in (0..2 * L1 / 4).step_by(2) {
+                let [x0, x1] = [j, j + 1].map(|j| _mm256_set1_epi32(x.add(j).read_unaligned()));
                 for r in 0..4 {
-                    s[r] = dot::<VNNI>(s[r], xj, w.add(j * 4 * L2 + 32 * r));
+                    s[r] = dot::<VNNI>(s[r], x0, w.add(j * 4 * L2 + 32 * r));
+                    odd[r] = dot::<VNNI>(odd[r], x1, w.add((j + 1) * 4 * L2 + 32 * r));
                 }
+            }
+            for r in 0..4 {
+                s[r] = _mm256_add_epi32(s[r], odd[r]);
             }
             let mut y = [0i32; L2];
             for r in 0..4 {

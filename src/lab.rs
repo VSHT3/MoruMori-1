@@ -8,6 +8,7 @@ unsafe extern "C" {
     fn munmap(a: *mut c_void, n: usize) -> c_int;
     fn mmap(a: *mut c_void, n: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut c_void;
 }
+const TSC: bool = option_env!("LAB_TSC").is_some();
 pub const KINDS: usize = 64;
 const E: usize = 3;
 struct Lab {
@@ -24,6 +25,7 @@ struct Lab {
 static mut L: Lab = Lab { page: [core::ptr::null(); E], fd: [0; E], last: [0; E], own: [[0; E]; 512], stage: [0; 512], top: 0, sum: [[0; E]; KINDS], n: [0; KINDS], extra: [0; 16] };
 
 pub fn open() {
+    if TSC { return; }
     let atom = std::env::var_os("LAB_ATOM").is_some();
     let kind: u64 = std::fs::read_to_string(if atom { "/sys/bus/event_source/devices/cpu_atom/type" } else { "/sys/bus/event_source/devices/cpu_core/type" }).unwrap().trim().parse().unwrap();
     // cycles, instructions, loads that no cache held (by the retired loads)
@@ -46,6 +48,9 @@ pub fn open() {
 #[inline(always)]
 unsafe fn now() -> [u64; E] {
     unsafe {
+        if TSC {
+            return [core::arch::x86_64::_rdtsc(), 0, 0];
+        }
         let mut r = [0; E];
         for i in 0..E {
             let p = L.page[i];

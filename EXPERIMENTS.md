@@ -207,6 +207,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
 | What a search takes over from the one before it (`f_c6_*`, `rules/carry`) | `experiment/game-before-root` | open |
 | What each part that a search takes over is worth, part by part (2026-12-27) | `f_c6_marks` | rejected |
+| Fifteen ways to spend the end of a search, and what a halving of the nodes is worth on boards (2026-12-28) |  | rejected |
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26) |  | measured |
 | What the parts of the search cost, and whether taking any out would win (`riders/thrift`, 2026-12-27) | `f_u4_last_word`, `f_no_small_facts`, `f_no_swing`, `f_eval_hist` | measured |
@@ -360,6 +361,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Six ways back to a late move that was looked at too shallow, and to a fallen favourite |  | rejected |
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
+| The score's range since a 200th of the nodes, not over six iterations (2026-12-28) |  | inconclusive |
 | Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `rules/clock-gui`, `rules/clock`, `time/slow-gui`, `f_k_more` | open |
 | Where the luck of a search enters, and cures inside one search (2026-12-24) | `exp/luck`, `f_u_lead`, `f_u_own` | rejected |
 | What a second is worth at each stage of a game, and four more clock switches (2026-12-25) | `rules/clock-two`, `rules/clock-two-gui`, `rules/clock-gui`, `f_k_early`, `f_k_fewer` | open |
@@ -973,6 +975,7 @@ marked *uncertain*.
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
 | What each part that a search takes over is worth, part by part (2026-12-27) | everything emptied costs the score as much as 1.19 [1.02, 1.40] halvings of the nodes, the table alone 0.30, all move histories 0.20, corrections 0.09 (not sure); no part does harm | no rule |
+| Fifteen ways to spend the end of a search, and what a halving of the nodes is worth on boards (2026-12-28) | the two best of fifteen on 24,279 fresh boards: -6 [-14, +1] and -2 [-13, +10] Elo; the boards see 26% [17, 36] of what games give for a halving | no rule |
 | What a search takes over from the one before it: marks of former main lines only from this search (`f_c6_marks`), the game's moves before the root, the last search's move and score first (2026-12-27) | marks: nodes to a depth x0.91 [0.87, 0.94] at 1,000,000 a move, answers level (+0.05 +/- 0.08% of winning chance); the others save nothing there | marks open, no game played; the others rejected by their counts |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
@@ -1206,6 +1209,58 @@ marked *uncertain*.
 - Verdict: no rule. No part does harm by two errors in either measure, and none is shown to be without use: the moves are too coarse for that.
   Nearest to a gain were the marks (open as `f_c6_marks`) and how long the best move has stood (+0.79 [-0.20, +1.77] points, but
   -0.7 in one half and +2.3 in the other), the best of 24 looks.
+- Code: none in the repository.
+
+### Fifteen ways to spend the end of a search, and what a halving of the nodes is worth on boards (2026-12-28)
+
+- Date: 2026-12-27 and 28. Damián's agent. `5157459`, one thread, Hash 64, 1,000,000 nodes a move, tables carried through our own games
+  from book v5. No games between two versions.
+- What and why: many true ideas turn nothing at the root. So each way was asked only what it changes there for the same nodes. At
+  the first new iteration after 65% of the nodes the process was copied; each copy spent the rest (230,000 nodes on average) in its own way.
+  Where its move was not the plain search's, both were searched alone from empty tables with 4,000,000 nodes. "Right" is half a point of
+  winning chance better. 95%, by games.
+- **Choosing,** 1,852 boards of 18 games, right answers in 100 boards against the plain search:
+
+  | The rest of the nodes goes to | |
+  |---|---|
+  | the best move and the runner-up of our last move's search, all others barred | 0.00 +/- 0.42 |
+  | all moves, with half a ply more reduction | 0.00 +/- 0.70 |
+  | the best and the move the last search meant to play here | -0.11 +/- 0.42 |
+  | the four most searched moves | -0.11 +/- 0.45 |
+  | (as before, but the last iteration may stay unfinished: a sham) | -0.22 +/- 0.38 |
+  | the best move barred for half of the rest, then the two compared | -0.27 +/- 0.90 |
+  | the best and the third ply of the main line, played now | -0.32 +/- 0.40 |
+  | all moves, move histories emptied | -0.32 +/- 0.67 |
+  | three others a ply deeper without reduction, against the best move's score | -0.32 +/- 0.62 |
+  | the best and the second | -0.38 +/- 0.64 |
+  | all moves, with half a ply less reduction | -0.38 +/- 0.56 |
+  | the three most searched moves | -0.43 +/- 0.58 |
+  | the best and the one that stood before it | -0.49 +/- 0.50 |
+  | all moves, no cut out of the hash table in the first four plies | -0.54 +/- 0.64 |
+  | all moves, the second searched first | -9.9 +/- 1.8 |
+
+- **Fresh boards** for the two at 0.00: 24,279 of 251 other games, read once. Beside them the moves that the same search held at 500,000 and
+  750,000 nodes. Elo: the share of what the halving costs on the same boards, times 65 +/- 11 ("The price of speed on book v4").
+
+  | Against 1,000,000 nodes | moves that differ | right answers in 100 | points of 100 a move | Elo |
+  |---|---|---|---|---|
+  | stopped at 500,000 | 7.6% | -0.99 +/- 0.33 | -0.049 +/- 0.016 | -65, the scale |
+  | stopped at 750,000 | 4.2% | -0.31 +/- 0.22 | -0.012 +/- 0.011 | -21 [-33, -7] |
+  | the best and the runner-up of our last move | 0.8% | -0.09 +/- 0.10 | -0.003 +/- 0.005 | -6 [-14, +1] |
+  | half a ply more reduction | 2.1% | -0.03 +/- 0.16 | 0.000 +/- 0.008 | -2 [-13, +10] |
+
+- The scale agrees with itself: three quarters of the nodes should cost 0.415 of a halving, 27 Elo.
+- **Boards see less than games.** Added up over a game the halving costs one side 2.4 [1.6, 3.2] points, 17 [11, 22] Elo; games
+  give 65 +/- 11, so the boards see 26% [17, 36]. Possible reasons, not told apart: a shorter search also leaves less in the tables for the
+  next move; the judge has only four times the nodes and the same blind spots. The Elo column holds only if a way is seen as badly as a halving is.
+- For the same nodes about 500 games could have been played, +/- 14 Elo for one way. The count was the sharper tool here, and still cannot see 5 Elo.
+- Also closed: playing another of the moves already held (the one longest best, the older of two that alternate, the one before after two
+  fails low, the one that can still be played later), 11,496 judged searches, none right more often than the last move. Teaching the corrections
+  the last search's line before the first iteration: the error of the corrected evaluation in the first 100,000 nodes -0.15% [-1.3, +1.1];
+  it needed 1%. Teaching them the last eight positions of the game: +3.1% [+0.3, +5.8] from depth 8 on, worse.
+- Limits: the thirteen others were dropped on 1,852 boards. That shows that none stands out, not that each is useless; their upper margins reach
+  from 0 to about 40 Elo.
+- Verdict: no rule.
 - Code: none in the repository.
 
 ### What moves with the length of a search, and whether it hurts (2026-12-25)
@@ -6175,6 +6230,7 @@ in 0.3.3 are rejected.
 | The same at `tm_soft` 85 (`time/increment-85`), on the search of 0.3.0 before its tuned constants | +0.7 +/- 4.2, node clock 10+0.1 (4,000 games) | level, as it should be: at 85 it plans 0.98 to 1.03 times the old rule's time down to half the clock; at 98 it was 1.13 to 1.19. `test/tm-form98` and `test/tm-main94` were to ask whether more time a move is what won; they need no match any more |
 | `f_stop_rule` (more time after changes of the best move and with many legal moves) | offline worth 4.3 +/- 2.1 (one standard error) percent more time; -16.1 +/- 19.2 in 218 games, node clock 10+0.1 | not taken; branch `exp/stop-rule` |
 | **The best move's share of the nodes and how far the score travels** decide when to stop (`time/share-and-range`) | **+5.4 +/- 4.8**, node clock 10+0.1 (3,962 games, H1); **+7.3 +/- 4.9** at 40 moves in 12 s (3,754 games, H1); offline worth 30% [22, 37] more time | adopted for 0.3.1 |
+| The score's range since a 200th of the nodes, not over six iterations (2026-12-28) | +0.06 +/- 0.20 right answers in 100 boards, +3.4% time [-14, +31] on 10,136 fresh boards; +9.4% [+1, +19] on the logs it was chosen from | not proven, closed |
 | The share alone, used more steeply (`exp/steep-share`) | +3.3 +/- 4.8, node clock 10+0.1 (4,000 games); offline 11.5% [7.5, 16.2] more time | superseded by the rule above |
 | `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) | 40 moves in 12 s with 100 ms lost on every move: 15 of 15 periods lost on time before, 0 of 15 after | adopted for 0.3.1 |
 | Moves to go: shared among five more moves (two), one move up to five shares (three) but no more than 30% of the clock (half) (`time/period`) | **-2.2 +/- 5.0**, node clock 40 moves in 12 s, repeating (3,648 games, H0); offline +4% to +7% more time | rejected |
@@ -6244,6 +6300,23 @@ in 0.3.3 are rejected.
   30% in time offline was worth about 5 Elo, not the 20 that so much more
   time would bring: positions one by one are not a game.
 - Code: `time/share-and-range`.
+
+### The score's range since a 200th of the nodes, not over six iterations (2026-12-28)
+
+- Date: 2026-12-27 and 28. Damián's agent, on `5157459`. Continues "When to stop thinking: the share of the nodes and how far the score travels".
+- What and why: the stop rule looks at the range of the expected score over the last six iterations. At 10+0.1, where that was chosen, six
+  iterations reach back over a factor of 28 in nodes, at 60+0.6 over 5.6. A window counted in nodes would look equally far at any clock.
+- Chosen on the 11,449 logged searches of that record: twelve forms, 133 readings. Since a 200th of the nodes, percent more time for today's
+  rule: +2.8, +2.3, +5.3, **+9.4 [+1, +19]**, +9.1 [-1, +19] at 120,000, 240,000, 340,000, 480,000 and 640,000 nodes on average. The same logs cut at 400,000 nodes
+  showed nothing.
+- Fresh, with this one window and one size fixed before: 10,136 boards of 102 games, soft target 1,600,000 nodes, both rules at 1,560,000 on
+  average, tables carried, moves judged alone with 4,000,000. The two rules play another move on 1.48% of the boards, 63 better and 57 worse:
+  **+0.06 +/- 0.20 right answers in 100, +0.0016 +/- 0.0084 points a move.** Today's rule with half the nodes loses 0.52 +/- 0.39 and
+  0.032 +/- 0.015. So it is worth **+3.4% time [-14, +31]**, +3 Elo [-15, +26].
+- The line was 5% with the lower margin above zero. The margin in time came out twice as wide as reckoned from the logs, because a halving at 1,560,000 nodes
+  costs less than half as much on boards as at 480,000 to 640,000.
+- Verdict: inconclusive, closed: not proven. A few percent of time stay possible; no count of this size can show them.
+- Code: none in the repository.
 
 ### Twelve switches for the clock, for a factorial on the real clock (2026-12-24)
 

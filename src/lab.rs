@@ -24,9 +24,10 @@ struct Lab {
 static mut L: Lab = Lab { page: [core::ptr::null(); E], fd: [0; E], last: [0; E], own: [[0; E]; 512], stage: [0; 512], top: 0, sum: [[0; E]; KINDS], n: [0; KINDS], extra: [0; 16] };
 
 pub fn open() {
-    let kind: u64 = std::fs::read_to_string("/sys/bus/event_source/devices/cpu_core/type").unwrap().trim().parse().unwrap();
+    let atom = std::env::var_os("LAB_ATOM").is_some();
+    let kind: u64 = std::fs::read_to_string(if atom { "/sys/bus/event_source/devices/cpu_atom/type" } else { "/sys/bus/event_source/devices/cpu_core/type" }).unwrap().trim().parse().unwrap();
     // cycles, instructions, loads that no cache held (by the retired loads)
-    for (i, (ty, config)) in [(0u32, kind << 32), (0, 1 | kind << 32), (kind as u32, 0x20d1)].into_iter().enumerate() {
+    for (i, (ty, config)) in [(0u32, kind << 32), (0, 1 | kind << 32), (kind as u32, if atom { 0x80d1 } else { 0x20d1 })].into_iter().enumerate() {
         let mut a = [0u64; 16];
         a[0] = ty as u64 | 128 << 32;
         a[1] = config;

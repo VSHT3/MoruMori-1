@@ -160,12 +160,12 @@ impl Engine {
         // would leave the engine with the small table of `TT::new`.
         workers.clear();
         self.shared = Shared::new(1, 1);
+        #[cfg(helper)]
+        let had = self.helpers.held();
         // SAFETY: those that held the one before, the workers and the copies of
         // `Shared`, are gone.
         #[cfg(helper)]
-        unsafe {
-            self.helpers.fit(threads).unwrap_or_else(|e| refused(&e))
-        };
+        let fitted = unsafe { self.helpers.fit(threads) };
         self.shared = Shared::new(hash_mb, threads);
         *workers = search::workers(&self.shared);
         let places = self.shared.crew.places();
@@ -173,8 +173,12 @@ impl Engine {
             println!("info string {threads} threads on {places} NUMA nodes or processor groups");
         }
         #[cfg(helper)]
-        if self.helpers.held() {
-            println!("info string every second helper thread asks a second network");
+        match fitted {
+            Err(e) => refused(&e),
+            Ok(()) if self.helpers.held() => println!("info string every second helper thread asks a second network"),
+            // Or the line above would still be the last word on it.
+            Ok(()) if had => println!("info string the second network is no longer in use"),
+            Ok(()) => {}
         }
         #[cfg(windows)]
         match crate::pages::held() >> 20 {

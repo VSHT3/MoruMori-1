@@ -11,6 +11,8 @@ testers. If the artifact expires, prepare builds it again.
 A number that is still to come stands in the texts as a name in capitals
 between double square brackets, or as TODO with a name in round brackets behind
 it. While any file has such a gap, prepare and publish refuse and list the places.
+They also refuse while the strength figures of the forum text are those of another
+version: write the new ones in `draft` in the script and change `FIGURES_OF` there.
 
 A list plays one file on all its machines, so the Windows executable has two
 builds of the engine in it, for AVX2 and for AVX-512, and takes the faster one
@@ -18,10 +20,11 @@ the processor can run (`scripts/both.py`, `src/both.rs`). They share the
 networks. The compiler flags of every
 build stand in the script (`BUILDS`). On a processor without AVX2
 it prints one line on its error output and exits
-with code 1 (`src/cpu.rs`). The script checks every package against the size of
-the networks and the node count of `bench` (`NETWORK_BYTES`, `HELPER_BYTES`, `BENCH`), so a
+with code 1 (`src/cpu.rs`). The script checks every package against the SHA-256 of
+the networks and the node count of `bench` (`NETWORK_SHA256`, `HELPER_SHA256`, `BENCH`), so a
 new network or search needs its numbers there, and the node count also in
-`apple/Tests/EngineTests.swift`.
+`apple/Tests/EngineTests.swift`. The bench never asks the second network, so a damaged one
+shows by its SHA-256 alone.
 
 The files for PCs carry a second network for the helper threads (`HelperFile` in
 [using](using.md)). That is one word in `Cargo.toml`: `default = ["helper"]`, or

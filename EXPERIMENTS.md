@@ -749,6 +749,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) |  | adopted |
 | The same marks written without a check of the bounds |  | rejected |
 | What a network's width costs, 640 to 1,280 |  | measured |
+| Narrower networks, timed on x86 in whole games (`bench/price-shape`, 2026-12-28) |  | rejected |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
@@ -16143,6 +16144,7 @@ node count unchanged unless noted.
 | Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) | the same tree; CPU time -0.82 +/- 0.21% on EPYC 7763 | adopted |
 | The same marks written without a check of the bounds | the same tree; -0.28 +/- 0.38% beyond the tiles | not taken |
 | What a network's width costs, 640 to 1,280 | speed against 1,024 wide on EPYC 7763: 640 +11%, 768 +5%, 896 +4.5%, 1,280 -6% | a measurement |
+| Narrower networks, timed on x86 in whole games (`bench/price-shape`, 2026-12-28) | 896 wide with threat rows 128 +2.9 +/- 1.2%, 896 +2.55 +/- 0.31%, threat rows 128 alone 0.0 +/- 1.1%, 768 +5.8 +/- 0.4% | rejected, but for 768, which waits for its error |
 | NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
@@ -16815,6 +16817,22 @@ node count unchanged unless noted.
   1,024 of 128. With tiles of 64 768 is +6.8 +/- 1.0% and +7.4 +/- 0.6% (5
   rounds).
 - Verdict: a measurement; no width was built.
+
+### Narrower networks, timed on x86 in whole games (`bench/price-shape`, 2026-12-28)
+
+- 0.3.3's networks cut, untrained, each against itself made wide again (same answers, same tree) in the same seats of recorded games:
+  ten runners, 212 seats, control -0.01 +/- 0.16% (e8b3ad0f, run 52201019008). More nodes a second than at 1,024 / 192, in percent:
+
+  | Width / threat rows | All | AVX-512, 7 runners | AVX2, 3 runners | Forecast | M2, cycles a node |
+  |---|---|---|---|---|---|
+  | 896 / 128 | +2.90 +/- 1.22 | +2.03 +/- 1.13 | +4.97 +/- 1.14 | +7 | -8.6 +/- 3.9 |
+  | 896 / 192 | +2.55 +/- 0.31 | +2.46 +/- 0.44 | +2.74 +/- 0.83 | +4.5 | -3.5 +/- 4.5 |
+  | 1,024 / 128 | 0.00 +/- 1.11 | -0.74 +/- 1.11 | +1.72 +/- 0.47 | +2.5 | |
+  | 768 / 192 | +5.77 +/- 0.37 | +5.82 +/- 0.43 | +5.63 +/- 1.84 | +7 | -9.2 +/- 3.6 |
+
+- Verdict: rejected, 896 / 128 (line set before: +5%) and 896 / 192; 768 may still lose 1.0% of error, not read yet. The M2 promised too much: price a shape on x86.
+- Threat rows of 128 gain nothing with AVX-512 through our code (read, not timed): `avx512::span` has a tile for 192 numbers and none for 128,
+  so two tiles of 64 walk the list of rows twice instead of once. AVX2 has one. Who wants rows of 128 writes that tile first.
 
 ### NEON output layer and hash prefetch on ARM
 

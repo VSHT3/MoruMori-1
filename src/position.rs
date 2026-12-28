@@ -204,6 +204,7 @@ const WORTH: [i32; 16] = {
 };
 
 #[derive(Clone, Copy)]
+#[repr(align(32))]
 pub struct Position {
     pub pieces: [u64; 6],
     pub colors: [u64; 2],

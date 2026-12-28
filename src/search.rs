@@ -1987,19 +1987,21 @@ impl Worker {
     /// depth, asked only whether one of them comes within a margin of the
     /// hash score. The answer is how far the best of them fell short (above
     /// zero: the hash move stands alone) and the score they reached. The
-    /// node's own counters are left as they were.
+    /// node's own counters are left as they were. `drop` lowers the bar, not the
+    /// line that the gap is counted from.
     #[allow(clippy::too_many_arguments)]
-    fn singular(&mut self, pos: &Position, e: &TTEntry, beta: i32, depth: i32, ply: usize, cut_node: bool, pv_node: bool) -> (i32, i32) {
+    fn singular(&mut self, pos: &Position, e: &TTEntry, beta: i32, depth: i32, ply: usize, cut_node: bool, pv_node: bool, drop: i32) -> (i32, i32) {
         let s = ply + SS;
         let former = self.stack[s].former_pv && !pv_node;
         let trust = (e.depth - depth).clamp(-3, 3);
         let lead = (e.score - beta).clamp(-128, 128);
         let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * trust + se_lead() * lead / 32;
-        let bar = e.score - depth * margin.max(16) / 256;
+        let line = e.score - depth * margin.max(16) / 256;
+        let bar = line - drop;
         // At depth 0 quiescence would answer, which knows no excluded move.
         let look = ((depth - 1) * se_share() / 100).max(1);
         if let Some(score) = self.told(pos, e.mv, bar, beta, look) {
-            return (bar - score, score);
+            return (line - score, score);
         }
         let owed = self.borrowed;
         let kept = (self.stack[s], self.stack[s + 1]);
@@ -2007,7 +2009,7 @@ impl Worker {
         let score = self.search(pos, bar - 1, bar, look, ply, cut_node);
         (self.stack[s], self.stack[s + 1]) = kept;
         self.tell(pos, e.mv, bar, self.honest(look, owed), score);
-        (bar - score, score)
+        (line - score, score)
     }
 
     /// Whether the side to move may be in a squeeze, where every move spoils
@@ -2482,18 +2484,41 @@ impl Worker {
         let mut gap = 0;
         if test_hash {
             let e = entry.unwrap();
-            let (short, score) = self.singular(pos, &e, beta, depth, ply, cut_node, pv_node);
+            let (mut short, score) = self.singular(pos, &e, beta, depth, ply, cut_node, pv_node, 0);
+            // The test says only that the gap is at least so large.
+            if f_alone_ask() != 0 && (1..40).contains(&short) && !pv_node && !self.stopped {
+                short = self.singular(pos, &e, beta, depth, ply, cut_node, pv_node, 60).0.max(1);
+            }
             if self.stopped {
                 return 0;
             }
             if short > 0 {
                 // Alone: extend, more the further the others fell short.
                 gap = short;
-                let slack = if pv_node { se_pv() } else { 0 } - se_doubt() * doubt / 64;
-                let ramp = |at: i32| ((short - slack) * PLY / (at + 1)).clamp(0, PLY);
+                let slack = if pv_node { se_pv() >> (2 * f_alone_main()) } else { 0 } - se_doubt() * doubt / 64;
+                // (A lone move whose score does not reach beta yet is where a ply more
+                // turned the answer rightly most often for its nodes.)
+                let slack = if f_alone_open() != 0 && !pv_node && e.score < beta { slack - se_second() - 1 } else { slack };
+                // (Counted against a judge five plies deeper: up to nine plies from the
+                // leaves the third ply is right three times as often as wrong and costs
+                // little; from thirteen on the second is a coin flip and costs much.)
+                let near = depth <= 9 && !pv_node;
+                let size = match f_alone_near() {
+                    1 if near => 2 * short,
+                    2 if near => INF,
+                    _ => short,
+                };
+                let ramp = |at: i32| ((size - slack).min(1000) * PLY / (at + 1)).clamp(0, PLY);
                 extension = PLY;
-                if self.stack[s].extended < se_most() {
+                if self.stack[s].extended < se_most() << f_alone_path() && !(f_alone_far() != 0 && depth >= 13 && !pv_node) {
                     extension += ramp(se_second()) + ramp(se_third());
+                }
+                // Off the main line the size of the gap says nothing about what a ply
+                // more is worth, the distance from the leaves nearly everything: a ply
+                // is worth a tenth from thirteen on of what it is up to nine, where the
+                // fifth is still worth its nodes.
+                if f_alone_depth() != 0 && !pv_node && self.stack[s].extended < se_most() {
+                    extension = PLY * if depth <= 9 { 4 } else if depth <= 12 { 2 } else { 1 };
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
@@ -2552,6 +2577,8 @@ impl Worker {
         let mut best_move = Move::NONE;
         let mut seen = 0usize;
         let mut tried = 0usize;
+        // Quiets were left out unsearched.
+        let mut unseen_quiets = false;
         let mut raised = 0;
         // The moves tried, not cleared before: most nodes try one or two.
         let mut quiets = [const { MaybeUninit::<Move>::uninit() }; 64];
@@ -2609,7 +2636,8 @@ impl Worker {
             // they say nothing about how good the quiets are. (RubiChess,
             // Caissa and Koivisto have this idea too.)
             let count = seen as i32 - n_noisies as i32;
-            let praised = quiet && (few + 1..=few * lmp_praised() / 128).contains(&count) && self.quiet_history(pos, mv, at) > 0;
+            let praised = quiet && (few + 1..=few * lmp_praised() / 128).contains(&count) && f_deaf() == 0
+                && self.quiet_history(pos, mv, at) > 0;
             // How far the best so far fell short of what the evaluation
             // promises: then more late quiets are tried, and a bad history
             // excuses less. In check the promise is the evaluation before it.
@@ -2629,9 +2657,10 @@ impl Worker {
                 && !praised
                 && prunable
                 && best_score > -MATE_IN_MAX
-                && !(good_late && static_eval > alpha && self.quiet_history(pos, mv, at) > 0)
+                && !(good_late && static_eval > alpha && f_deaf() == 0 && self.quiet_history(pos, mv, at) > 0)
             {
                 in_vain = good_late as usize;
+                unseen_quiets = true;
                 picker.skip_quiets = true;
                 continue;
             }
@@ -2672,6 +2701,11 @@ impl Worker {
 
             // ----- Is it worth a search at all? -----
             if prunable && best_score > -MATE_IN_MAX {
+                let (own, hist) = if f_deaf() != 0 {
+                    (own + hist * PLY / if quiet { eff_hist_quiet() } else { eff_hist_noisy() }, 0)
+                } else {
+                    (own, hist)
+                };
                 // The depth the move would get, in 1/1024 ply.
                 let reach = (depth * PLY - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
@@ -2688,10 +2722,12 @@ impl Worker {
                             let lifted = at.danger.attacks_dearer(pt, mv.to())
                                 || picker.lifted[0] & bit(mv.from()) != 0 && picker.lifted[1] & bit(mv.to()) != 0;
                             picker.skip_quiets = !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            unseen_quiets = true;
                             continue;
                         }
                     }
                     if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen {
+                        unseen_quiets = true;
                         continue;
                     }
                     // With at most four plies to go a quiet that leaves a piece hanging for
@@ -2700,6 +2736,7 @@ impl Worker {
                     if !in_check && reach <= 4 * PLY {
                         let hanging = hanging.get_or_insert_with(|| Hanging::new(pos, &at.danger));
                         if hanging.leaves(pos, &at.danger, pt, mv) {
+                            unseen_quiets = true;
                             continue;
                         }
                     }
@@ -2714,6 +2751,7 @@ impl Worker {
                         loss += see_hung();
                     }
                     if near && !pos.see_ge(mv, -loss) {
+                        unseen_quiets = true;
                         continue;
                     }
                 } else {
@@ -2947,6 +2985,16 @@ impl Worker {
             };
         }
 
+        // Moves were left out for what they promised, and that was not above
+        // alpha: the evaluation says more of them than the best of the others.
+        if unseen_quiets
+            && !in_check
+            && (if excluded.is_none() { f_unseen_node() } else { f_unseen_test() }) != 0
+            && best_score > -MATE_IN_MAX
+            && best_score < static_eval.min(alpha_before)
+        {
+            best_score = (best_score + static_eval.min(alpha_before)) / 2;
+        }
         // Moves were left out for not beating the draw at hand, so that is all
         // the table may be told of them: another path here may have no draw.
         best_score = best_score.max(least);
@@ -4296,7 +4344,7 @@ mod slow_tests {
             (w.stack[slot].cutoffs, w.stack[slot].static_eval) = (70 + n as i32, 20);
         }
         w.root_depth = 8;
-        w.singular(&pos, &entry, 0, 8, 2, true, false);
+        w.singular(&pos, &entry, 0, 8, 2, true, false, 0);
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
             let left = &w.stack[slot];
             assert!(left.excluded.is_none(), "{n}");

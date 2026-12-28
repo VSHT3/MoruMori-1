@@ -472,6 +472,28 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+
+    // ----- Candidates of 28 December, off: counts in EXPERIMENTS.md -----
+    // Quiets were left out and the evaluation stands above the best score: the
+    // answer goes half way to it. In the test of the hash move, and in all nodes.
+    f_unseen_test = 0, 0, 1;
+    f_unseen_node = 0, 0, 1;
+    // The hash move alone: its second ply at once while its score stands below beta;
+    f_alone_open = 0, 0, 1;
+    // up to nine plies from the leaves its gap counts twice (1) or all three plies are given (2);
+    f_alone_near = 0, 0, 2;
+    // from thirteen plies on it gets one ply and no more;
+    f_alone_far = 0, 0, 1;
+    // its plies follow the distance from the leaves alone: four, two, one;
+    f_alone_depth = 0, 0, 1;
+    // the main line asks a quarter of its gap before the second ply;
+    f_alone_main = 0, 0, 1;
+    // twice as many longer extensions on a path;
+    f_alone_path = 0, 0, 1;
+    // a small gap is asked a second time, 60 lower, for its true size.
+    f_alone_ask = 0, 0, 1;
+    // Measurement only: histories have no say in whether a move is left out.
+    f_deaf = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

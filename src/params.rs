@@ -477,7 +477,7 @@ params! {
     // many centipawns (`Worker::coarse`). From our own counts: where more or less depth changes
     // the move of such a node, the new one is worse nearly as often as better, and looking
     // again where an answer is contested has never won. (Likeness to others not looked for yet.)
-    f_coarse = 0, 0, 1;
+    f_coarse = 1, 0, 1;
     coarse_bar = 4, 1, 50;
 }
 

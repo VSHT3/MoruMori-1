@@ -439,6 +439,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Skipping evaluations far from the window | `exp/skip-eval`, `experiment/tree-lab`, `f_skip` | rejected |
 | A second, small network beside the large one (2026-12-24) | `feature/small-net`, `exp/skip-eval` | rejected |
 | Reverse futility on a guess: what a cheap judge can save (2026-12-25) | `exp/cheap-judge`, `rules/night-two`, `exp/cheap-judge-on`, `exp/skip-eval`, `speed-ratio` | open |
+| Which evaluations are superfluous? (`speed/eval-thrift`, `f_e_guess`, 2026-12-28) | `se_depth`, `count/eval-thrift`, `count/eval-thrift-032`, `count/passes`, `count/guess` | open |
 | What the first layer's rounding costs (2026-12-22) | `--qat`, `--qat-inputs` | measured |
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
@@ -7214,6 +7215,7 @@ reverse: no loss there does not mean a win ("A last stage on results alone", und
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | rejected: played as `exp/skip-eval` with the 1,024 wide network, **-8.2 +/- 7.5** on the node clock 10+0.1, -3.0 +/- 7.6 with the price of speed on v4. Closed |
 | A second, small network beside the large one (`feature/small-net`, 2026-12-24) | asked 200 cp and more from the bound: 3.6% less work, price of its errors 11 Elo (6 to 18); from 12 men downwards 14% less work there, -42.8 +/- 12.4 at 5,000 nodes | rejected, one gate left |
 | Reverse futility on a guess, with the network asked only near the bar (`f_j_guess`, 2026-12-25) | a perfect free judge 80 cp from the bar would save 21% of the cycles; the guess saves 5% and adds 3.5% wrong cuts by a deeper judge | open: one match, forecast +5 (-2 to +11) at 10+0.1 |
+| Which evaluations are superfluous? (`speed/eval-thrift`, `f_e_guess`, 2026-12-28) | next to none: 0.2% unused, 0.6 to 1.5% known before, no way to spare them that pays; the rise since 0.3.2 comes from the tune's constants for the test of the hash move. One exact step, -0.15% instructions; reverse futility on a guess, leaner: a sixth of the evaluations, 1.5% of its cuts turned | exact step ready, the switch open |
 | Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 768: +7.92 +/- 6.31 against 0.2.6's net, node clock 60+0.6, book v4, 2,368 games (H1); +11.8 +/- 8.1 at 10+0.1. 1024: +8.97 +/- 7.13 at 60+0.6, 2,054 games (H1); +4.5 +/- 8.2 at 10+0.1 | both passed; the format is in `main` |
 | The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) | +7.5 +/- 7.8 over `qs768kb4` at 10+0.1 (2,000 games); **+13.14 +/- 10.25** over 0.2.6's net at 60+0.6 (1,058 games, H1); gauntlet at 120+1 **3634** against `main`'s 3615 on the Blitz scale (960 games each) | passed; the plain net to beat |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
@@ -8035,6 +8037,70 @@ reverse: no loss there does not mean a win ("A last stage on results alone", und
 - Verdict: open. The one match: `exp/cheap-judge-on` against `exp/cheap-judge`, node clock 10+0.1, 4,000 games, `0 10`, after `speed-ratio`; no
   match if its speed in whole games is under +3%. H0 or under +2 closes it, with the small net and the early exit.
 - To extend: not in one build with `f_c_rfp_hang`, `f_c_rfp_pawn`, `f_c_rfp_raw_half` or `f_p_rfp_calm`, which the guess does not know.
+
+### Which evaluations are superfluous? (`speed/eval-thrift`, `f_e_guess`, 2026-12-28)
+
+- EvalThrift, Alexander's side. Base `977d30c` (what becomes 0.3.4), bench 1276886, one thread, i9-13900K.
+- Question: 0.3.3 asks its network 0.510 times a node in bench, 0.3.2 did 0.457 times. Which of these evaluations are for nothing?
+- **Answer: next to none.** 0.2% are never used, 0.6 to 1.5% had been known before, and every way to save those costs more than it saves.
+  What can be saved lies in evaluations that only say on which side of a bar a node is, and that changes the tree.
+- Counted in whole games of ours with the tables carried, Hash 64: 48 sides of games at 100,000 nodes a move (298 million nodes), 16 at 1,000,000
+  (1.1 billion). In games it is 0.395 +/- 0.016 and 0.355 +/- 0.036 evaluations a node (0.3.2: 0.363 and 0.328): bench asks far more than a game.
+- **1. Who asks, and what for** (percent of all evaluations):
+
+  | | 100,000 | 1,000,000 |
+  |---|---|---|
+  | quiescence | 47.9 | 46.8 |
+  | by the parent, before a late move's first look | 38.8 | 38.7 |
+  | main nodes as they are entered | 13.3 | 14.5 |
+  | *of all these:* child of a null move | 6.9 | 7.6 |
+  | below a null move, ProbCut, the test of the hash move | 12.7, 4.0, 14.1 | 17.4, 5.5, 17.4 |
+  | **what came of it:** cut by reverse futility | 36.8 (28.7 at one ply) | 36.8 (26.9) |
+  | stood pat above beta | 27.6 | 26.7 |
+  | quiescence went on: a capture cut, none did, nothing to try | 4.8, 6.9, 8.7 | 4.6, 6.7, 8.9 |
+  | cut by null move or ProbCut | 1.3 | 1.7 |
+  | a move cut, no move did | 6.9, 7.0 | 7.2, 7.3 |
+  | never used: a draw is at hand | 0.24 | 0.22 |
+
+  Nodes that never ask: 18% end in the hash table, 7% are in check, 1.4% are tests, 32% find their evaluation in the table. Nodes cut from the table or
+  by a draw are cut before the network is asked. Four in five of the views computed after a move or in quiescence are used by no later evaluation.
+- **2. Known already.** The same position under the same key in one search: 0 to 3 in 100,000, so the table forgets nothing that matters at once. Under another
+  count of moves without a capture or pawn move, or pushed out since an earlier move: 0.56 +/- 0.29% and 1.51 +/- 0.71%. The line, written before, was 3%. A
+  store of 16,384 evaluations would find 0.10 and 0.05%, one of 262,144 0.41 and 0.26%; a look into it costs one in every hundred
+  evaluations or more [estimate]. Not built. The draw at hand would have to be looked for at every late move, and is not exact, as the evaluation goes into the table.
+- **3. Where 0.3.3's rise comes from** (the same 24 sides of games by six builds, each on top of the last): null move and honest table 0.0 +/- 1.4%,
+  **the tune of 131 constants +7.3 +/- 1.3%**, three networks +0.2, five rules +1.2, hanging pieces and castling rights +0.1. No repair and no rule, but the tune.
+  Put back to 0.3.2's values in 0.3.3 (20 sides): all of them -6.4 +/- 1.3%, the six of the test of the hash move alone **-4.9 +/- 1.5%**, the calm ply -2.0 +/- 1.8;
+  the null move's +2.3 +/- 1.6, reverse futility's +1.8 +/- 1.4. No single constant does it (`se_depth` 5 alone -1.0 +/- 1.5).
+  Such tests go over ground whose evaluations are in the table: fewer tests, fewer cheap nodes. So the new evaluations are not idle, the cheap nodes are missing.
+  Null moves are made half as often again as in 0.3.2 (their children 6.4% of all nodes for 4.2%).
+- The price of it is smaller than it looks: with all constants put back a node takes -1.5 +/- 1.0% instructions, with those of the test -2.8 +/- 1.3%. By the
+  curvature of our tunes (0.065 Elo a step squared) these six going all the way back would lose about what they win. No match.
+- **4. One exact step** (`d8ec3a7`): after a null move the network was asked with a copy of the accumulators above, and rows were fetched for a move that was not
+  made. Now such a ply has none and shares those of the last move. **-0.146 +/- 0.015% instructions** a node on stretches of whole games, -0.13% in bench; bench
+  equal, all tests pass (every accumulator is compared with a fresh one there). In time -1.0 +/- 0.9% from only 21 valid rounds, which says no more than the sign.
+- **5. With a changed tree:**
+
+  | What | Share | Decisions it turns | Verdict |
+  |---|---|---|---|
+  | **reverse futility on a guess** (`f_e_guess`) | 66 cuts for 1,000 nodes, about a sixth of all evaluations | 1.5% of the cuts would not be made today; 0.43% wrong by the node's own search | built, off |
+  | the child of a null move takes minus the evaluation above | 6.9 and 7.6% | 22 to 25% at the best offset: being on move is worth 105 +/- 109 (one deviation) | dead |
+  | null moves left out when they are foretold to fail (lead, hanging pieces, what being on move was worth by these pawns) | 9 to 10% of those that go straight to quiescence | 5 to 10% of them would have cut | 0.2% of the time at most: not built |
+
+  A null move that goes straight to quiescence costs 1.3 nodes and spares 11 when it cuts; it pays from a chance of 11 to 14% on, and even at a lead of 0 to 50 it cuts in 34%.
+- **`f_e_guess`** is the idea of the record above in a leaner form over today's search: the network's word before the move and what such moves changed so far, the
+  same margins (20/16 mean errors, 4/16 more a ply, 10 cp), no lesson from the swing, one function asked in two places. Counted beside today's search at 100,000
+  nodes a move, 24 sides of games, 159 million nodes: at one ply 53.6 guessed cuts for 1,000 nodes, 1.6% turned and 0.48% wrong; at two 7.0, 1.35 and 0.34%; at
+  three 2.8, 0.6 and 0.07%; from four on 0.2% turned, 0.01% wrong. 70% of the wrong ones miss beta by less than 25. This judge is the search of the same
+  depth; the deeper one of 25 December said 3.5% more wrong cuts in all. Instructions a node, its own tree: bench -3.8%, bench to depth 16 -6.9%. **Whole games not measured yet,
+  and bench asks more often than a game,** so expect less there.
+- Forecast: -3 (-8 to +2) at equal nodes, +1 (-4 to +6) at 60+0.6 with its speed. Lines: out if it saves under 3% of the time a node in whole games, or reads below
+  -10 at 50,000 nodes a move. A match was begun and had to give up its machine after 51 games (26.5 points for the switch): that says nothing.
+- Learned: a count of evaluations is no price. Under the tune the evaluations rose by 7% and the instructions by about 1.5%.
+- Trap: `perf stat` on a processor with two kinds of cores stretches the counts of a program that changes between them (+/- 8% where +/- 1% is there). Bind it to one kind.
+- Verdict: the exact step is ready for 0.3.4; `f_e_guess` is open, its two runs lie ready as `scripts/eval_thrift_morning.sh` on `count/passes`. Its own tests, plain and with options, have not
+  been run yet; the exact step passed them in the plain build.
+- Code: `speed/eval-thrift` (`d8ec3a7` exact, `59fae1c` the switch); counting, not to be merged: `count/eval-thrift`, `count/eval-thrift-032`, `count/passes`, `count/guess`.
 
 ### What the first layer's rounding costs (2026-12-22)
 

@@ -1109,7 +1109,7 @@ impl Picker {
             let piece = pos.piece_on(from);
             let pt = type_of(piece);
             let mut s = w.quiet_history(pos, m, at)
-                + f_hist_level()
+                + w.level(pos, m, at)
                 + at.danger.stake(pt, from, to) * order_threat() / 32;
             s += order_check() * at.danger.gives_check(pt, to) as i32;
             s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
@@ -1486,6 +1486,13 @@ impl Worker {
         [1, 2, 4].map(|back| self.stack[s - back].cont * 768)
     }
 
+    /// What is taken off the sum of the histories (`f_hist_level`).
+    #[inline(always)]
+    fn level(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
+        let taught = f_level_taught() == 0 || hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) != 0;
+        f_hist_level() * taught as i32
+    }
+
     /// What all tables together say of a quiet move.
     #[inline(always)]
     fn quiet_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
@@ -1496,7 +1503,7 @@ impl Worker {
             + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
             + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four())
             / 128
-            - f_hist_level()
+            - self.level(pos, mv, at)
     }
 
     /// Continuation histories remember longer than the from-to table: they
@@ -4448,9 +4455,9 @@ mod slow_tests {
             w.learn_quiet(&pos, mv, &at, 1000);
             let of = |side: usize| w.hist.main[main_index(side, at.danger.by_any, mv)];
             assert!(of(pos.stm) > 0 && of(pos.stm ^ 1) == 0, "{fen}");
-            assert!(w.quiet_history(&pos, mv, &at) + f_hist_level() > 0, "{fen}");
+            assert!(w.quiet_history(&pos, mv, &at) + w.level(&pos, mv, &at) > 0, "{fen}");
             w.clear();
-            assert_eq!(w.quiet_history(&pos, mv, &at) + f_hist_level(), 0, "{fen}");
+            assert_eq!(w.quiet_history(&pos, mv, &at) + w.level(&pos, mv, &at), 0, "{fen}");
         }
         deep(move || {
             w.iterate(&Position::startpos(), &Limits { depth: Some(8), silent: true, ..Limits::default() });

@@ -481,6 +481,8 @@ params! {
     f_swing_kin = 0, 0, 1;
     // Taken off the sum of the histories, so that as many quiets are left out as before.
     f_hist_level = 0, -20000, 20000;
+    // The same only where the from-to table has been taught this move.
+    f_level_taught = 0, 0, 1;
     // What a quiet may hope for grows by whole steps up to three plies only, a quarter of
     // them beyond, and counts its history for itself.
     f_fut_bend = 0, 0, 1;

@@ -52,20 +52,23 @@ macro_rules! count {
     };
 }
 
-/// The threat bookkeeping of one ply.
+/// The threat bookkeeping of one ply. What every move writes comes first: it
+/// shares a cache line with the flags before it (`Entry`).
 #[derive(Clone, Copy)]
+#[repr(C)]
 pub(super) struct Ply {
-    /// The move and the position before it, until a view first needs what they
-    /// change (`Ply::find_changes`): a third of the moves made lead to
-    /// positions that no evaluation needs.
-    waiting: bool,
-    mv: Move,
+    /// The position before the move, where the search has it (`Accumulators::push`).
     prev: *const Position,
+    /// What the move changes is still to be found, once a view needs it
+    /// (`Ply::find_changes`): a third of the moves made lead to positions that
+    /// no evaluation needs.
+    waiting: bool,
+    /// Both kings' squares after the move.
+    ksq: [u8; 2],
+    mv: Move,
     deltas: Deltas,
     #[cfg(pawn_pairs)]
     pawns: Skeletons,
-    /// Both kings' squares after the move.
-    ksq: [u8; 2],
 }
 
 impl Ply {

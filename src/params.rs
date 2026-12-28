@@ -109,6 +109,18 @@ params! {
     // The swing of the evaluation at which a quiet move earns by itself.
     hist_swing = 10, 0, 24, 1.0;
     swing_most = 1192, 200, 5000, 110.0;
+    // Middles of what the evaluation loses over a move, in centipawns: from which the
+    // lesson above counts; up to which a spared move is taken to have done no harm; above
+    // which reverse futility calls it a loss; and the middle of the trend over two plies.
+    // (Set when a quiet lost about 20. It loses 110 today: medians 72, 119 and 76 at these
+    // three places, and the trend has its middle at 77.)
+    swing_mid = 0, -50, 250, 12.0;
+    back_mid = 0, -50, 300, 15.0;
+    worse_mid = 0, -50, 250, 12.0;
+    trend_mid = 48, -50, 128, 8.0;
+    // Taken off the sum of a quiet's histories wherever its size counts. It moves with
+    // swing_mid: 110 there raises the sum by about 6,200.
+    hist_level = 0, -12000, 16000, 600.0;
 
     // A quiet move that no reply answers, where one was expected to, earns
     // this much for each place it stood back in its list, from the given

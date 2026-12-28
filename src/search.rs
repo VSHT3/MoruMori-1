@@ -128,8 +128,6 @@ const MEN: i32 = 16;
 const PLIES: i32 = 13;
 /// Place in its list of the move that led to a node.
 const PLACE: i32 = 4;
-/// Trend of the evaluation where it stands at beta or above, in centipawns.
-const RISE: i32 = 48;
 /// Size of the correction.
 const DOUBT: i32 = 20;
 /// How far the best move so far lies below alpha.
@@ -1106,6 +1104,7 @@ impl Picker {
             let piece = pos.piece_on(from);
             let pt = type_of(piece);
             let mut s = w.quiet_history(pos, m, at)
+                + hist_level()
                 + at.danger.stake(pt, from, to) * order_threat() / 32;
             s += order_check() * at.danger.gives_check(pt, to) as i32;
             s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
@@ -1492,6 +1491,7 @@ impl Worker {
             + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
             + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four())
             / 128
+            - hist_level()
     }
 
     /// Continuation histories remember longer than the from-to table: they
@@ -2271,12 +2271,12 @@ impl Worker {
             // was probably a good one, whatever the search later says.
             // (Like idea: Stockfish, Obsidian, Clover, Viridithas, Triumviratus.)
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
-                let bonus = (-hist_swing() * swing).clamp(-swing_most(), swing_most());
+                let bonus = (-hist_swing() * (swing - swing_mid())).clamp(-swing_most(), swing_most());
                 hint(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
-            if previous.spared >= again_back() && swing <= 0 {
+            if previous.spared >= again_back() && swing <= back_mid() {
                 depth += 1;
             } else if previous.spared >= PLY && depth >= 2 && !former_pv && swing > again_drop() {
                 depth -= 1;
@@ -2304,10 +2304,10 @@ impl Worker {
             if !in_check && !former_pv && depth <= prune_depth() + 1 && eval < MATE_IN_MAX && beta > -MATE_IN_MAX {
                 let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
                     - rfp_better() * improving as i32
-                    - rfp_swing() * (swing > 0) as i32
+                    - rfp_swing() * (swing > worse_mid()) as i32
                     + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
                     + rfp_doubt() * doubt / 64
-                    - rfp_trend() * (slope - RISE) / 128
+                    - rfp_trend() * (slope - trend_mid()) / 128
                     + rfp_men() * men(pos) * depth / 64
                     - rfp_place() * place(previous.number) / 8;
                 // Up to two pieces of ours under attack by cheaper ones move the
@@ -2338,7 +2338,7 @@ impl Worker {
                 && !must_move
                 && eval >= beta
                 && static_eval
-                    >= beta - nmp_margin_depth() * depth + nmp_margin_base() - nmp_trend() * (slope - RISE) / 128
+                    >= beta - nmp_margin_depth() * depth + nmp_margin_base() - nmp_trend() * (slope - trend_mid()) / 128
                         + nmp_doubt() * (doubt - DOUBT) / 64
                 && !previous.mv.is_none()
                 && pos.has_non_pawn_material(pos.stm)
@@ -4427,9 +4427,9 @@ mod slow_tests {
             w.learn_quiet(&pos, mv, &at, 1000);
             let of = |side: usize| w.hist.main[main_index(side, at.danger.by_any, mv)];
             assert!(of(pos.stm) > 0 && of(pos.stm ^ 1) == 0, "{fen}");
-            assert!(w.quiet_history(&pos, mv, &at) > 0, "{fen}");
+            assert!(w.quiet_history(&pos, mv, &at) + hist_level() > 0, "{fen}");
             w.clear();
-            assert_eq!(w.quiet_history(&pos, mv, &at), 0, "{fen}");
+            assert_eq!(w.quiet_history(&pos, mv, &at) + hist_level(), 0, "{fen}");
         }
         deep(move || {
             w.iterate(&Position::startpos(), &Limits { depth: Some(8), silent: true, ..Limits::default() });

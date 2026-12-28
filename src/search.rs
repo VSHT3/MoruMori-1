@@ -2691,7 +2691,15 @@ impl Worker {
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
-                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
+                        // (Counted, 1.6 million quiets: a look finds a move for its nodes by how
+                        // far the evaluation is below alpha, nearly the same at every depth.)
+                        let grown = if f_fut_bend() != 0 {
+                            let plain = (reach - hist * PLY / eff_hist_quiet()).max(0);
+                            fut_mult() * (plain.min(3 * PLY) + (plain - 3 * PLY).max(0) / 4) / PLY + (hist - 5000) / 300
+                        } else {
+                            fut_mult() * reach / PLY
+                        };
+                        let hope = static_eval + fut_base() + grown + fut_doubt() * doubt / 64
                             + fut_trend() * slope / 128
                             + fut_men() * men(pos) / 8;
                         if hope <= alpha {

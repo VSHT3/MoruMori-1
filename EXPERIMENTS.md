@@ -13598,6 +13598,9 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Counted in 14 whole games (949 moves, both builds side by side, tables kept, ordinary pages):
   +5.2 +/- 0.5% instructions, +5.1 +/- 0.6% cycles, cycles beyond instructions -0.1 +/- 0.4%. So the
   rule waits for no memory. Likely it takes away nodes that are cheaper than those that stay.
+- The way of pricing, checked on it: whole recorded games on ten GitHub runners, 228 seats, the
+  builds with and without the rule at every move, tables kept: +4.35 +/- 0.32%. The match had
+  said +4.4 +/- 0.3, so prices taken this way need no correction.
 - Verdict: measured. Price a rule over whole games with the tables kept. A match on the real
   clock gives it for nothing: its PGNs hold the speed of every move.
 

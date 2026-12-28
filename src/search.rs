@@ -2099,8 +2099,18 @@ impl Worker {
         if self.id != 0 || self.borrowed != owed { honest | LENT } else { honest }
     }
 
+    /// The score of `pos` from `depth` plies, or from quiescence where none is left. (Said where it
+    /// is called: quiescence is then not entered through the door of `search_on`, which saves many
+    /// registers and makes much room.)
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    #[inline(always)]
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        if depth <= 0 { self.qsearch(pos, alpha, beta, ply) } else { self.search_on(pos, alpha, beta, depth, ply, cut_node) }
+    }
+
+    /// `search` with a depth above zero.
+    #[allow(clippy::too_many_arguments)]
+    fn search_on(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -2109,9 +2119,6 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
-        if depth <= 0 {
-            return self.qsearch(pos, alpha, beta, ply);
-        }
         self.pv_len[ply] = 0;
         self.nodes += 1;
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {

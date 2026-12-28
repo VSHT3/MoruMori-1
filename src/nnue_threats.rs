@@ -633,6 +633,8 @@ impl Accumulators {
         } else {
             0
         };
+        // The views whose first numbers are still to be summed, and their numbers of rows.
+        let mut late = [None; N];
         for k in 0..N {
             let (persp, v) = (persps[k], views[k]);
             count!(PLIES, 1);
@@ -680,12 +682,28 @@ impl Accumulators {
             }
             count!(PIECE_ROWS, na - threat.0 + ns - threat.1);
             let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
+            #[cfg(all(target_feature = "avx2", not(avx512)))]
+            if sparse::LATE {
+                late[k] = Some((na, ns));
+                let fuse = fuse.as_mut().map(|(l1, stm)| (&mut **l1, (persp ^ *stm) * (HIDDEN / 2)));
+                sparse::rows_behind(out, src, &add[threat.0..], &sub[threat.1..], fuse);
+                continue;
+            }
             match &mut fuse {
                 // The side to move's products come first.
                 Some((l1, stm)) => {
                     sparse::update_transform_rows(out, src, add, sub, threat, l1, (persp ^ *stm) * (HIDDEN / 2))
                 }
                 None => sparse::apply_rows(out, src, add, sub, threat),
+            }
+        }
+        #[cfg(all(target_feature = "avx2", not(avx512)))]
+        for k in 0..N {
+            if let Some((na, ns)) = late[k] {
+                let own = 2 * *part + persps[k];
+                let (add, sub) = unsafe { (adds[k][..na].assume_init_ref(), subs[k][..ns].assume_init_ref()) };
+                let fuse = fuse.as_mut().map(|(l1, stm)| (&mut **l1, (persps[k] ^ *stm) * (HIDDEN / 2)));
+                sparse::rows_front(&mut e.vals[own], &before.vals[own], add, sub, fuse);
             }
         }
     }

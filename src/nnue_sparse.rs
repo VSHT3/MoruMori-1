@@ -448,6 +448,43 @@ unsafe fn listed(rows: &[*const i8], k: usize) -> *const i8 {
 #[cfg(all(threats, target_feature = "avx2", not(avx512)))]
 const SPLIT: bool = THREAT_HIDDEN <= HIDDEN / 2 && HIDDEN % 128 == 0;
 
+/// Whether a step sums what only piece rows reach first, for both views
+/// (`rows_behind`), and the numbers that threat rows reach last (`rows_front`), so that
+/// those rows have time to arrive.
+#[cfg(threats)]
+pub const LATE: bool = cfg!(all(target_feature = "avx2", not(avx512))) && THREAT_HIDDEN <= HIDDEN / 2 && HIDDEN % 128 == 0;
+
+/// The values from `THREAT_HIDDEN` on, `add` and `sub` being the piece rows alone;
+/// with `fuse` (the products and where those of the view begin) also the
+/// products of which both factors are then there.
+#[cfg(all(threats, target_feature = "avx2", not(avx512)))]
+#[inline(never)]
+pub fn rows_behind(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8], sub: &[*const i8], fuse: Option<(&mut Input, usize)>) {
+    let (o, s) = (out.as_mut_ptr(), src.as_ptr());
+    unsafe {
+        match fuse {
+            Some((l1, base)) => by_shape!(add, sub, (0, 0), |pa, ps| {
+                avx2::span(o, s, THREAT_HIDDEN, HIDDEN / 2, pa, ps);
+                avx2::second_half::<THREAT_HIDDEN>(o, s, pa, ps, l1, base)
+            }),
+            None => by_shape!(add, sub, (0, 0), |pa, ps| avx2::span(o, s, THREAT_HIDDEN, HIDDEN, pa, ps)),
+        }
+    }
+}
+
+/// The first `THREAT_HIDDEN` values, which every row reaches, and with `fuse` the
+/// products that `rows_behind` left.
+#[cfg(all(threats, target_feature = "avx2", not(avx512)))]
+#[inline(never)]
+pub fn rows_front(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8], sub: &[*const i8], fuse: Option<(&mut Input, usize)>) {
+    unsafe {
+        avx2::span(out.as_mut_ptr(), src.as_ptr(), 0, THREAT_HIDDEN, add, sub);
+        if let Some((l1, base)) = fuse {
+            avx2::products::<THREAT_HIDDEN>(out.as_ptr(), l1, base);
+        }
+    }
+}
+
 /// `apply_rows` fused with `transform` of the result.
 #[cfg(threats)]
 #[inline(never)]
@@ -938,7 +975,7 @@ mod avx2 {
         const H: usize = HIDDEN / 2;
         unsafe {
             apply_span(out, src, H, add, sub, threat);
-            by_shape!(add, sub, threat, |pa, ps| second_half(out, src, pa, ps, l1, base));
+            by_shape!(add, sub, threat, |pa, ps| second_half::<0>(out, src, pa, ps, l1, base));
         }
     }
 
@@ -949,9 +986,10 @@ mod avx2 {
     /// four piece rows. Measured 0.8% faster than 128 values on a Zen 3.
     #[cfg(threats)]
     #[inline(always)]
-    unsafe fn second_half(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8], l1: &mut Input, base: usize) {
+    pub unsafe fn second_half<const FROM: usize>(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8], l1: &mut Input, base: usize) {
         const H: usize = HIDDEN / 2;
         const T: usize = 64;
+        const { assert!(FROM % T == 0) };
         const R: usize = T / 16;
         unsafe {
             let zero = _mm256_setzero_si256();
@@ -962,6 +1000,9 @@ mod avx2 {
                 rows_into(&mut acc, H + jt, H + jt + T / 2, add, sub);
                 for r in 0..R {
                     _mm256_storeu_si256(out.add(H + jt + 16 * r).cast(), acc[r]);
+                }
+                if jt < FROM {
+                    continue;
                 }
                 // As in `transform`.
                 for g in 0..T / 32 {
@@ -975,6 +1016,29 @@ mod avx2 {
                     let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u8;
                     l1.mark(mask, base + j);
                 }
+            }
+        }
+    }
+
+    /// The products of the first `N` values of `acc` with those of its second half.
+    #[cfg(threats)]
+    #[inline(always)]
+    pub unsafe fn products<const N: usize>(acc: *const i16, l1: &mut Input, base: usize) {
+        const H: usize = HIDDEN / 2;
+        unsafe {
+            let zero = _mm256_setzero_si256();
+            let top = _mm256_set1_epi16(255);
+            let bytes = l1.bytes().add(base);
+            for j in (0..N).step_by(32) {
+                // As in `transform`.
+                let a0 = _mm256_slli_epi16::<6>(_mm256_min_epi16(_mm256_max_epi16(load(acc.add(j)), zero), top));
+                let a1 = _mm256_slli_epi16::<6>(_mm256_min_epi16(_mm256_max_epi16(load(acc.add(j + 16)), zero), top));
+                let p0 = _mm256_mulhrs_epi16(a0, _mm256_min_epi16(load(acc.add(H + j)), top));
+                let p1 = _mm256_mulhrs_epi16(a1, _mm256_min_epi16(load(acc.add(H + j + 16)), top));
+                let v = _mm256_packus_epi16(p0, p1);
+                _mm256_storeu_si256(bytes.add(j).cast(), v);
+                let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u8;
+                l1.mark(mask, base + j);
             }
         }
     }

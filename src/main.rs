@@ -98,6 +98,7 @@ fn run_command() {
     match args.first().map(String::as_str) {
         None => uci::run(),
         Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
+        Some("count") => search::count::run(&args[1..]),
         Some("perft") => {
             if !perft_suite() {
                 std::process::exit(1);

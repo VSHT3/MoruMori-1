@@ -14,6 +14,8 @@
 //! first look goes, and how deep a second look goes. The hash move is
 //! measured directly against all other moves instead (`singular`).
 
+#[path = "count.rs"]
+pub mod count;
 use crate::attacks::{
     between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks,
 };
@@ -2509,6 +2511,27 @@ impl Worker {
                 // How far the best of the others came above the bar.
                 extension = (extension - se_over() * ((-short).min(128) - OVER) / 64).min(0);
             }
+            if count::on() {
+                let dark = |x: i32| if in_check { 3000 } else { count::far(x) };
+                let facts = [
+                    e.score - beta,
+                    e.bound as i32,
+                    e.depth - depth,
+                    dark(static_eval - beta),
+                    dark(own_eval - beta),
+                    doubt,
+                    improving as i32,
+                    in_check as i32,
+                    former_pv as i32,
+                    e.mv.is_noisy() as i32,
+                    men(pos),
+                    ply as i32,
+                    previous.number,
+                    self.stack[s].extended,
+                    self.root_depth,
+                ];
+                self.tested(pos, e.mv, beta, depth, ply, cut_node, pv_node, short, score, plies(extension.max(0)), &facts);
+            }
         }
 
         // ----- The facts of the node, as effort spared to each of its moves -----
@@ -2548,6 +2571,7 @@ impl Worker {
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
         let mut picker = Picker::new(tt_move, false);
+        let mut left = [0i32; 7];
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut seen = 0usize;
@@ -2632,6 +2656,7 @@ impl Worker {
                 && !(good_late && static_eval > alpha && self.quiet_history(pos, mv, at) > 0)
             {
                 in_vain = good_late as usize;
+                left[0] += 1;
                 picker.skip_quiets = true;
                 continue;
             }
@@ -2688,10 +2713,12 @@ impl Worker {
                             let lifted = at.danger.attacks_dearer(pt, mv.to())
                                 || picker.lifted[0] & bit(mv.from()) != 0 && picker.lifted[1] & bit(mv.to()) != 0;
                             picker.skip_quiets = !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            left[1] += 1;
                             continue;
                         }
                     }
                     if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen {
+                        left[2] += 1;
                         continue;
                     }
                     // With at most four plies to go a quiet that leaves a piece hanging for
@@ -2700,6 +2727,7 @@ impl Worker {
                     if !in_check && reach <= 4 * PLY {
                         let hanging = hanging.get_or_insert_with(|| Hanging::new(pos, &at.danger));
                         if hanging.leaves(pos, &at.danger, pt, mv) {
+                            left[3] += 1;
                             continue;
                         }
                     }
@@ -2714,6 +2742,7 @@ impl Worker {
                         loss += see_hung();
                     }
                     if near && !pos.see_ge(mv, -loss) {
+                        left[4] += 1;
                         continue;
                     }
                 } else {
@@ -2721,10 +2750,12 @@ impl Worker {
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
                         let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
                         if hope <= alpha {
+                            left[5] += 1;
                             continue;
                         }
                     }
                     if near && !pos.see_ge(mv, -see_noisy() * depth * risk / 128 - hist * see_hist() / 1024) {
+                        left[6] += 1;
                         continue;
                     }
                 }
@@ -2945,6 +2976,49 @@ impl Worker {
             } else {
                 self.drawn(ply)
             };
+        }
+
+        if count::on() && best_score.abs() < MATE_IN_MAX && alpha.abs() < MATE_IN_MAX && !pv_node && !must_move {
+            let mut all = [0i32; 2];
+            for &m in pos.legal_moves().as_slice() {
+                if m != excluded {
+                    all[m.is_noisy() as usize] += 1;
+                }
+            }
+            let cut = (!best_move.is_none()) as i32;
+            let seen = count::Seen {
+                quiets: n_quiets as i32 + cut * !best_move.is_noisy() as i32,
+                noisies: n_noisies as i32 + cut * best_move.is_noisy() as i32,
+                all_quiets: all[0],
+                all_noisies: all[1],
+                left,
+                best: best_score,
+                alpha: alpha_before,
+            };
+            if testing {
+                count::lab().test = seen;
+            }
+            if best_score <= alpha_before && least == -INF {
+                let dark = |x: i32| if in_check { 3000 } else { count::far(x) };
+                let facts = [
+                    dark(static_eval - alpha),
+                    dark(own_eval - alpha),
+                    doubt,
+                    improving as i32,
+                    in_check as i32,
+                    cut_node as i32,
+                    former_pv as i32,
+                    entry.map_or(0, |e| e.bound as i32),
+                    entry.map_or(-30, |e| e.depth - depth),
+                    entry.map_or(3000, |e| if e.bound == 0 { 3000 } else { count::far(e.score - alpha) }),
+                    tt_move.is_none() as i32,
+                    previous.number,
+                    men(pos),
+                    ply as i32,
+                    at.danger.threatened.count_ones() as i32,
+                ];
+                self.failed_low(pos, ply, depth, &seen, testing, &facts);
+            }
         }
 
         // Moves were left out for not beating the draw at hand, so that is all

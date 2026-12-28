@@ -486,6 +486,7 @@ impl TT {
 
     #[inline(always)]
     fn bucket(&self, hash: u64) -> &Bucket {
+        let hash = hash ^ unsafe { crate::search::count::SALT };
         unsafe { self.buckets.get_unchecked(place(hash, self.buckets.len())) }
     }
 
@@ -495,12 +496,13 @@ impl TT {
     }
 
     pub fn probe(&self, hash: u64, ply: usize) -> Option<TTEntry> {
+        let salt = unsafe { crate::search::count::SALT };
         // Every slot is read, the first last: whether and where the position stands cannot be
         // foretold, and a wrong guess costs more than the four comparisons.
         let mut found = 0;
         for e in self.bucket(hash).0.iter().rev() {
             let data = e[1].load(Relaxed);
-            found = std::hint::select_unpredictable(e[0].load(Relaxed) ^ data == hash, data, found);
+            found = std::hint::select_unpredictable(e[0].load(Relaxed) ^ data == hash ^ salt, data, found);
         }
         // (An empty slot is all zero.)
         if found == 0 {
@@ -527,6 +529,7 @@ impl TT {
         let (depth, lent) = (depth & (LENT - 1), depth & LENT);
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
+        let hash = hash ^ unsafe { crate::search::count::SALT };
         let mut slot = &bucket.0[0];
         let mut worst = i32::MAX;
         for e in &bucket.0 {

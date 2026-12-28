@@ -495,20 +495,20 @@ impl TT {
     }
 
     pub fn probe(&self, hash: u64, ply: usize) -> Option<TTEntry> {
-        for e in &self.bucket(hash).0 {
+        // Every slot is read, the first last: whether and where the position stands cannot be
+        // foretold, and a wrong guess costs more than the four comparisons.
+        let mut found = 0;
+        for e in self.bucket(hash).0.iter().rev() {
             let data = e[1].load(Relaxed);
-            // Stores fill the first empty slot. Slots never become empty
-            // again until the whole table is cleared between games.
-            if data == 0 {
-                break;
-            }
-            if e[0].load(Relaxed) ^ data == hash {
-                let mut entry = unpack(data);
-                entry.score = score_from_tt(entry.score, ply);
-                return Some(entry);
-            }
+            found = std::hint::select_unpredictable(e[0].load(Relaxed) ^ data == hash, data, found);
         }
-        None
+        // (An empty slot is all zero.)
+        if found == 0 {
+            return None;
+        }
+        let mut entry = unpack(found);
+        entry.score = score_from_tt(entry.score, ply);
+        Some(entry)
     }
 
     #[allow(clippy::too_many_arguments)]

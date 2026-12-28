@@ -472,6 +472,13 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // A node surely far above beta is cut without asking the network, on a guess:
+    // by so many mean errors of such guesses (1/16), more for each ply of depth,
+    // and so many centipawns.
+    f_e_guess = 0, 0, 1;
+    e_guess_errors = 20, 0, 160;
+    e_guess_deeper = 4, 0, 64;
+    e_guess_room = 10, 0, 100;
 }
 
 #[cfg(feature = "tune")]

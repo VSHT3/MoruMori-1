@@ -46,9 +46,11 @@ the computer has cores to spare, and a quarter to half of the free memory.
   switch off. Use the openings and the adjudication of your app.
 - It plays standard chess and Chess960 (`UCI_Chess960`), no other variant. Its
   network has learned from standard chess only.
-- Besides `Hash` it takes about 80 MB of memory with one thread, 135 to 180 MB with
-  four and up to 290 MB with sixteen. Of that, 50 to 90 MB are the second network, which
-  comes in with the second thread (`HelperFile`, below).
+- Besides `Hash` the engine takes 81 MB of memory with one thread, 179 MB with four and
+  289 MB with sixteen (counted on Linux); 72 MB of it are the second network, which comes in
+  with the second thread (`HelperFile`, below). A task manager then shows about 110 MB more
+  than for 0.3.3, because it also counts pages of the program file, which the system can take
+  back.
 - `Move Overhead` can stay at 30. If it still loses on time, please open an
   issue with the time control and the app.
 - On Windows it uses large memory pages if the account has the right to them (see
@@ -130,8 +132,8 @@ UCI options, as a chess app shows them:
 | `UCI_ShowWDL` | Shows beside every score how many of 1000 such games the side to move wins, draws and loses (`score cp 78 wdl 503 496 1`). The numbers come from 4,000 games of our own versions against each other at 60 seconds and 0.6 a move, by score and number of men; against other opponents or at other speeds more games are decided. For display only: the engine does not play by them. |
 | `UCI_Chess960` | Plays Chess960 (Fischer random chess): the king and rooks castle from wherever they start, castling is written as the king taking its own rook (`f1h1`), and `KQkq` in a position mean the outermost rooks. Chess apps set it themselves (default off). Normal chess is the same with it, but for the way castling is written. |
 | `Move Overhead` | Milliseconds kept back on every move for the app and the system (default 30, at most 5000). What a slow app takes beyond that, the engine measures during the game and plans with, so there is no need to raise it. |
-| `EvalFile` | A network file to use instead of the built-in one; `<none>` switches to the hand-written evaluation. |
-| `HelperFile` | A second network, for searches with several threads. The files for Windows and Linux PCs have one, and so has what you build yourself on a 64-bit PC or Mac; the file for phones and ARM and the web page do not, and do not know this option. With several threads every second helper thread (the second thread, the fourth, ...) asks that network instead of the first one. Two networks err in different places, and what one finds the other reads in the hash table. `<built-in>` (default) is the partner of the built-in first network and of no other: if `EvalFile` names a file, all threads ask that file, unless a file is named here too, which must have the same shape. `<none>`: all threads ask the first network. Measured with four threads only: +6.3 ± 4.2 Elo in 4,000 games at 60 seconds and 0.6 a move. It takes 50 to 90 MB of memory, from the moment `Threads` goes above 1 until it goes back; with one thread it changes nothing and is not in memory. It is ready with `readyok`; a program that sends `go` without `isready` after setting `Threads` loses about a tenth of a second of the clock once. |
+| `EvalFile` | A network file to use instead of the built-in one; `<none>` switches to the hand-written evaluation. An app that remembers a file here goes on using it after an update; `<built-in>` gives the networks of the new version. |
+| `HelperFile` | A second network, for searches with several threads. The files for Windows and Linux PCs have one, and so has what you build yourself on a 64-bit PC or Mac; the file for phones and ARM and the web page do not, and do not know this option. With several threads every second helper thread (the second thread, the fourth, ...) asks that network instead of the first one. Two networks err in different places, and what one finds the other reads in the hash table. `<built-in>` (default) is the partner of the built-in first network and of no other: if `EvalFile` names a file, all threads ask that file, unless a file is named here too, which must have the same shape. `<none>`: all threads ask the first network. Measured with four threads only: +6.3 ± 4.2 Elo in 4,000 games at 60 seconds and 0.6 a move. It takes about 72 MB of memory, from the moment `Threads` goes above 1 until it goes back; with one thread it changes nothing and is not in memory. It is ready with `readyok`; a program that sends `go` without `isready` after setting `Threads` loses about a tenth of a second of the clock once. |
 | `NodeTime` | For testing only: when set, the engine counts that many nodes as one millisecond and keeps its own clock for the game, so a match on the clock is immune to machine load. Leave it at 0. |
 
 ## For programmers

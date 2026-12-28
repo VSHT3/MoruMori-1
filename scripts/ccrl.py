@@ -27,14 +27,17 @@ NAME, VERSION = PACKAGE['name'], PACKAGE['version']
 # As the engine names itself (src/uci.rs): with the "-1" the CCRL made "MoruMori 1.0.2.7" of 0.2.7.
 TITLE = f'MoruMori {VERSION}'
 NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
-# Size of the network file, and the node count of `bench 13` (the `Bench:` line
+# SHA-256 of the network file, and the node count of `bench 13` (the `Bench:` line
 # of the commit being released): every package is checked against both.
-NETWORK_BYTES = 41646560
+NETWORK_SHA256 = '9eb061586246ebbeb9f87bd5fa86757c90544e0207442e55a5183e2837d8f03f'
 # The helper threads' network, in the files for PCs if `default` in Cargo.toml names "helper".
+# The bench has one thread and never asks it: only the SHA-256 shows that it is damaged.
 HELPER = ROOT / 'nets' / f'{NAME}-helper.nnue'
-HELPER_BYTES = 41646560
+HELPER_SHA256 = 'c363c395bfac5093be91ec657b4db8b9989e706ad39c6082477a897d72f754be'
 WITH_HELPER = 'helper' in MANIFEST['features'].get('default', [])
 BENCH = 1270577
+# The version whose matches the post in `draft` tells of: who writes new figures there changes it.
+FIGURES_OF = '0.3.3'
 
 # Name, compiler flags, processors, and the number of runners that try the
 # build (which processor a runner has is chance); with 0 it gets no file of its
@@ -119,13 +122,15 @@ def verify_elf(binary, build):
 
 
 def verify_binary(binary, build):
-    check(NETWORK.stat().st_size == NETWORK_BYTES, 'Another network: update NETWORK_BYTES (and BENCH)')
-    held = binary.count(NETWORK.read_bytes())
-    check(held == 1, f'The checked-in network is in the file {held} times, not once')
+    networks = [(NETWORK, NETWORK_SHA256, 1)]
     if WITH_HELPER:
-        check(HELPER.stat().st_size == HELPER_BYTES, 'Another network for the helpers: update HELPER_BYTES')
-        held, wanted = binary.count(HELPER.read_bytes()), int(build != ARM)
-        check(held == wanted, f'The network of the helpers is in the file {held} times, not {wanted}')
+        networks.append((HELPER, HELPER_SHA256, int(build != ARM)))
+    for file, digest, wanted in networks:
+        network = file.read_bytes()
+        check(hashlib.sha256(network).hexdigest() == digest,
+              f'{file.name} is damaged or another network: if it is meant to be, update its SHA-256 (and BENCH)')
+        held = binary.count(network)
+        check(held == wanted, f'{file.name} is in the program {held} times, not {wanted}')
     if build in UNIX:
         verify_elf(binary, build)
         return
@@ -191,7 +196,8 @@ def bench(*command):
 def game(*command, threads=2):
     """What the bench does not reach: two threads, a new hash table, several
     lines, pondering, Chess960, two games in a row. An instruction the processor
-    lacks ends the program in the middle, and the answers are not complete."""
+    lacks ends the program in the middle, and the answers are not complete. Only
+    the files for PCs come here, and their second thread has a network of its own."""
     commands = 'uci\n'
     for options, start in (({'Threads': threads, 'Hash': 64, 'MultiPV': 3, 'UCI_ShowWDL': 'true'}, 'startpos moves e2e4 e7e5'),
                            ({'Threads': 1, 'Hash': 8, 'MultiPV': 1, 'Ponder': 'true'}, 'fen 8/5pk1/6p1/1p1Rp2p/1P2P2P/2r3P1/5PK1/8 w - - 0 40'),
@@ -204,6 +210,9 @@ def game(*command, threads=2):
     answers = len(re.findall(r'^bestmove [a-h][1-8]', result.stdout, re.M))
     check(result.returncode == 0 and answers == 9 and not result.stderr,
           f'{command[-1]}: exit {result.returncode}, {answers} of 9 moves, {result.stderr or result.stdout[-500:]}')
+    if WITH_HELPER and threads > 1:
+        check('asks a second network' in result.stdout and 'refused' not in result.stdout,
+              f'{command[-1]}: the helper threads have no network of their own')
 
 
 def halves(executable, sde):
@@ -337,17 +346,18 @@ def get_package(sha):
 
 
 def draft(digest):
+    complete()
     url = f'https://github.com/{PROJECT}/releases/download/v{VERSION}/{ZIP}'
     subject = f'{TITLE} — CCRL 40/15 and Blitz testing request'
     body = f'''Hi, we’re Damián and Alexander, both from Slovakia. Could you test {TITLE} for CCRL 40/15 and Blitz?
 
 Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https://github.com/{PROJECT}
 Authors: Damián and Alexander (Slovakia). AI-assisted: we wrote it with AI coding assistance.
-Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas, Stormphrax, Pawnocchio, Berserk, Caissa and Triumviratus. No code or weights from them; two old search rules that lie close to Stockfish's are named in HISTORY.md. The three embedded neural networks were trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as their teacher).
+Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas, Stormphrax, Pawnocchio, Berserk, Caissa and Triumviratus. No code or weights from them; two old search rules that lie close to Stockfish's are named in HISTORY.md. The embedded neural networks (three{', and three more for searches with several threads' if WITH_HELPER else ''}) were trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as their teacher).
 
 Estimated strength: our own estimate for {TITLE} is about 3,762 ± 8 on the Blitz scale and 3,616 ± 8 on 40/15, one thread, from 2,520 games at 60+0.6 (64 MB hash, our openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0: 405 wins, 378 losses, 1,737 draws. 0.3.2 had 3,752 ± 11 and 3,607 ± 11 against the same five. They put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
 
-Against 0.3.2 it scored +22 ± 7 Elo in 1,950 games at 60+0.6 (468 wins, 344 losses, 1,138 draws); 0.3.2 had scored +29 ± 6 against 0.3.1 in a similar match, and +15 ± 8 of that showed against other engines. {TITLE} has three networks: one for 22 or more men on the board, and for fewer men one with a queen on the board and one without; that scored +12 ± 7 against the same engine with the two of 0.3.2. The first also sees who may still castle. It keeps one and a half increments (one second without an increment) in hand for a slow moment.
+Against 0.3.2 it scored +22 ± 7 Elo in 1,950 games at 60+0.6 (468 wins, 344 losses, 1,138 draws); 0.3.2 had scored +29 ± 6 against 0.3.1 in a similar match, and +15 ± 8 of that showed against other engines. Each search thread has three networks: one for 22 or more men on the board, and for fewer men one with a queen on the board and one without; that scored +12 ± 7 against the same engine with the two of 0.3.2. The first also sees who may still castle. It keeps one and a half increments (one second without an increment) in hand for a slow moment.
 
 Windows x64 download (one file for every processor with AVX2; on many newer ones it uses AVX-512): {url}
 SHA-256: {digest}
@@ -371,7 +381,7 @@ def publish(digests, url):
     releases = json.loads(run('gh', 'release', 'list', '-R', PROJECT, '--json', 'tagName', '--limit', '100'))
     if not any(r['tagName'] == tag for r in releases):
         run('gh', 'release', 'create', tag, '-R', PROJECT, '--verify-tag', '--title', TITLE,
-            '--notes', f'{CREDIT}. {ZIP}: Windows x64 UCI engine with embedded network, for processors with AVX2 or AVX-512. SHA-256: {digest}{others}')
+            '--notes', f'{CREDIT}. {ZIP}: Windows x64 UCI engine with embedded networks, for processors with AVX2 or AVX-512. SHA-256: {digest}{others}')
     assets = json.loads(run('gh', 'release', 'view', tag, '-R', PROJECT, '--json', 'assets'))['assets']
     there = {asset['name'] for asset in assets}
     missing = [str(OUT / name) for name in (stem(b) + '.zip' for b in digests) if name not in there]
@@ -388,7 +398,9 @@ def publish(digests, url):
 def complete():
     """Refuse while a text still has a hole: a name in capitals (digits may follow)
     between double square brackets, or a name in brackets behind TODO, stands for a
-    number we do not have yet."""
+    number we do not have yet. The figures of another version are no better than none."""
+    check(FIGURES_OF == VERSION, f'The strength figures in the post are those of {FIGURES_OF}, not of {VERSION}: '
+                                 'write the new ones in `draft` (scripts/ccrl.py) and change FIGURES_OF')
     holes = subprocess.run(['git', 'grep', '-InoE', r'\[\[[A-Z][A-Z0-9]*\]\]|TODO\([a-z-]+\)'], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
     # git says 1 when it found none; with 0 or a fault of its own nothing goes out.
     check(holes.returncode == 1, f'Not ready, numbers are still missing:\n{holes.stdout or holes.stderr}'.rstrip())
@@ -415,7 +427,7 @@ def main():
     if args.action in ('halves', 'phones', 'package', 'speed'):
         {'halves': halves, 'phones': phones, 'package': package, 'speed': speed}[args.action](*args.values)
         return
-    complete()
+    complete()  # before the builds, and `draft` asks once more
     sha = run('git', 'rev-parse', 'HEAD')
     check(not run('git', 'status', '--porcelain', '--untracked-files=no'), 'Use a clean checkout.')
     check(sha == run('gh', 'api', f'repos/{PROJECT}/commits/main', '-q', '.sha'), 'Pull main first.')

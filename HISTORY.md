@@ -60,6 +60,16 @@ threads.
 **In so far** (bench 1270577; 0.3.3 has 1276886, and the repair of the draw makes the
 difference).
 
+One repair that changes what is played, with one thread too (Alexander's side):
+
+- **A draw at hand.** A side that can bring back an earlier position can have a draw, so for
+  that side the position is worth at least a draw. When the search asked whether it is worth
+  more than that, the answer could still be a score below the draw, in 1.7% of such positions,
+  and the hash table then remembered the move that had led there as better than it is. Now the
+  answer is never below the draw. No match shows a gain, and we expect none: together with one
+  more small repair, which is not in, it read -7.4 +/- 16.1 in 280 games at 400,000 nodes a
+  move, which leaves open whether it gains or costs a little. It is what moves the bench.
+
 One thing for more than one thread:
 
 - **A second network for half of the threads.** Every second helper thread asks networks of
@@ -72,7 +82,7 @@ One thing for more than one thread:
   other ideas in one trial, and +4.3 +/- 6.1 in a match at 60+0.6 (2,000 games). Other numbers
   of threads were not measured.
   - With one thread nothing changes: the same moves, and the second network is not in memory.
-    With more it takes 50 to 90 MB, and a tenth of a second once, when `Threads` is set.
+    With more it takes about 72 MB, and a tenth of a second once, when `Threads` is set.
   - The files for PCs have about 85 MB instead of 43. The one for phones and ARM does not
     have it. Who builds the engine leaves it out with `--no-default-features`; the option
     is `HelperFile` ([docs/using.md](docs/using.md#options)).

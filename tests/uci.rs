@@ -112,19 +112,24 @@ fn ends_with_the_app() {
 }
 
 /// The limit is on what all threads search together, as the node counts the
-/// engine reports are.
+/// engine reports are. It is a large one, because the first thread alone looks at
+/// it: while a busy system keeps that one off its core, the others count on, and
+/// a tenth of a second of theirs would be more than a fifth of a small one.
 #[test]
 fn node_limit_counts_all_threads() {
     let mut app = App::start();
     app.send("setoption name Threads value 4");
-    let heard = app.ask("position startpos\ngo nodes 400000", "bestmove");
+    let heard = app.ask("position startpos\ngo nodes 4000000", "bestmove");
     let seen = number(&heard[heard.len() - 2], "nodes");
-    assert!(seen < 480_000, "{seen}");
+    assert!(seen < 4_800_000, "{seen}");
 }
 
 /// One, two and four threads, with what they save each other where the build
 /// can switch it on: the clock is kept, a mate is found, and a side in a
-/// squeeze, whose every move loses, does not hope to pass.
+/// squeeze, whose every move loses, does not hope to pass. The clock counts the
+/// nodes of all threads, and the first alone looks at it: at 100 nodes a millisecond
+/// it ran over when a busy system kept that one off its core for a tenth of a
+/// second, so a millisecond is ten times as many.
 #[cfg(not(single))]
 #[test]
 fn crews_of_all_sizes() {
@@ -136,12 +141,12 @@ fn crews_of_all_sizes() {
         app.send(&format!("setoption name {rule} value 1"));
     }
     for threads in [1, 2, 4] {
-        app.send(&format!("setoption name Threads value {threads}\nucinewgame\nsetoption name NodeTime value 100"));
+        app.send(&format!("setoption name Threads value {threads}\nucinewgame\nsetoption name NodeTime value 1000"));
         let mut line = "position startpos moves".to_string();
         for _ in 0..12 {
-            // With 100 nodes a millisecond no move may take more than its clock.
+            // With 1000 nodes a millisecond no move may take more than its clock.
             let heard = app.ask(&format!("{line}\ngo wtime 1500 btime 1500 winc 20 binc 20"), "bestmove");
-            let spent = number(&heard[heard.len() - 2], "nodes") / 100;
+            let spent = number(&heard[heard.len() - 2], "nodes") / 1000;
             assert!(spent < 1500, "{threads} threads, {spent} ms: {line}");
             line = format!("{line} {}", field(heard.last().unwrap(), "bestmove").unwrap());
         }

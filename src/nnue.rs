@@ -81,6 +81,11 @@ pub use threat_acc::print_stats;
 #[cfg(threats)]
 use threat_acc::refresh;
 
+/// A second network for some of the threads.
+#[cfg(helper)]
+#[path = "nnue_second.rs"]
+pub mod second;
+
 /// Whether rooks have a say in which network answers where there is no queen,
 /// and whether queens have one, or the men alone.
 const ROOKS_ASK: bool = differ(0, 1);
@@ -245,16 +250,21 @@ const fn left_out(heavy: Heavy) -> usize {
 /// would refuse the file and play on with the hand-written evaluation.
 const _: () = {
     if let Some((bytes, threats, pairs)) = BUNDLED {
-        let whole = BODY + if threats { THREAT_BYTES } else { 0 } + if pairs { PAIR_BYTES } else { 0 };
-        let mut part = 0;
-        while part < PARTS {
-            #[cfg(threats)]
-            let whole = whole - if LEAN { left_out(heavy_of(part)) } else { 0 };
-            assert!(bytes[part] == whole, "the network file to build with is not whole: its size is not what its header says");
-            part += 1;
-        }
+        whole(bytes, threats, pairs, LEAN);
     }
 };
+
+#[cfg_attr(not(threats), allow(unused_variables))]
+const fn whole(bytes: [usize; PARTS], threats: bool, pairs: bool, lean: bool) {
+    let whole = BODY + if threats { THREAT_BYTES } else { 0 } + if pairs { PAIR_BYTES } else { 0 };
+    let mut part = 0;
+    while part < PARTS {
+        #[cfg(threats)]
+        let whole = whole - if lean { left_out(heavy_of(part)) } else { 0 };
+        assert!(bytes[part] == whole, "the network file to build with is not whole: its size is not what its header says");
+        part += 1;
+    }
+}
 
 /// The heavy pieces that may stand on the boards of a `part` of the build.
 #[cfg(threats)]
@@ -339,8 +349,6 @@ static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
 thread_local! {
     /// A network for the test on this thread alone: the others go on without.
     pub static TEST_NETWORK: std::cell::Cell<Option<&'static Network>> = const { std::cell::Cell::new(None) };
-    /// The same for the helpers' own one.
-    pub static TEST_SECOND: std::cell::Cell<Option<&'static Network>> = const { std::cell::Cell::new(None) };
 }
 
 /// The active network, if one is loaded.
@@ -560,6 +568,8 @@ fn copy(net: &Network) -> *mut Network {
 /// better calls `free`.
 fn install(net: *mut Network) {
     NETWORK.store(net, Relaxed);
+    #[cfg(helper)]
+    second::first_is_built_in(false);
 }
 
 /// Give back the memory of a network that is no longer the active one.
@@ -573,7 +583,8 @@ pub unsafe fn free(net: &'static Network) {
     unsafe { crate::tt::free(net.cast(), room()) };
 }
 
-/// A network once more, in the memory next to the thread that made the copy: a machine with several memories reads its own much faster.
+/// A network once more, in the memory next to the thread that made the copy: a
+/// machine with several memories reads its own much faster.
 #[derive(Default)]
 pub struct Nearby(Option<(*const Network, *mut Network)>);
 
@@ -631,6 +642,8 @@ pub fn init() {
     let bundled = load(EMBEDDED);
     #[cfg(feature = "hosted")]
     let bundled = read(crate::single::host::NetworkFile::open());
+    #[cfg(all(embedded_net, helper))]
+    second::first_is_built_in(bundled.is_ok());
     #[cfg(any(embedded_net, feature = "hosted"))]
     if let Err(e) = bundled {
         eprintln!("built-in network rejected: {e}");
@@ -655,66 +668,23 @@ pub fn bundled_for_tests() -> &'static Network {
 
 /// The network of a file whose bytes are here already.
 pub fn load(bytes: &[u8]) -> Result<(), String> {
-    install(made(bytes)?);
-    Ok(())
-}
-
-/// The network of these bytes, in memory of its own.
-fn made(bytes: &[u8]) -> Result<*mut Network, String> {
     let net = place();
     if net.is_null() {
         std::alloc::handle_alloc_error(room());
     }
-    // SAFETY: the memory is `place`'s, and given back if nothing came of it.
-    unsafe {
-        if let Err(e) = write(bytes, net) {
-            crate::tt::free(net.cast(), room());
-            return Err(e);
-        }
-    }
-    Ok(net)
+    // SAFETY: the memory is `place`'s.
+    install(unsafe { filled(net, bytes)? });
+    Ok(())
 }
 
-/// Another network of this build's shape, for every second helper thread (UCI
-/// `HelperFile`): two networks err in different places, and what each finds the
-/// other reads in the hash table. A thread evaluates for itself anyway, so the
-/// second opinion costs no work. (Like idea: Triumviratus.)
-static SECOND: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
-
-/// The helpers' own network, if there is one.
-pub fn second() -> Option<&'static Network> {
-    #[cfg(test)]
-    return TEST_SECOND.get();
-    #[cfg(not(test))]
-    unsafe {
-        SECOND.load(Relaxed).as_ref()
-    }
-}
-
-/// Whether a file looks like one for the helpers: its first bytes only, so that
-/// one thread, which has no use for it, pays nothing.
-pub fn could_be_second(path: &str) -> Result<(), String> {
-    use std::io::Read;
-    let mut front = Vec::new();
-    let read = std::fs::File::open(path).and_then(|file| file.take(HEADER as u64).read_to_end(&mut front));
-    read.map_err(|e| format!("cannot read {path}: {e}"))?;
-    begins_right(&front)
-}
-
-/// The network of this file for the helpers, or none, in place of the one before.
+/// The network of these bytes, at `net`, which is given back if nothing comes of it.
 ///
 /// # Safety
-/// Nothing uses the one before any more.
-pub unsafe fn set_second(path: Option<&str>) -> Result<(), String> {
-    let old = SECOND.swap(std::ptr::null_mut(), Relaxed);
-    if !old.is_null() {
-        // SAFETY: made by `made`, with this layout.
-        unsafe { std::alloc::dealloc(old.cast(), room()) };
-    }
-    if let Some(path) = path {
-        SECOND.store(made(&std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?)?, Relaxed);
-    }
-    Ok(())
+/// `net` is from `place` and not null.
+unsafe fn filled(net: *mut Network, bytes: &[u8]) -> Result<*mut Network, String> {
+    // SAFETY: the caller's promise; made with this layout.
+    unsafe { write(bytes, net).inspect_err(|_| crate::tt::free(net.cast(), room()))? };
+    Ok(net)
 }
 
 /// Every part of a file, one after the other, to where the network is to be.
@@ -846,6 +816,8 @@ fn read_to(file: impl std::io::Read, net: &mut Network) -> Result<(), String> {
 /// Switch back to the hand-written evaluation.
 pub fn unload() {
     NETWORK.store(std::ptr::null_mut(), Relaxed);
+    #[cfg(helper)]
+    second::first_is_built_in(false);
 }
 
 /// Orientation of one view: vertical flip for Black, horizontal mirror when

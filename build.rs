@@ -27,7 +27,13 @@
 // Bits 9-11 of word 13 are their rank distance R (1-5; 0 means 5, any two
 // ranks), which fixes PAIR_RANKS; MORUMORI_PAIR_RANKS sets it for made-up
 // rows (default 5).
-use std::path::PathBuf;
+//
+// A second network for every second helper thread (src/nnue_second.rs) comes with
+// --features helper, on 64-bit computers alone (`has_helpers`). It is
+// nets/MoruMori-1-helper.nnue, the partner of the first by default, or the file
+// named by MORUMORI_HELPER; with `none` or without a file the program has none until
+// HelperFile names one. It has the shape of the first.
+use std::path::{Path, PathBuf};
 
 /// Which network of the file answers for which boards.
 #[allow(dead_code)]
@@ -35,6 +41,7 @@ use std::path::PathBuf;
 mod answers;
 
 const DEFAULT: &str = "nets/MoruMori-1.nnue";
+const HELPER: &str = "nets/MoruMori-1-helper.nnue";
 
 fn main() {
     println!("cargo::rerun-if-changed={DEFAULT}");
@@ -49,6 +56,8 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
     println!("cargo::rustc-check-cfg=cfg(passenger)");
+    println!("cargo::rustc-check-cfg=cfg(helper)");
+    println!("cargo::rustc-check-cfg=cfg(embedded_helper)");
     host_without_threads();
     host_without_system();
 
@@ -86,6 +95,7 @@ fn main() {
     // rows are among these; and whether rows that no board can ask are missing.
     let mut weights = None;
     let mut lean = false;
+    let mut partner = None;
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
@@ -142,8 +152,14 @@ fn main() {
         weights = Some((each.iter().map(|net| net.len() - answers::front(net)).collect::<Vec<_>>(), threat_set == 2, pawn_pairs));
         if std::env::var_os("CARGO_FEATURE_NET_APART").is_none() {
             println!("cargo::rustc-cfg=embedded_net");
+            if has_helpers() {
+                partner = bundle_helper(&root, chosen.is_some(), &bytes);
+            }
         }
         println!("cargo::rustc-env=MORUMORI_BUNDLED_NET={}", path.display());
+    }
+    if has_helpers() {
+        println!("cargo::rustc-cfg=helper");
     }
     if version == 3 {
         println!("cargo::rustc-cfg=sparse_net");
@@ -233,7 +249,53 @@ fn main() {
          #[cfg_attr(not(pawn_pairs), allow(dead_code))]\n\
          pub const PAIR_RANKS: usize = {pair_ranks};\n"
     );
-    std::fs::write(out, text).unwrap();
+    std::fs::write(out, text + &partner.unwrap_or_default()).unwrap();
+}
+
+/// Whether the program is for a computer with room for a second network, and is to
+/// have one: not a phone, for which the static file for ARM is too, nor an app, a
+/// page or a system without threads.
+fn has_helpers() -> bool {
+    let target = |key: &str| std::env::var(key).unwrap_or_default();
+    let (os, arch) = (target("CARGO_CFG_TARGET_OS"), target("CARGO_CFG_TARGET_ARCH"));
+    let computer = matches!(os.as_str(), "linux" | "windows" | "macos") && target("CARGO_CFG_TARGET_POINTER_WIDTH") == "64";
+    let phones_too = arch != "x86_64" && target("CARGO_CFG_TARGET_ENV") == "musl";
+    let off = ["SINGLE", "LIBRARY"].iter().any(|f| std::env::var_os(format!("CARGO_FEATURE_{f}")).is_some());
+    std::env::var_os("CARGO_FEATURE_HELPER").is_some() && computer && !phones_too && !off
+}
+
+/// The second network, beside a first with these bytes, which was `chosen` or is
+/// the one of the repository. Returns what the source is told of it.
+fn bundle_helper(root: &Path, chosen: bool, first: &[u8]) -> Option<String> {
+    println!("cargo::rerun-if-env-changed=MORUMORI_HELPER");
+    let named = std::env::var("MORUMORI_HELPER").ok().filter(|s| !s.is_empty());
+    let path = match named.as_deref() {
+        Some("none") => return None,
+        None if chosen => return None,
+        named => root.join(named.unwrap_or(HELPER)),
+    };
+    println!("cargo::rerun-if-changed={}", path.display());
+    if named.is_none() && !path.exists() {
+        println!("cargo::warning={HELPER} is not there: the helper threads ask the first network");
+        return None;
+    }
+    let second = std::fs::read(&path).unwrap_or_else(|e| panic!("MORUMORI_HELPER names {}: {e}", path.display()));
+    // Magic, format, shape; the threat and pawn-pair rows with their width. The
+    // form may be the lean one or not.
+    let shape = |net: &[u8]| (net[..20].to_vec(), net[56], net[57] & 0xCF, net[60..64].to_vec());
+    let read = |file| answers::networks(file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert!(second.len() >= 64 && shape(&second) == shape(first), "{} has not the shape of the first network", path.display());
+    let ((nets, who), (partners, partner_who)) = (read(&second), read(first));
+    assert!(nets.len() == partners.len() && who == partner_who, "{} parts the boards in another way than the first network", path.display());
+    println!("cargo::rustc-cfg=embedded_helper");
+    println!("cargo::rustc-env=MORUMORI_HELPER_NET={}", path.display());
+    let weights: Vec<_> = nets.iter().map(|net| net.len() - answers::front(net)).collect();
+    Some(format!(
+        "/// The helpers' own network: bytes of weights in each part, and whether it has the lean form.\n\
+         pub const PARTNER: ([usize; {}], bool) = ({weights:?}, {});\n",
+        nets.len(),
+        answers::is_lean(&second)
+    ))
 }
 
 /// `cfg(single)`: no threads to start (src/single.rs), because the target has

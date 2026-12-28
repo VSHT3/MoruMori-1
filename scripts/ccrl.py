@@ -21,7 +21,8 @@ PROJECT = 'VSHT3/MoruMori-1'
 WORKFLOW = 'ccrl.yml'
 ARTIFACT = 'ccrl-windows-x64-1'
 OUT = ROOT / 'data/ccrl'
-PACKAGE = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']
+MANIFEST = tomllib.loads((ROOT / 'Cargo.toml').read_text())
+PACKAGE = MANIFEST['package']
 NAME, VERSION = PACKAGE['name'], PACKAGE['version']
 # As the engine names itself (src/uci.rs): with the "-1" the CCRL made "MoruMori 1.0.2.7" of 0.2.7.
 TITLE = f'MoruMori {VERSION}'
@@ -29,6 +30,10 @@ NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
 # Size of the network file, and the node count of `bench 13` (the `Bench:` line
 # of the commit being released): every package is checked against both.
 NETWORK_BYTES = 41646560
+# The helper threads' network, in the files for PCs if `default` in Cargo.toml names "helper".
+HELPER = ROOT / 'nets' / f'{NAME}-helper.nnue'
+HELPER_BYTES = 41646560
+WITH_HELPER = 'helper' in MANIFEST['features'].get('default', [])
 BENCH = 1276886
 
 # Name, compiler flags, processors, and the number of runners that try the
@@ -117,6 +122,10 @@ def verify_binary(binary, build):
     check(NETWORK.stat().st_size == NETWORK_BYTES, 'Another network: update NETWORK_BYTES (and BENCH)')
     held = binary.count(NETWORK.read_bytes())
     check(held == 1, f'The checked-in network is in the file {held} times, not once')
+    if WITH_HELPER:
+        check(HELPER.stat().st_size == HELPER_BYTES, 'Another network for the helpers: update HELPER_BYTES')
+        held, wanted = binary.count(HELPER.read_bytes()), int(build != ARM)
+        check(held == wanted, f'The network of the helpers is in the file {held} times, not {wanted}')
     if build in UNIX:
         verify_elf(binary, build)
         return

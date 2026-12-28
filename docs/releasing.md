@@ -22,6 +22,13 @@ with code 1 (`src/cpu.rs`). The script checks every package against the size of
 the network and the node count of `bench` (`NETWORK_BYTES`, `BENCH`), so a new
 network or search needs its numbers there.
 
+Whether the files for PCs carry a second network for the helper threads
+(`HelperFile` in [using](using.md)) is one word in `Cargo.toml`: `default =
+["helper"]` with it, `default = []` without. With it `nets/MoruMori-1-helper.nnue` has
+to be there, and the file is twice as large. What runs with one thread is the same
+either way. The file for phones and ARM never has it, nor have the web page, the apps
+and the builds for 32 bits or without threads (`has_helpers` in `build.rs`).
+
 Two more ZIPs have one static file each: the same two builds for Linux, and
 one for Android phones and 64-bit ARM Linux. They pass the same tests, the ARM
 file also on two emulated phone processors, an old and a newer one. A file that

@@ -200,6 +200,7 @@ pub struct Shared {
     /// A copy of the network for every place of the crew.
     networks: Vec<Mutex<Nearby>>,
     /// The same of the helpers' own network, for those places that ask it.
+    #[cfg(helper)]
     seconds: Vec<Mutex<Nearby>>,
     /// What the tests of hash moves have found (`answer`): 32 bits of the
     /// position and the move, the thread that asked, whether the move stood
@@ -220,19 +221,22 @@ impl Shared {
             nodes: (0..crew.threads()).map(|_| AtomicU64::new(0)).collect(),
             hit: Mutex::new(None),
             networks: (0..crew.places()).map(|_| Mutex::default()).collect(),
+            #[cfg(helper)]
             seconds: (0..crew.places()).map(|_| Mutex::default()).collect(),
             told: (0..if crew.threads() > 1 { TOLD } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
             crew,
         })
     }
     /// The network this thread asks, or the copy of it at the thread's place: the
-    /// active one, or for threads 1, 3, ... the helpers' own if there is one. The
-    /// hand-written evaluation is for all.
+    /// active one, or for threads 1, 3, ... the helpers' own if there is one. (Played
+    /// with four threads, of which two are such.) The hand-written evaluation is for
+    /// all.
     fn network(&self, thread: usize) -> Option<&'static Network> {
-        let active = nnue::network()?;
-        let (net, copies) = match nnue::second() {
+        let (net, copies) = (nnue::network()?, &self.networks);
+        #[cfg(helper)]
+        let (net, copies) = match nnue::second::second() {
             Some(second) if thread % 2 == 1 => (second, &self.seconds),
-            _ => (active, &self.networks),
+            _ => (net, copies),
         };
         Some(match copies.get(self.crew.place(thread)) {
             None => net,
@@ -3590,13 +3594,14 @@ mod thread_tests {
     /// Every second helper asks the network made for it, in a copy of its own
     /// where the machine has several places, and searches with that one:
     /// `Worker::evaluate` compares every evaluation with a fresh one.
+    #[cfg(helper)]
     #[test]
     fn every_second_helper_asks_its_own_network() {
         crate::tests::init();
         let test = || {
             let nets = [1, 2].map(|seed| &*Box::leak(nnue::random_network(seed)));
             nnue::TEST_NETWORK.set(Some(nets[0]));
-            nnue::TEST_SECOND.set(Some(nets[1]));
+            nnue::second::TEST_SECOND.set(Some(nets[1]));
             let pos = Position::startpos();
             let (sh, spread) = (Shared::new(1, 4), Shared::with(1, crate::machine::imagined(&[2, 1, 1], 20)));
             for id in 0..4 {
@@ -3621,10 +3626,10 @@ mod thread_tests {
                 });
                 assert!(w.nodes > 100 && std::ptr::eq(w.net.unwrap(), nets[id % 2]), "thread {id}: {} nodes", w.nodes);
             }
-            nnue::TEST_SECOND.set(None);
+            nnue::second::TEST_SECOND.set(None);
             assert!(std::ptr::eq(sh.network(1).unwrap(), nets[0]));
             // Who has switched to the hand-written evaluation means all threads.
-            nnue::TEST_SECOND.set(Some(nets[1]));
+            nnue::second::TEST_SECOND.set(Some(nets[1]));
             nnue::TEST_NETWORK.set(None);
             assert!(sh.network(1).is_none());
         };

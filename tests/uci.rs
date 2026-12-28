@@ -232,7 +232,7 @@ fn networks_replace_each_other() {
 /// Every second helper thread asks a network of its own. One thread never does,
 /// nor does it keep that network in memory; what cannot be one is refused in
 /// words; and it stays through other options, other sizes and a new game.
-#[cfg(not(single))]
+#[cfg(helper)]
 #[test]
 fn helpers_with_their_own_network() {
     let bytes = std::fs::read(BUNDLED).unwrap();
@@ -305,6 +305,92 @@ fn helpers_with_their_own_network() {
     }
 }
 
+/// The second network that is built in comes with the second thread, before
+/// `readyok` or the first move, and goes with it. It is the partner of the first
+/// one that is built in and of no other.
+#[cfg(embedded_helper)]
+#[test]
+fn the_built_in_partner_comes_and_goes() {
+    let bytes = std::fs::read(BUNDLED).unwrap();
+    let other = std::env::temp_dir().join(format!("MoruMori-1-foreign-{}.nnue", std::process::id()));
+    std::fs::write(&other, &bytes).unwrap();
+    let file = other.to_str().unwrap();
+    let set = |app: &mut App, options: &[(&str, &str)]| {
+        for (name, value) in options {
+            app.send(&format!("setoption name {name} value {value}"));
+        }
+        said(&app.rest())
+    };
+    fn said(heard: &[String]) -> bool {
+        heard.iter().any(|l| l.contains("asks a second network"))
+    }
+    let think = "position startpos\ngo depth 8";
+
+    // Before the first `isready`, and from then on through a new game and another
+    // table; back to one thread, whose search is as before; and once more.
+    let mut app = App::start();
+    assert!(!set(&mut app, &[]));
+    let nodes = |heard: Vec<String>| heard.iter().filter(|l| l.contains(" nodes ")).map(|l| number(l, "nodes")).collect::<Vec<_>>();
+    let alone = nodes(app.ask(think, "bestmove"));
+    drop(app);
+    let mut app = App::start();
+    assert!(set(&mut app, &[("Threads", "4")]));
+    app.ask(think, "bestmove");
+    app.send("ucinewgame");
+    app.ask(think, "bestmove");
+    assert!(set(&mut app, &[("Hash", "8")]) && set(&mut app, &[("Threads", "2")]));
+    assert!(!set(&mut app, &[("Threads", "1"), ("Hash", "16")]));
+    assert_eq!(nodes(app.ask(&format!("ucinewgame\n{think}"), "bestmove")), alone);
+    assert!(set(&mut app, &[("Threads", "4")]));
+
+    // Without an `isready` the first `go` has to wait, on its own clock, and a
+    // `stop` right behind it finds an engine that answers.
+    for _ in 0..3 {
+        assert!(!set(&mut app, &[("Threads", "1")]));
+        let heard = app.ask("setoption name Threads value 4\nposition startpos\ngo movetime 1", "bestmove");
+        assert!(said(&heard) && number(&heard[heard.len() - 2], "time") >= 5, "{heard:#?}");
+        assert!(!set(&mut app, &[("Threads", "1")]));
+        assert!(said(&app.ask("setoption name Threads value 4\nposition startpos\ngo infinite\nstop", "bestmove")));
+    }
+
+    // Another first network has no partner until it is given one, in any order.
+    let many = ("Threads", "4");
+    let (foreign, back) = (("EvalFile", file), ("EvalFile", "<built-in>"));
+    let (partner, built_in, none) = (("HelperFile", file), ("HelperFile", "<built-in>"), ("HelperFile", "<none>"));
+    for (options, expected) in [
+        (&[many, foreign][..], false),
+        (&[foreign, many], false),
+        (&[foreign, built_in, many], false),
+        (&[many, foreign, back], true),
+        (&[many, foreign, partner], true),
+        (&[partner, many, foreign], true),
+        (&[partner, foreign, many], true),
+        (&[partner, foreign, many, built_in], false),
+        (&[none, many], false),
+        (&[many, none], false),
+        (&[many, none, built_in], true),
+        (&[many, ("EvalFile", "<none>")], false),
+        (&[many, ("EvalFile", "no such file")], true),
+    ] {
+        // All at once, and with an `isready` after each. A new crew says what it has.
+        for each in [1, options.len()] {
+            let mut app = App::start();
+            for part in options.chunks(each) {
+                set(&mut app, part);
+            }
+            assert_eq!(set(&mut app, &[("Hash", "8")]), expected, "{options:?}, {each} at a time");
+            app.ask("position startpos\ngo depth 6", "bestmove");
+        }
+    }
+    // Nobody has to ask for that new crew: it is there after the next `isready`.
+    let mut app = App::start();
+    assert!(set(&mut app, &[many]));
+    for (option, there) in [(foreign, false), (back, true), (none, false), (built_in, true), (foreign, false), (partner, true)] {
+        assert_eq!(set(&mut app, &[option]), there, "{option:?}");
+    }
+    std::fs::remove_file(other).unwrap();
+}
+
 /// The first move of the line in an `info`, or of `bestmove`.
 fn first_move(line: &str) -> &str {
     field(line, "pv").or(field(line, "bestmove")).unwrap_or_else(|| panic!("no move in '{line}'"))
@@ -314,6 +400,8 @@ fn first_move(line: &str) -> &str {
 /// lines: numbered, for different moves, best first, played by `bestmove`.
 fn groups(heard: &[String], count: usize) -> Vec<&[String]> {
     let (best, lines) = heard.split_last().unwrap();
+    // First a new crew may say what it is.
+    let lines = &lines[lines.iter().take_while(|l| l.starts_with("info string")).count()..];
     assert!(lines.len() >= count && lines.len() % count == 0, "{heard:#?}");
     let groups: Vec<_> = lines.chunks(count).collect();
     for group in &groups {

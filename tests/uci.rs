@@ -310,6 +310,44 @@ fn helpers_with_their_own_network() {
     }
 }
 
+/// The engine says when it has a second network and, once, when that goes, whatever
+/// sent it away; and nothing where there was none before either.
+#[cfg(embedded_helper)]
+#[test]
+fn it_says_when_the_partner_goes() {
+    const COMES: &str = "info string every second helper thread asks a second network";
+    const GOES: &str = "info string the second network is no longer in use";
+    let mut app = App::start();
+    for (options, expected) in [
+        (&["HelperFile value <none>"][..], &[][..]),
+        (&["Threads value 4"], &[]),
+        (&["HelperFile value <built-in>"], &[COMES]),
+        (&["HelperFile value <none>"], &[GOES]),
+        (&["Hash value 8"], &[]),
+        (&["HelperFile value <none>"], &[]),
+        (&["HelperFile value <built-in>"], &[COMES]),
+        (&["EvalFile value <none>"], &[GOES]),
+        (&["Threads value 3"], &[]),
+        (&["EvalFile value <built-in>", "Hash value 16"], &[COMES]),
+        (&["EvalFile value <built-in>"], &[]),
+        // `EvalFile` is a new game, and that waits for no `isready`.
+        (&["EvalFile value <none>", "EvalFile value <built-in>"], &[GOES, COMES]),
+        (&["Threads value 1"], &[GOES]),
+        (&["EvalFile value <none>"], &[]),
+        (&["EvalFile value <built-in>", "Threads value 1"], &[]),
+    ] {
+        for option in options {
+            app.send(&format!("setoption name {option}"));
+        }
+        // Not what a machine with two memories says of its threads.
+        let said: Vec<String> = app.rest().into_iter().filter(|l| l.contains("network")).collect();
+        assert_eq!(said, expected, "{options:?}");
+        // Said once, and not again by the search.
+        let heard = app.ask("position startpos\ngo depth 5", "bestmove");
+        assert!(!heard.iter().any(|l| l.starts_with("info string")), "{options:?}: {heard:#?}");
+    }
+}
+
 /// The second network that is built in comes with the second thread, before
 /// `readyok` or the first move, and goes with it. It is the partner of the first
 /// one that is built in and of no other.

@@ -272,7 +272,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | All threads on one search at the root (`exp/team`) | `exp/threads` | rejected |
 | Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
 | Threads that tell each other more: four rules (`rules/threads-n`, `rules/threads-two`, 2026-12-26) | `rules/threads-sum`, `f_t4_told`, `f_t4_vouch`, `f_t4_voices`, `f_t4_common` | adopted |
-| Fifteen rules for four threads, and a second network for the helpers (`rules/threads-night`, 2026-12-27) | `exp/helper-net`, `f_t4_voices`, `f_t7_rivals`, `f_t6_drop`, `f_t4_told` | open |
+| Fifteen rules for four threads, and a second network for the helpers (`rules/threads-night`, 2026-12-27) | `exp/helper-net`, `exp/helper-034`, `f_t4_voices`, `f_t7_rivals`, `f_t6_drop` | adopted |
 | From five to 512 threads: what is done twice, and three forms that make the helpers differ (`lab/many-threads`, 2026-12-27) |  | open |
 | Two networks by turns in one thread (`exp/two-by-turns`, 2026-12-27) | `experiment/two-by-turns`, `exp/helper-net`, `f_turns`, `f_turn_own` | rejected |
 | What four threads tell each other: corrections in common, and why work is done twice (counts, 2026-12-27) | `exp/common-wide`, `f_t4_common`, `f_t8_common`, `f_t8_lower`, `f_t6_bar` | open |
@@ -3404,21 +3404,29 @@ none is left there under its old name.
   losses, 1,197 draws, Ptnml [0, 149, 677, 174, 0], LLR 0.96 of [0, 10], no time losses, at 0.980 +/- 0.002 of the speed, which is
   in the result. By the lines set before the first game: only the mean is above 0. It fits the +9.4 of the short clock,
   which had other networks, and also nothing at all.
+- **The one more match, with a helper of another training run** (`340e54e` on both sides, the network of 0.3.3 for the first,
+  `mm-j-rights` (184490d36076, joined by MiddleMind) for the helpers of one; run 52145608131 in the fork, four threads, real
+  clock, 60+0.6, Hash 256, book v5, 2026-12-28): **+6.3 +/- 4.2**, 4,000 games, 806 wins, 734 losses, 2,460 draws, Ptnml
+  [1, 266, 1393, 340, 0], LLR 3.65 of [0, 10], no time losses, at 0.980 +/- 0.002 of the speed, which is in the result.
+  Read once, at the end, and alone: the match above had another network for the helpers and is not added. The forecast had been
+  +1.7 on average, with 35% to pass. That it helps is shown; how much, anything from +2 to +10, is not.
 - Learned:
   - **Fewer nodes to a depth is no Elo.** Counted before the games, `bar` saved four threads 16% of the nodes to the same
     depth, more than any other rule, and is the worst of them. `dive` saved 6%, `draw` 5%, `wish` 5%: none gains.
   - The forecasts for the ten rules `f_t6_*` and `f_t7_*`, +0.5 to +3 each, add up to +12.5. In the games, with the speed
     charged, the ten add up to -20 +/- 10. We cannot tell such rules apart by thinking or by counting nodes.
   - What helped was threads that differ, not threads that agree more. One finding, not yet a rule.
-- Verdict: the second network open: **+9.4 +/- 3.1** with four threads at 10+0.1. **It is not in 0.3.3.** At 60+0.6
-  +4.3 +/- 6.1, which decides nothing. One more match does: 2,000 pairs at 60+0.6 on the network of 0.3.4, with a
-  network of another training run and another seed (run j) for the helpers, whose errors should differ more. It is read alone:
-  lower end above 0, it goes in; otherwise closed. There is no third. Of the rules `bar` is rejected and deleted; `voices` open, not worth five
+- Verdict: the second network adopted for 0.3.4 (2026-12-28): **+6.3 +/- 4.2** with four threads at 60+0.6, by the line set
+  before that match: read alone, lower end above 0, it goes in; otherwise closed, and there is no third. Before it: +9.4 +/- 3.1
+  at 10+0.1, and at 60+0.6 with another helper +4.3 +/- 6.1, which decided nothing. **It is not in 0.3.3.** Only four threads were ever
+  measured; with 2, 8, 16 and more the same threads 1, 3, ... ask it. It makes the programs for PCs twice as large, so whether
+  they carry it is one word in `Cargo.toml` and the two authors' choice; one thread plays the same either way. Of the rules `bar` is rejected and deleted; `voices` open, not worth five
   nights; `told` and `vouch` stay in 0.3.3, with the smaller estimate of the record above; the others rejected.
 - Like ideas elsewhere: Triumviratus has helper threads that evaluate differently over one table. Those of the rules stand
   beside their switches.
 - Code: `rules/threads-night` (`8bff3f1`, all switches, off); `HelperFile` for 0.3.3 on `exp/helper-net` (`569f01a`); the match tool's
-  `--new-helper` (`ff5e497`).
+  `--new-helper` (`ff5e497`); as played at 60+0.6 the second time `exp/helper-034` (`340e54e`); built into the program
+  `next/0.3.4-helper`.
 
 ### From five to 512 threads: what is done twice, and three forms that make the helpers differ (`lab/many-threads`, 2026-12-27)
 

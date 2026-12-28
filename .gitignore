@@ -6,9 +6,10 @@ engines/
 __pycache__/
 *.log
 *.pgn
-# Only the network built into the engine is kept in the repository.
+# Only the networks built into the engine are kept in the repository.
 nets/*
 !nets/MoruMori-1.nnue
+!nets/MoruMori-1-helper.nnue
 config.json
 # Private to the developers, kept out of the public repository.
 results/

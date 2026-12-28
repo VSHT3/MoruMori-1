@@ -8,7 +8,7 @@ license = "GPL-3.0-or-later"
 # What a build has that asks for nothing. With "helper" in it the programs for PCs are
 # twice as large and have a second network for several threads; phones, web pages,
 # apps and small systems never do.
-default = []
+default = ["helper"]
 # A second network for every second helper thread (src/nnue_second.rs, build.rs).
 helper = []
 # Expose search constants as UCI options for automatic tuning.

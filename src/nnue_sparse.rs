@@ -394,6 +394,10 @@ pub fn add_rows<const FROM: usize, const TO: usize>(vals: &mut [i16; HIDDEN], ad
 #[cfg(threats)]
 pub const AHEAD: usize = if cfg!(all(target_arch = "aarch64", not(target_vendor = "apple"))) { HIDDEN / 64 } else { 0 };
 
+/// So many of a view's threat rows to add are asked for before any is read (AVX2).
+#[cfg(all(threats, target_feature = "avx2"))]
+pub const ASKED: usize = if cfg!(avx512) { 0 } else { 4 };
+
 /// Ask for the first `LINES` lines of a row of 8-bit weights. A hint only: it
 /// can make the reads faster, never different.
 #[cfg(threats)]

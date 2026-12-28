@@ -1839,12 +1839,13 @@ impl Worker {
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
-                if f_e_guess() != 0
-                    && entry.is_none()
-                    && let Some(own) = self.surely_ahead(next, beta, 1, ply + 1)
-                {
-                    return (-own, None);
-                }
+                let mask = if entry.is_none() {
+                    (1..=8).fold(0, |m, d| m | (self.surely_ahead(next, beta, d, ply + 1).is_some() as u8) << (d - 1))
+                } else {
+                    0
+                };
+                crate::shadow::s().early = (next.table_key(), mask);
+                crate::shadow::s().early_guess += (mask & 1) as u64;
                 let raw = self.evaluate(next, ply + 1);
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
@@ -2214,7 +2215,22 @@ impl Worker {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        use crate::shadow::s;
+        let outer = std::mem::replace(&mut s().mark[ply], 0);
+        let score = self.search_inner(pos, alpha, beta, depth, ply, cut_node);
+        let mark = std::mem::replace(&mut s().mark[ply], outer);
+        if depth > 0 {
+            s().nodes += 1;
+        }
+        if mark != 0 && !self.stopped {
+            crate::shadow::done(depth, mark, beta - score);
+        }
+        score
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn search_inner(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -2330,6 +2346,11 @@ impl Worker {
             doubt = self.correction(pos, ply).abs();
             self.stack[s].static_eval
         } else {
+            let early = std::mem::take(&mut crate::shadow::s().early);
+            let most = depth + (previous.spared >= again_back()) as i32;
+            if early.0 == pos.table_key() && !pv_node && !must_move && (1..=8).contains(&most) && early.1 >> (most - 1) & 1 != 0 {
+                crate::shadow::s().mark[ply] |= crate::shadow::GUESSED;
+            }
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
@@ -2338,9 +2359,9 @@ impl Worker {
                         && !pv_node
                         && !must_move
                         && entry.is_none()
-                        && let Some(own) = self.surely_ahead(pos, beta, depth + (previous.spared >= again_back()) as i32, ply)
+                        && self.surely_ahead(pos, beta, depth + (previous.spared >= again_back()) as i32, ply).is_some()
                     {
-                        return beta + (own - beta) * rfp_keep() / 100;
+                        crate::shadow::s().mark[ply] |= crate::shadow::GUESSED;
                     }
                     let raw = self.evaluate(pos, ply);
                     // Keep it at once: a node cut before its end and visited
@@ -2436,6 +2457,7 @@ impl Worker {
                             && beats(most.min(0))
                             && beats(rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32))
                 {
+                    crate::shadow::s().mark[ply] |= crate::shadow::CUT;
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
             }

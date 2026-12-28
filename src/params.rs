@@ -478,9 +478,9 @@ params! {
     // and not against nothing: that is what quiets lose on average (110 in bench).
     f_swing_level = 0, 0, 300;
     // Or against what the node's other quiets have lost so far.
-    f_swing_kin = 0, 0, 1;
+    f_swing_kin = 1, 0, 1;
     // Taken off the sum of the histories, so that as many quiets are left out as before.
-    f_hist_level = 0, -20000, 20000;
+    f_hist_level = 3200, -20000, 20000;
     // The same only where the from-to table has been taught this move.
     f_level_taught = 0, 0, 1;
     // What a quiet may hope for grows by whole steps up to three plies only, a quarter of

@@ -472,6 +472,13 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+
+    // At main-line nodes below the root the moves after a raise have to beat the best score by so
+    // many centipawns (`Worker::coarse`). From our own counts: where more or less depth changes
+    // the move of such a node, the new one is worse nearly as often as better, and looking
+    // again where an answer is contested has never won. (Likeness to others not looked for yet.)
+    f_coarse = 0, 0, 1;
+    coarse_bar = 4, 1, 50;
 }
 
 #[cfg(feature = "tune")]

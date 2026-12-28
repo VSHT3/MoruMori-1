@@ -1710,6 +1710,27 @@ impl Worker {
         if score < self.drawn(ply) && self.can_repeat(pos, ply) { self.drawn(ply) } else { score }
     }
 
+    /// How far above the best score of a main-line node its later moves are asked
+    /// (`f_coarse`). An answer is far less exact than a centipawn, so the question need not
+    /// be finer; and as the whole tree below a move has the one question, the error is the bar
+    /// once and does not grow ply by ply. (Main-line nodes below set bars of their own.)
+    /// - Mates are exact: no bar above a mate score, or a faster mate, or a longer defence,
+    ///   would be passed over.
+    /// - So is a draw: no bar where the best score lies within one of it. Else a sure draw
+    ///   would be left for a little less, or taken before a little more.
+    /// - It never stands at beta: a move that cuts is found.
+    /// - A move that passes the bar in the closed window and then falls between bar and best
+    ///   score in the open one has not passed. It is not asked a third time.
+    /// - A move between bar and best score takes nobody's place. The node's score and line stay
+    ///   those of the best move, and the hash table hears "at least" and not "exactly".
+    /// - No history hears of such a move: no praise, and no blame if a later one cuts.
+    fn coarse(&self, best: i32, beta: i32, ply: usize) -> i32 {
+        if best.abs() >= MATE_IN_MAX || (best - self.drawn(ply)).abs() <= coarse_bar() {
+            return 0;
+        }
+        coarse_bar().min(beta - 1 - best)
+    }
+
     fn update_pv(&mut self, ply: usize, mv: Move) {
         let child = self.pv_len[ply + 1];
         self.pv[ply * PV_W] = mv;
@@ -2553,6 +2574,10 @@ impl Worker {
         let mut seen = 0usize;
         let mut tried = 0usize;
         let mut raised = 0;
+        // By how much `alpha` stands above the best score, for the moves after a raise
+        // (`Worker::coarse`); and whether one of them ended between the two.
+        let mut bar = 0;
+        let mut between = false;
         // The moves tried, not cleared before: most nodes try one or two.
         let mut quiets = [const { MaybeUninit::<Move>::uninit() }; 64];
         let mut noisies = [const { MaybeUninit::<Move>::uninit() }; 32];
@@ -2793,7 +2818,7 @@ impl Worker {
                 // Late moves are all about equally unlikely: past the first
                 // dozen the number says little more.
                 spared -= eff_many() * (seen as i32 - 12).clamp(0, 32);
-                spared += eff_short() * ((alpha - best_score).clamp(0, 256) - SHORT) / 128;
+                spared += eff_short() * ((alpha - bar - best_score).clamp(0, 256) - SHORT) / 128;
                 if root {
                     spared += eff_settled() * (self.settled.min(16) - 8) / 8;
                 }
@@ -2893,6 +2918,12 @@ impl Worker {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
             }
 
+            // Better, but by less than the bar: as good as the best, as far as can be told.
+            // It takes nobody's place and is not blamed, should a later move cut.
+            if bar != 0 && score > best_score && score <= alpha {
+                between = true;
+                continue;
+            }
             if score > best_score {
                 best_score = score;
                 if score > alpha {
@@ -2911,6 +2942,11 @@ impl Worker {
                     if score >= beta {
                         cut_cost = self.nodes - nodes_before;
                         break;
+                    }
+                    if f_coarse() != 0 && pv_node && !root {
+                        bar = self.coarse(score, beta, ply);
+                        alpha = score + bar;
+                        between = false;
                     }
                 }
             }
@@ -3012,6 +3048,10 @@ impl Worker {
 
         if !testing {
             let bound = if best_score >= beta {
+                BOUND_LOWER
+            } else if between {
+                // One of the others may be better by less than the bar: the best
+                // move is worth so much at least, more is not known.
                 BOUND_LOWER
             } else if pv_node && !best_move.is_none() {
                 BOUND_EXACT
@@ -3962,6 +4002,28 @@ mod count_tests {
 
     /// The cutoffs that reduce later root moves are those of this look at the
     /// root: what earlier ones left behind does not count.
+    /// The bar above the best score: none beside a mate or a draw, never at beta.
+    #[test]
+    fn coarse_questions_stop_at_what_is_exact() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let b = coarse_bar();
+        assert_eq!(w.coarse(60, 200, 3), b);
+        assert_eq!(w.coarse(60, 62, 3), 1);
+        assert_eq!(w.coarse(60, 61, 3), 0);
+        for mate in [MATE_IN_MAX, MATE - 5, -MATE_IN_MAX, 5 - MATE] {
+            assert_eq!(w.coarse(mate, MATE, 3), 0);
+        }
+        for draw in [0, 9] {
+            w.draw = draw;
+            for ply in [4, 5] {
+                let drawn = w.drawn(ply);
+                assert!((-b..=b).all(|d| w.coarse(drawn + d, 200, ply) == 0));
+                assert_eq!((w.coarse(drawn + b + 1, 200, ply), w.coarse(drawn - b - 1, 200, ply)), (b, b));
+            }
+        }
+    }
+
     #[test]
     fn root_counts_its_own_cutoffs() {
         crate::tests::init();

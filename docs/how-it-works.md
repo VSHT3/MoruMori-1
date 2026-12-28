@@ -24,7 +24,9 @@ piece stands, which pieces attack which, and which pawns stand close together. O
 also sees who may still castle.
 There are three such networks: one for boards with 22 men or more, and for fewer men
 one for boards with a queen and one for boards without. Each position asks only the
-one that fits.
+one that fits. With several threads, every second thread asks three others, which come from
+another run of the training. They err in other places, and what one thread finds the others
+read in the common memory.
 
 **Learning.** The network learned from billions of positions out of games that
 the engine played against itself. For each it was told how the game ended and
@@ -97,7 +99,9 @@ fast); the two halves of each side's accumulator are multiplied pairwise and a
 small sparse head (16 -> 32 -> 1, one per piece-count group) produces the score
 ([netformat.md](netformat.md)). The bundled file holds three whole networks of this
 kind. The number of men on the board, and below 22 men whether a queen is there, says
-which one answers; near a border the search keeps the accumulators of both. Accumulators sit on a per-ply stack and are
+which one answers; near a border the search keeps the accumulators of both. A second file of
+the same shape answers for the second thread, the fourth and so on; it is unpacked only when
+there are several. Accumulators sit on a per-ply stack and are
 updated lazily, so nodes that are cut off before evaluating cost nothing.
 The network's file header says whether it has threat inputs, and the build
 follows it. A lone king that can be mated without pawns on the board is judged by
@@ -111,6 +115,7 @@ a short rule instead (`src/eval.rs`).
 | `src/types.rs`, `src/position.rs`, `src/attacks.rs` | squares and moves, the board and its moves, attack tables |
 | `src/search.rs`, `src/params.rs`, `src/tt.rs` | the search, its numbers, the table of positions seen |
 | `src/nnue.rs`, `src/nnue_sparse.rs` | the network: accumulators, and everything after them |
+| `src/nnue_second.rs` | the second network, for every second helper thread |
 | `src/threats.rs`, `src/pawn_pairs.rs`, `src/nnue_threats.rs` | the threat and pawn-pair inputs and how they are kept up to date |
 | `src/eval.rs` | the hand-written evaluation |
 | `src/datagen.rs`, `train/train.py` | self-play games for training, and the trainer |
@@ -122,7 +127,7 @@ a short rule instead (`src/eval.rs`).
 | `src/library.rs`, `src/board.rs` | the engine inside an app, the board as apps and the web page ask for it |
 | `src/tests.rs`, `src/chess960_tests.rs`, `tests/uci.rs` | the tests |
 | `src/slow.rs` | the rules of chess a second time, simple and slow, for the tests to compare with |
-| `build.rs` | builds the engine for the shape of the bundled network |
+| `build.rs` | builds the engine for the shape of the bundled network, and says who has the second one |
 
 A good way in is `src/position.rs`, then `search` and `qsearch` in
 `src/search.rs`. Before you change something: [CONTRIBUTING](../CONTRIBUTING.md).

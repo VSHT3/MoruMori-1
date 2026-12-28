@@ -53,10 +53,32 @@ What the words in the results mean (more in `docs/testing.md`):
 **Download:** Assets, below, on the page of this version among the
 [releases of MoruMori-1](https://github.com/VSHT3/MoruMori-1/releases).
 
-What the next version has so far, and what still waits for its numbers. Nothing here is out
-yet, and it has not played 0.3.3. The networks are those of 0.3.3.
+What the next version has so far. Nothing here is out yet, and it has not played 0.3.3. The
+networks of 0.3.3 stay, and one more file of three joins them for searches with several
+threads.
 
-**In so far** (bench 1270577; 0.3.3 has 1276886, and the repair of the draw makes the difference). Two steps that leave every move as it was:
+**In so far** (bench 1270577; 0.3.3 has 1276886, and the repair of the draw makes the
+difference).
+
+One thing for more than one thread:
+
+- **A second network for half of the threads.** Every second helper thread asks networks of
+  another training run. They err in other places, and what one thread finds the others read in
+  the common hash table. The same engine with against without, four threads, real clock
+  60+0.6, Hash 256, book v5: **+6.3 +/- 4.2** (4,000 games, 806 wins, 734 losses, 2,460 draws,
+  Ptnml [1, 266, 1393, 340, 0], run 52145608131, fork), and the test was passed (LLR 3.65).
+  The 2% of speed that it costs is in that number. So it helps, by anything from 2 to 10 Elo.
+  Before, with other networks for these threads, it had read +9.4 +/- 3.1 at 10+0.1, beside
+  other ideas in one trial, and +4.3 +/- 6.1 in a match at 60+0.6 (2,000 games). Other numbers
+  of threads were not measured.
+  - With one thread nothing changes: the same moves, and the second network is not in memory.
+    With more it takes 50 to 90 MB, and a tenth of a second once, when `Threads` is set.
+  - The files for PCs have about 85 MB instead of 43. The one for phones and ARM does not
+    have it. Who builds the engine leaves it out with `--no-default-features`; the option
+    is `HelperFile` ([docs/using.md](docs/using.md#options)).
+  - Like idea: Triumviratus has helper threads that evaluate differently.
+
+Two steps that leave every move as it was:
 
 - What the scores of all quiet moves share is read once and no longer for each move, with AVX2
   (Damián's side): 0.54 +/- 0.24% less time for a position in a build with a profile, as the
@@ -98,12 +120,6 @@ expect no Elo:
 - When the time is up and the best move holds with an even better score, the engine plays it
   without working out how much better. That score is a lower bound and now says so; before, it
   stood there as exact. About a quarter of the searches on a clock end like this.
-
-**Waiting for its numbers:**
-
-- A second network for half of the threads: +9.4 +/- 3.1 Elo with four threads at 10+0.1,
-  +4.3 +/- 6.1 at 60+0.6 (2,000 games). One more match decides. This version does not wait
-  for it.
 
 **Not taken:**
 

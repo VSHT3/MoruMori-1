@@ -12,7 +12,10 @@ and shared, so the same file can be nearly twice as fast an hour later. In an em
 the number only says how fast the emulator is.
 
 The sizes of the files are of that day too, with one network inside. Version 0.3.3 has
-three, which makes every file about 23 MB larger.
+three, which makes every file about 23 MB larger. From 0.3.4 on, programs for 64-bit
+Windows, macOS and Linux have three more for searches with several threads, another 42 MB;
+those for Linux built with musl (`...-musl`) have them on x86-64 only. On a small computer
+leave them out: `cargo build --release --no-default-features`.
 
 ## Build it on your own machine
 
@@ -115,7 +118,7 @@ sh scripts/universal.sh
 makes one file, `target/universal/MoruMori-1`, with three programs in it: for
 Apple's processors, for Intel's from 2013 on and for older ones. macOS picks the
 right one. The networks are in it three times. With one network it was 57.1 MB, with the
-three of 0.3.3 it is about 127 MB.
+three of 0.3.3 about 127 MB, and with the second three of 0.3.4 it is 253 MB.
 
 | Processor | How it was run | Positions a second |
 |---|---|---|

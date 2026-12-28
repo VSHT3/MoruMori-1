@@ -15,16 +15,18 @@ it. While any file has such a gap, prepare and publish refuse and list the place
 A list plays one file on all its machines, so the Windows executable has two
 builds of the engine in it, for AVX2 and for AVX-512, and takes the faster one
 the processor can run (`scripts/both.py`, `src/both.rs`). They share the
-network. The compiler flags of every
+networks. The compiler flags of every
 build stand in the script (`BUILDS`). On a processor without AVX2
 it prints one line on its error output and exits
 with code 1 (`src/cpu.rs`). The script checks every package against the size of
-the network and the node count of `bench` (`NETWORK_BYTES`, `BENCH`), so a new
-network or search needs its numbers there.
+the networks and the node count of `bench` (`NETWORK_BYTES`, `HELPER_BYTES`, `BENCH`), so a
+new network or search needs its numbers there, and the node count also in
+`apple/Tests/EngineTests.swift`.
 
-Whether the files for PCs carry a second network for the helper threads
-(`HelperFile` in [using](using.md)) is one word in `Cargo.toml`: `default =
-["helper"]` with it, `default = []` without. With it `nets/MoruMori-1-helper.nnue` has
+The files for PCs carry a second network for the helper threads (`HelperFile` in
+[using](using.md)). That is one word in `Cargo.toml`: `default = ["helper"]`, or
+`default = []` for files without. A single build leaves it out with
+`--no-default-features`. With it `nets/MoruMori-1-helper.nnue` has
 to be there, and the file is twice as large. What runs with one thread is the same
 either way. The file for phones and ARM never has it, nor have the web page, the apps
 and the builds for 32 bits or without threads (`has_helpers` in `build.rs`).

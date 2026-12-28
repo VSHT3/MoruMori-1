@@ -203,20 +203,15 @@ const WORTH: [i32; 16] = {
     t
 };
 
+/// In this order, for a position is copied 32 bytes at a time and then changed:
+/// a read that spans two pieces just written waits for both. So what `make`
+/// reads together, the first hashes above all, lies within one piece.
 #[derive(Clone, Copy)]
+#[repr(C)]
 pub struct Position {
     pub pieces: [u64; 6],
     pub colors: [u64; 2],
     pub board: [u8; 64],
-    pub stm: usize,
-    pub castling: u8,
-    /// 0 while king and rooks castle from where they stand in normal chess;
-    /// else (Chess960) `APART` and the files of the four rooks that the
-    /// castling rights speak of, three bits each in the order of the rights.
-    pub apart: u16,
-    pub ep: u8,
-    pub halfmove: u8,
-    pub fullmove: u16,
     pub hash: u64,
     /// Hash of pawns only, and of each side's non-pawn pieces: keys for the
     /// evaluation-correction tables.
@@ -228,6 +223,15 @@ pub struct Position {
     pub checkers: u64,
     /// Side-to-move pieces pinned to their own king.
     pub pinned: u64,
+    pub stm: usize,
+    /// 0 while king and rooks castle from where they stand in normal chess;
+    /// else (Chess960) `APART` and the files of the four rooks that the
+    /// castling rights speak of, three bits each in the order of the rights.
+    pub apart: u16,
+    pub fullmove: u16,
+    pub castling: u8,
+    pub ep: u8,
+    pub halfmove: u8,
 }
 
 /// Set in `Position::apart` unless it is 0.

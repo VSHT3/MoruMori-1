@@ -34,7 +34,7 @@ NETWORK_BYTES = 41646560
 HELPER = ROOT / 'nets' / f'{NAME}-helper.nnue'
 HELPER_BYTES = 41646560
 WITH_HELPER = 'helper' in MANIFEST['features'].get('default', [])
-BENCH = 1276886
+BENCH = 1270577
 
 # Name, compiler flags, processors, and the number of runners that try the
 # build (which processor a runner has is chance); with 0 it gets no file of its

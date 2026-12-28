@@ -56,7 +56,7 @@ What the words in the results mean (more in `docs/testing.md`):
 What the next version has so far, and what still waits for its numbers. Nothing here is out
 yet, and it has not played 0.3.3. The networks are those of 0.3.3.
 
-**In so far** (bench 1276886 as in 0.3.3). Two steps that leave every move as it was:
+**In so far** (bench 1270577; 0.3.3 has 1276886, and the repair of the draw makes the difference). Two steps that leave every move as it was:
 
 - What the scores of all quiet moves share is read once and no longer for each move, with AVX2
   (Damián's side): 0.54 +/- 0.24% less time for a position in a build with a profile, as the

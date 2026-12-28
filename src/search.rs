@@ -838,7 +838,19 @@ pub struct Danger {
 }
 
 impl Danger {
+    #[inline(always)]
     pub fn new(pos: &Position) -> Danger {
+        let mut room = MaybeUninit::uninit();
+        Danger::find(pos, &mut room);
+        // SAFETY: just written.
+        unsafe { room.assume_init() }
+    }
+
+    /// `new`, written where it stays. (Given back by value it was copied, in
+    /// larger pieces than it had been written in, and the copy had to wait for
+    /// all of them.)
+    #[inline(never)]
+    fn find(pos: &Position, room: &mut MaybeUninit<Danger>) {
         let us = pos.stm;
         let them = us ^ 1;
         let occ = pos.occ();
@@ -897,7 +909,7 @@ impl Danger {
         attacks[KNIGHT] &= !by_pawn;
         attacks[BISHOP] &= !by_pawn;
         attacks[ROOK] &= !by_minor;
-        Danger { by_any, threatened, cheaper: [0, by_pawn, by_pawn, by_minor, by_rook, 0, 0, 0], checks, attacks }
+        room.write(Danger { by_any, threatened, cheaper: [0, by_pawn, by_pawn, by_minor, by_rook, 0, 0, 0], checks, attacks });
     }
 
     // The three questions below are asked of every quiet move, and their
@@ -1466,13 +1478,17 @@ impl Worker {
         }
     }
 
+    /// Fills `room`, where the answer stays while the node lasts (`Danger::find`).
     #[inline(always)]
-    fn lookup(&self, pos: &Position, ply: usize) -> Lookup {
-        Lookup {
-            danger: Danger::new(pos),
-            rows: self.cont_rows(ply),
-            pawns: (pos.pawn_hash as usize % PAWN_HIST) * 768,
-            low: (ply < LOW_PLIES).then_some(ply * 4096),
+    fn lookup<'a>(&self, pos: &Position, ply: usize, room: &'a mut MaybeUninit<Lookup>) -> &'a Lookup {
+        let at = room.as_mut_ptr();
+        // SAFETY: every field is written, and `MaybeUninit<Danger>` lies as `Danger` does.
+        unsafe {
+            Danger::find(pos, &mut *(&raw mut (*at).danger).cast());
+            (&raw mut (*at).rows).write(self.cont_rows(ply));
+            (&raw mut (*at).pawns).write((pos.pawn_hash as usize % PAWN_HIST) * 768);
+            (&raw mut (*at).low).write((ply < LOW_PLIES).then_some(ply * 4096));
+            room.assume_init_ref()
         }
     }
 
@@ -1895,7 +1911,8 @@ impl Worker {
         if !in_check && !tt_move.is_noisy() {
             tt_move = Move::NONE;
         }
-        let at = in_check.then(|| self.lookup(pos, ply));
+        let mut room = MaybeUninit::uninit();
+        let at = if in_check { Some(self.lookup(pos, ply, &mut room)) } else { None };
         let previous = self.stack[ply + SS - 1].mv;
         let mut picker = Picker::new(tt_move, true);
         let mut asked = false;
@@ -1904,7 +1921,7 @@ impl Worker {
         let futility = static_eval + qs_fut() + qs_doubt() * (doubt - DOUBT) / 64 + qs_men() * men(pos) / 8;
         self.keys.push(pos.hash);
         while let Some(mv) =
-            picker.next(pos, self, at.as_ref()).or_else(|| self.late_check(pos, ply, futility > alpha, &mut asked))
+            picker.next(pos, self, at).or_else(|| self.late_check(pos, ply, futility > alpha, &mut asked))
         {
             if !pos.is_legal(mv) {
                 continue;
@@ -2329,6 +2346,7 @@ impl Worker {
         }
         // What the opponent would do if we passed.
         let mut threat = Move::NONE;
+        let mut room = MaybeUninit::uninit();
         let mut at = None;
         if !pv_node && !in_check && !testing {
             // Null move: if passing still beats beta, the position is too good.
@@ -2429,7 +2447,8 @@ impl Worker {
             {
                 let tt_noisy = if tt_move.is_noisy() { tt_move } else { Move::NONE };
                 let mut picker = Picker::new(tt_noisy, true);
-                let here = &*at.insert(self.lookup(pos, ply));
+                let here = self.lookup(pos, ply, &mut room);
+                at = Some(here);
                 self.keys.push(pos.hash);
                 while let Some(mv) = picker.next(pos, self, Some(here)) {
                     if !pos.is_legal(mv) || !pos.see_ge(mv, bar - static_eval) {
@@ -2540,11 +2559,10 @@ impl Worker {
         node += eff_ply() * ((ply as i32).min(32) - PLIES) / 8;
         node += eff_place() * place(previous.number) / 8;
 
-        // (Put where it stays: a closure's answer was copied once more.)
-        if at.is_none() {
-            let _ = at.insert(self.lookup(pos, ply));
-        }
-        let Some(at) = &at else { unreachable!() };
+        let at = match at {
+            Some(at) => at,
+            None => self.lookup(pos, ply, &mut room),
+        };
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
         let mut picker = Picker::new(tt_move, false);
@@ -4422,14 +4440,15 @@ mod slow_tests {
         let mut w = Worker::new(0, Shared::new(1, 1));
         for fen in ["4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1", "4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 b - - 0 1"] {
             let pos = Position::from_fen(fen).unwrap();
-            let at = w.lookup(&pos, 6);
+            let mut room = MaybeUninit::uninit();
+            let at = w.lookup(&pos, 6, &mut room);
             let mv = pos.parse_move(if pos.stm == WHITE { "c3d5" } else { "c6d4" }).unwrap();
-            w.learn_quiet(&pos, mv, &at, 1000);
+            w.learn_quiet(&pos, mv, at, 1000);
             let of = |side: usize| w.hist.main[main_index(side, at.danger.by_any, mv)];
             assert!(of(pos.stm) > 0 && of(pos.stm ^ 1) == 0, "{fen}");
-            assert!(w.quiet_history(&pos, mv, &at) > 0, "{fen}");
+            assert!(w.quiet_history(&pos, mv, at) > 0, "{fen}");
             w.clear();
-            assert_eq!(w.quiet_history(&pos, mv, &at), 0, "{fen}");
+            assert_eq!(w.quiet_history(&pos, mv, at), 0, "{fen}");
         }
         deep(move || {
             w.iterate(&Position::startpos(), &Limits { depth: Some(8), silent: true, ..Limits::default() });

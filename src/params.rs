@@ -546,6 +546,13 @@ params! {
     others_depth = 10, 3, 64;
     others_lack = 4, 0, 64;
     others_price = 20, 0, 1000;
+    // A node surely far above beta is cut without asking the network, on a guess:
+    // by so many mean errors of such guesses (1/16), more for each ply of depth,
+    // and so many centipawns.
+    f_e_guess = 0, 0, 1;
+    e_guess_errors = 20, 0, 160;
+    e_guess_deeper = 4, 0, 64;
+    e_guess_room = 10, 0, 100;
 
     // A late move gets half a ply less for its first look if one reply has refuted two moves before
     // it and is still possible after it, and half a ply more if two replies were

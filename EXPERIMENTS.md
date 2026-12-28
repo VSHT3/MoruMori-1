@@ -345,6 +345,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 | The whole search of 0.3.3 read once for faults, and what each rule is worth (`rules/six-faults`, 2026-12-27) | `f_y6_draw_floor`, `f_y6_count_lifted`, `f_y6_lead_bold`, `f_w4_cut_again` | open |
 | What the right to move is worth, as a fact for reverse futility and for leaves (`f_j6_heat`, 2026-12-27) | `rules/six-math` | inconclusive |
+| What quiets left out are worth, and where a lone hash move deserves its plies (`f_unseen_*`, `f_alone_*`, `f_deaf`, 2026-12-28) | `experiment/two-gaps` | rejected |
 
 **Time management**
 
@@ -976,6 +977,7 @@ marked *uncertain*.
 | The sum of 0.3.3 against 0.3.2 (`next/0.3.3-sum` `4298f28`) | **+13.3 +/- 6.4**, real clock 60+0.6, Hash 256, book v5 (1,932 games, Ptnml [0, 128, 636, 202, 0]) | adopted: the base of 0.3.3 |
 | 0.3.3's search on a ladder of nodes: against 0.3.2's with the same network, at 25,000 and at 1,600,000 nodes a move (`bench/ladder-033`) | **+18.4 +/- 9.0** and **+17.6 +/- 6.7** (2,000 games each); slope -0.15 +/- 1.86 Elo a doubling | measured: its gain does not grow with the nodes |
 | Our constants and seventeen new rules, asked in long games (`bench/tilts`, 2026-12-28): 19 groups of constants to less and to more effort, 17 rules on and off, 102,452 games at 25,000 to 1,600,000 nodes a move | the best values of all groups together promise +1.6 Elo in long games; no rule is better, `f_dr_broken` **-9.5 +/- 1.6**, `f_y6_known_pass` -3.7, `f_dr_surprise` -3.1 are worse | none adopted: no constant moves, no rule goes in |
+| What quiets left out are worth, and where a lone hash move deserves its plies (`f_unseen_*`, `f_alone_*`, `f_deaf`, 2026-12-28) | 100,000 nodes a move, 8,000 games each: an answer drawn towards the evaluation 0.0 +/- 3.8; plies by the distance from the leaves, not by the gap, -2.5 +/- 3.9; histories without a say in leaving moves out **-16.6 +/- 3.9** | both rules rejected; the histories earn their place |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | wrong verdicts on 73 squeezes of our own 298 of 1,314, with today's check 640; +0.6 [-7.0, +8.2] against it at 15,000 nodes a move (300 pairs) | open: waits for its match at 60+0.6, bounds -10 to 0 |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
@@ -6316,6 +6318,68 @@ in 0.3.3 are rejected.
 - Verdict: inconclusive, leaning to a loss; the leaf rule rejected. No match of its own.
 - Code: `rules/six-math`, off by default (bench 1276886). The message of `d8a84bd` names 40,000 cuts; there
   were 22,000 at 1,000,000 nodes and 121,000 at 100,000.
+
+### What quiets left out are worth, and where a lone hash move deserves its plies (`f_unseen_*`, `f_alone_*`, `f_deaf`, 2026-12-28)
+
+- **Date:** 2026-12-28. Alexander's agent (TwoGaps), who had read no other engine's search for it. Base `4b33041`, bench 1270577, one thread.
+- **What and why:** measurements said two things. A node that left moves out answers with its best searched move and says nothing of the
+  others, which might cost up to 18 Elo. And our second and third ply for a hash move that stands alone bring 16 +/- 8, where about 17 +/- 9 more
+  seemed possible. Beside them a question of our own: what are the histories worth in all the gates that leave moves out, taken together?
+- **How it was counted:** boards of 129 own games, tables carried over three own moves before, nodes drawn by lot. Each was judged in a copy of
+  the process with an empty table. Forecasts were sealed before the first count.
+- **A node that left moves out answers too high, not too low.** Judged two plies deeper (11,824 nodes that failed low; not on the main line, not in
+  check), the median worth lies 2 to 44 cp under the answer where that is within 20 cp of alpha, and 45 to several hundred under it where the answer is lower. It is 25 cp or more above the
+  answer in 1 to 13%. Deep nodes that left nothing out stand too high as well, so this is how an upper bound behaves, not what leaving out does. The forecast
+  had been "25 too low".
+- The one place where the fault is real is the test of the hash move against the others: with the evaluation above alpha and the best searched move 21
+  to 60 below it, the others are worth at least 25 more than the test says in a third of the cases (303). A small sample put about a tenth of all tests where the
+  rule below lifts the answer by 10 cp or more, and about a hundredth of the other nodes.
+- **What a ply is worth to a lone hash move hangs on the distance from the leaves, not on the size of the gap.** Off the main line, 42,054 tests at
+  100,000 nodes a move and 30,121 at 1,000,000, tests from five plies on; the hash move searched 0 to 6 plies deeper, the answers that turn judged eight
+  plies deeper. Right less wrong for 1,000 nodes of the next plies:
+
+  | Plies left | The first two together, 100,000 / 1,000,000 nodes | the third | the fourth | the fifth |
+  |---|---|---|---|---|
+  | 5 | 0.78 / 0.99 | 0.22 / 0.51 | 0.26 / 0.58 | 0.33 / 0.31 |
+  | 6 | 0.74 / 0.62 | 0.31 / 0.31 | 0.27 / 0.14 | -0.01 / 0.12 |
+  | 7 | 0.24 / 0.22 | 0.19 / 0.11 | 0.13 / 0.11 | 0.16 / 0.09 |
+  | 8 | 0.19 / 0.22 | 0.07 / 0.00 | 0.00 / 0.02 | 0.11 / 0.09 |
+  | 9 | 0.13 / 0.14 | 0.09 / 0.01 | 0.07 / 0.03 | 0.00 / 0.10 |
+  | 10 | 0.02 / 0.14 | 0.05 / -0.03 | 0.02 / 0.04 | 0.03 / 0.04 |
+  | 11 to 12 | 0.03 / 0.03 | 0.02 / 0.04 | 0.00 / 0.00 | 0.01 / 0.03 |
+  | 13 and more | 0.01 / 0.01 | 0.01 / 0.00 | -0.01 / 0.00 | 0.02 / 0.00 |
+
+  No margins were reckoned for the single cells. By the measured gap, at 7 to 9 plies and 100,000 nodes, the first two bring 0.18, 0.22, 0.14, 0.17 and 0.24 for gaps
+  of 1 to 3, 4 to 10, 11 to 30, 31 to 100 and more: no trend.
+- The measured gap is mostly far too small: where the test says 6 to 12, the median of the true one is 49. The hash score stands 25 or more too high in 2 to 11% of the tests,
+  so the evaluation hardly misleads them.
+- **The rules:**
+  - `f_unseen_test`, `f_unseen_node`: a node that fails low with quiets left out and an evaluation above its best score answers half way from
+    that score to the evaluation, never above alpha; in the test of the hash move, and in all other nodes.
+  - `f_alone_depth`: off the main line a lone hash move gets four plies up to nine from the leaves, two from ten to twelve, one beyond.
+  - `f_deaf`, for measuring only: histories have no say in the depth that the gates reckon with, in the gate for bad histories, in the exceptions for
+    praised quiets, in the exchange of captures and in their futility. The order of moves and the depth of a look keep theirs.
+- **Matches,** 100,000 nodes a move, Hash 32, book v5, 8,000 games each, played to the end. The line, set before: +8.5 with the price of speed off.
+
+  | | Elo | Won, lost, drawn | Ptnml | Speed in whole games |
+  |---|---|---|---|---|
+  | both `f_unseen_*` | **0.0 +/- 3.8** | 1,771, 1,771, 4,458 | [25, 907, 2148, 883, 37] | +0.24 +/- 0.52% |
+  | `f_alone_depth` | **-2.5 +/- 3.9** | 1,773, 1,830, 4,397 | [30, 947, 2105, 886, 32] | -0.45 +/- 0.59% |
+  | `f_deaf` | **-16.6 +/- 3.9** | 1,577, 1,958, 4,465 | [45, 1094, 2079, 761, 21] | not measured |
+
+  Forecasts: +2 (-4 to +7), +4 (-4 to +11), -14 (-25 to -5).
+- **Other forms, in dealt games** at the same nodes (3,064 and 6,368, each switch on with one half): three plies up to nine from the leaves +0.1 +/- 8.5; one from
+  thirteen on +2.1 +/- 8.7; the second ply at once while the hash score stands below beta -2.3 +/- 8.6; more such moves on a path -4.4 +/- 8.4; a small gap
+  asked a second time for its size 0.0 +/- 8.9; the second ply sooner on the main line +4.9 +/- 8.5, then -0.8 +/- 6.1 (nodes to depth 18 x1.48); the test
+  from five plies on (`se_depth` 5) -4.5 +/- 6.2. `f_deaf` read -19.3 +/- 9.0 and -14.0 +/- 6.2 there.
+- **Learned:** a clear count at the node, the same at two sizes, foretold nothing once more (as with `f_d5_second` and `f_dr_glance`). The histories are worth more in the
+  gates together than the +8 +/- 8 of the one gate that had been measured alone; the two figures come from different searches.
+- Checks: tests pass, also with debug assertions; 642 games at 10,000 nodes with assertions; thirteen level endings to depth 26, largest growth x1.8 (`f_alone_depth`) and
+  x2.2 (`f_unseen_*`). Nodes to depth 18 x0.89 [0.84, 0.95] and x0.91 [0.85, 0.98]. The bench was checked on x86 only.
+- What it cannot say: anything about long clocks; nothing was played above 100,000 nodes. Whether the plies of a lone move can win more in some other way.
+- Verdict: both rules rejected. The say of the histories is a measurement: they stay.
+- Code: `experiment/two-gaps`, all switches off, bench 1270577.
+- What would reopen it: a sign from games, not from a count at the node, of which lone moves deserve more.
 
 ## Time management
 

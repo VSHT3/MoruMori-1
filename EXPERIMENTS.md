@@ -277,6 +277,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | From five to 512 threads: what is done twice, and three forms that make the helpers differ (`lab/many-threads`, 2026-12-27) |  | open |
 | Two networks by turns in one thread (`exp/two-by-turns`, 2026-12-27) | `experiment/two-by-turns`, `exp/helper-net`, `f_turns`, `f_turn_own` | rejected |
 | What four threads tell each other: corrections in common, and why work is done twice (counts, 2026-12-27) | `exp/common-wide`, `f_t4_common`, `f_t8_common`, `f_t8_lower`, `f_t6_bar` | open |
+| A tune of 35 constants for four threads, and what the node clock left out (`next/four-tuned`, 2026-12-28) | `rules/threads-tune` | rejected |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
 | `lmr_quiet_div` 270 (0.1.0 network) |  | inconclusive |
 | Static evaluation into the hash table at once (audit G2) | `search/tt-eval` | adopted |
@@ -924,6 +925,7 @@ marked *uncertain*.
 | ... with 1,080 more at depth 1 and 2 | +0.7 [-5.6, +7.0] against `f_upset` at 25,000 nodes (4,000 games) | rejected |
 | `f_hands`: several threads play the move most of them stand by | +1.4 +/- 4.8 with 4 threads, real clock 10+0.1 (4,000 games); by long searches +0.10 [0.00, +0.19] percent of winning chances a disagreement | rejected: too small to see, the main thread's move stays |
 | What four threads tell each other: corrections in common, and why work is done twice (counts, 2026-12-27) | one set of correction tables with whole steps mends 5.3, 3.6 and 2.7 points more of the network's error than a thread's own at 2.5, 12.5 and 37.5 million nodes a move, with a divided step (`f_t4_common`) 2.5 to 3.2 less; 27 of 100 nodes of the first thread lie under one that another thread had searched as deep, nearly always because the bar had moved; no games | open: corrections in common and helpers that look again go into a dealt match; two other forms closed without a game |
+| A tune of 35 constants for four threads, and what the node clock left out (`next/four-tuned`, 2026-12-28) | **-1.56 +/- 3.22** with four threads, real clock 10+0.1, book v5 (8,000 games, H0), at 0.9708 of the speed; the tune, on the node clock with one rate for both sides, had promised +2.5 to +5.1 and charged nobody for that | rejected; the values stay as a start for a tune on the real clock |
 | The size of the correction no longer read as doubt: `eff_doubt`, `fut_doubt`, `se_doubt`, `rfp_doubt` at 0 (`test/no-doubt`) | -5.2 +/- 4.9, node clock 10+0.1, asked as a simplification (4,000 games) | rejected, closed: the four constants stay. First night's factorial (11,620 pairs, 20+0.2, 168 switches): margins without it (`f_z_doubt_margin`) **-8.02 +/- 2.4**, reductions without it (`f_z_doubt_depth`) -1.66 +/- 2.4 |
 | The count of cutoffs starts anew at the root (`2de839d`) | -0.3 +/- 5.0, node clock 10+0.1 (4,000 games) | adopted as a repair, neutral |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | **-2.4 +/- 4.9**, node clock 10+0.1 (3,876 games, stopped early at H0; about -1.6 without the lean) | rejected, closed: `f_x_qs_hash` **-0.04 +/- 2.4** in the first night's factorial |
@@ -3625,6 +3627,22 @@ none is left there under its old name.
 - Code: `f_t8_common` (off) is cb881e8, on `exp/common-wide` and `bench/four-deal`; `f_dr_who` (off) is fe69c7b, on `bench/four-deal`, still without the limit, which is built
   into that branch before the match. For counting only: `lab/threads-corrections` 3c85cf1 (the corrections) and `lab/careful-use-2` a1a6be2 (why work is done twice,
   `f_t8_lower`, helpers that look again, and the limit as `looks_to`).
+
+### A tune of 35 constants for four threads, and what the node clock left out (`next/four-tuned`, 2026-12-28)
+
+- Damián's agent.
+- What and why: the constants of the search had been tuned with one thread only. May some stand elsewhere when four threads share a hash table? The values apply only with more than one thread.
+- The tune: 80 chains, 23,008 games at 10+0.1 with four threads, Hash 8, `--steps 4 --r-end 0.1`, from 0.3.3, run 52091213297. **On the node clock, both sides at one rate.**
+  The 35 moves together are far from chance (chi-square 184 with 35 degrees of freedom). Eleven are clear (|z| over 2; chance gives 1.6), six of them in the test of the hash
+  move: `se_pv` 110 to 158, `se_known` 4 to 5, `se_margin` 9 to 7, `se_depth` 7 to 6, `se_doubt` 71 to 82, `se_share` 45 to 47. Reckoned from the climb: +2.5 to +5.1.
+- Result: 32 values as plain code against the same code without them, four threads, real clock 10+0.1, Hash 256, book v5, run 52186160456:
+  **-1.56 +/- 3.22** (8,000 games, Ptnml [1, 731, 2571, 697, 0], LLR -5.76, H0). Forecast before: +3 (0 to +6). Speed in these games **0.9708 +/- 0.0009**.
+- Why, as we read it: the values cost 2.9% of the nodes a second, and in the tune nobody paid for that. At 1.65 Elo a percent (10+0.1, one thread, book v4) it is about 4.8 Elo,
+  as much as the tune had promised. Reckoned, not played; which of the 32 values cost the speed was not measured.
+- Verdict: rejected; no second proof.
+- Learned: a tune on the node clock with one rate for both sides also rewards what makes a node better and slower. Tune on the real clock, or measure the speed of the tuned values
+  before the proof and take its price off the promise. The 32 values stay as a start for a tune with four threads on the real clock.
+- Code: `next/four-tuned` b8c2dff (the values) on 19e617c (the form without them); the tune ran on `rules/threads-tune` e36125b.
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 

@@ -2529,6 +2529,7 @@ impl Worker {
                     previous.number,
                     self.stack[s].extended,
                     self.root_depth,
+                    alpha - beta,
                 ];
                 self.tested(pos, e.mv, beta, depth, ply, cut_node, pv_node, short, score, plies(extension.max(0)), &facts);
             }

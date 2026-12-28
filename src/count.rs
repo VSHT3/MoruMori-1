@@ -25,6 +25,7 @@ pub struct Seen {
 pub struct Lab {
     seed: u64,
     scale: u64,
+    low: u64,
     cap: u64,
     pub test: Seen,
     text: String,
@@ -119,7 +120,7 @@ impl Worker {
             [0, 12, 20, 20, 15, 10, 6, 4, 3, 2][depth.min(9) as usize]
         } else {
             [0, 1500, 900, 600, 300, 200, 90, 60, 40, 25][depth.min(9) as usize]
-        } * l.scale;
+        } * l.low;
         if !draw(one_in) {
             return;
         }
@@ -150,8 +151,11 @@ impl Worker {
         l.events[3] += (short > 0) as u64;
         let mut one_in = [0, 0, 0, 0, 0, 0, 0, 100, 80, 60, 40, 25, 15][depth.min(12) as usize] * l.scale;
         if short <= 0 {
-            one_in *= 4;
+            one_in *= 8;
+        } else if !pv && facts[0] <= 5 {
+            one_in /= 4;
         }
+        one_in = one_in.max(1);
         if !draw(one_in) {
             return;
         }
@@ -197,7 +201,38 @@ impl Worker {
         }
         let _ = write!(t, " {} {} {} {} {}", test.quiets, test.noisies, test.all_quiets, test.all_noisies, test.best - test.alpha);
         let _ = write!(t, " | {} {} {} {} {} {} |", mine[0] - beta as i64, mine[1], mine[2], others[0] - beta as i64, others[1], others[2]);
-        if !pv && short > 0 {
+        if pv && short > 0 {
+            // The error of the value within the window, 50 to either side, against a look six plies deeper.
+            for k in 0..4 {
+                let v = match split() {
+                    Err(fd) => {
+                        let from = self.nodes;
+                        self.node_limit = from + 10 * cap;
+                        let v = go(self, facts[15] + beta, beta, depth - 1 + k, false);
+                        tell(fd, &[far(v - beta) as i64, (self.nodes - from) as i64, self.stopped as i64])
+                    }
+                    Ok(v) => v,
+                };
+                let _ = write!(t, " {} {}", if v[2] != 0 { -9999 } else { v[0] }, v[1]);
+            }
+            let v = match split() {
+                Err(fd) => {
+                    judge(self, 20 * cap);
+                    let mut said = -9999;
+                    let mut at = 0;
+                    for d in 1..=depth + 5 {
+                        let v = go(self, beta - 200, beta + 200, d, false);
+                        if self.stopped {
+                            break;
+                        }
+                        (said, at) = (far(v - beta) as i64, d as i64);
+                    }
+                    tell(fd, &[said, at])
+                }
+                Ok(v) => v,
+            };
+            let _ = write!(t, " | {} {}", v[0], v[1]);
+        } else if !pv && short > 0 {
             let mut any = [false; 2];
             for k in 0..4 {
                 let v = match split() {
@@ -247,6 +282,7 @@ pub fn run(a: &[String]) {
         LAB = Some(Box::new(Lab {
             seed: 0x9E37_79B9_7F4A_7C15 ^ (n(1) + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93),
             scale: n(4),
+            low: n(6),
             cap: n(5),
             test: Seen::default(),
             text: String::new(),

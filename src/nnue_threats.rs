@@ -573,6 +573,8 @@ impl Accumulators {
         let (mut na, mut ns) = ([0usize; N], [0usize; N]);
         #[cfg(target_feature = "avx2")]
         for k in 0..N {
+            // Rows that may be asked for without being there.
+            adds[k][..sparse::ASKED].fill(MaybeUninit::new(net.threat_weights.as_ptr().cast()));
             // Room as `rows` asks for: a move has at most MAX_DELTAS changes.
             (na[k], ns[k]) = unsafe {
                 threats::rows::<THREAT_HIDDEN>(
@@ -615,6 +617,15 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
+        // The threats that come are seldom near, those that go mostly are. As many
+        // each time: how many there are cannot be foretold.
+        #[cfg(target_feature = "avx2")]
+        for list in &adds {
+            for r in &list[..sparse::ASKED] {
+                // SAFETY: filled above.
+                sparse::prefetch_lines::<{ THREAT_HIDDEN / 64 }>(unsafe { r.assume_init() });
+            }
+        }
         // The rooks that may no longer castle.
         let lost = if net.castles && e.n_sub > 0 {
             // SAFETY: not a null move, so `push_threats` wrote it.

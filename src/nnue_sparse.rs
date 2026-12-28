@@ -394,6 +394,12 @@ pub fn add_rows<const FROM: usize, const TO: usize>(vals: &mut [i16; HIDDEN], ad
 #[cfg(threats)]
 pub const AHEAD: usize = if cfg!(all(target_arch = "aarch64", not(target_vendor = "apple"))) { HIDDEN / 64 } else { 0 };
 
+/// So many threat rows to add are asked for, of each view, once the rows of both are
+/// known and before any is read. With AVX2 0.8 to 0.9% less time on a Zen 3; not with
+/// AVX-512, where it has not been timed.
+#[cfg(all(threats, target_feature = "avx2"))]
+pub const ASKED: usize = if cfg!(avx512) { 0 } else { 4 };
+
 /// Ask for the first `LINES` lines of a row of 8-bit weights. A hint only: it
 /// can make the reads faster, never different.
 #[cfg(threats)]

@@ -48,27 +48,48 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ## Versions
 
-### 0.3.4 (a draft, not released)
+### 0.3.4 (2026-12-30)
+
+The search was tuned once more, this time in long games, and searches with several threads
+have a second set of networks, so that not all threads make the same mistakes. The engine is
+also faster, and it has some repairs. With one thread the networks are those of 0.3.3.
+
+**It reads 9.8 +/- 3.1 Elo above 0.3.3 with one thread and 9.7 +/- 4.3 with four.** That is
+against ourselves. [[RATING]]
 
 **Download:** Assets, below, on the page of this version among the
 [releases of MoruMori-1](https://github.com/VSHT3/MoruMori-1/releases).
 
-What the next version has so far. Nothing here is out yet, and it has not played 0.3.3. The
-networks of 0.3.3 stay, and one more file of three joins them for searches with several
-threads.
+**The whole version against 0.3.3** (bench 968910; 0.3.3 has 1276886), real clock 60+0.6, Hash
+256, book v5, no loss on time:
 
-**In so far** (bench 1270577; 0.3.3 has 1276886, and the repair of the draw makes the
-difference).
+- One thread: **+9.8 +/- 3.1** (8,000 games, 1,675 wins, 1,449 losses, 4,876 draws, Ptnml
+  [0, 562, 2650, 788, 0], run 52422973555), the test was passed (LLR 12.5, asked 2.94). In
+  these games it searched 6.1% more positions a second.
+- Four threads: **+9.7 +/- 4.3** (4,000 games, 800 wins, 688 losses, 2,512 draws, Ptnml
+  [0, 258, 1372, 370, 0], run 52464665452), passed too (LLR 6.5). The machines of this match
+  have fewer real cores than threads.
 
-One repair that changes what is played, with one thread too (Alexander's side):
+What changes the moves, with one thread too:
 
+- **The numbers of the search, tuned in long games** (the tune: Damián's side; the match was
+  sent and read by Alexander's). 131 numbers were tuned together by SPSA, first at 20+0.2 and
+  then at 60+0.6, and 116 of them moved. Real clock 60+0.6, one thread, Hash 256:
+  **+6.9 +/- 3.1** (8,000 games, 1,655 wins, 1,496 losses, 4,849 draws, Ptnml
+  [0, 585, 2672, 742, 1], LLR 7.9, run 52372615727). The new numbers also make the search 2.8%
+  faster, which is in that result. The second half of the tune alone looked no better than
+  chance in its own figures; only the match could tell.
+- **A price of it.** In one ending where a pass must not be believed, the search now sees the
+  truth from depth 6 on, before from depth 5. A harder one, a win by zugzwang that 0.3.3 found
+  in 24 of 24 trials, is still found in 24 of 24.
 - **A draw at hand.** A side that can bring back an earlier position can have a draw, so for
   that side the position is worth at least a draw. When the search asked whether it is worth
   more than that, the answer could still be a score below the draw, in 1.7% of such positions,
   and the hash table then remembered the move that had led there as better than it is. Now the
   answer is never below the draw. No match shows a gain, and we expect none: together with one
   more small repair, which is not in, it read -7.4 +/- 16.1 in 280 games at 400,000 nodes a
-  move, which leaves open whether it gains or costs a little. It is what moves the bench.
+  move, which leaves open whether it gains or costs a little. With the numbers of 0.3.3 it
+  moves the bench from 1276886 to 1270577.
 
 One thing for more than one thread:
 
@@ -88,7 +109,7 @@ One thing for more than one thread:
     is `HelperFile` ([docs/using.md](docs/using.md#options)).
   - Like idea: Triumviratus has helper threads that evaluate differently.
 
-Two steps that leave every move as it was:
+Steps that leave every move as it was:
 
 - What the scores of all quiet moves share is read once and no longer for each move, with AVX2
   (Damián's side): 0.54 +/- 0.24% less time for a position in a build with a profile, as the
@@ -98,6 +119,14 @@ Two steps that leave every move as it was:
   on an EPYC 7763 with AVX2, 0.79 +/- 0.08% on a Xeon 8488C with AVX-512 and 0.47 +/- 0.25% on
   the slow cores of a 13900K. The files for Windows, for Android and for ARM Linux are built
   as before.
+
+- The threat rows that a move adds are asked for as soon as both sides' rows are known, a
+  moment before they are summed, with AVX2 (Alexander's side): 1.0 to 1.5% less time for a
+  position on two Intel processors, and 0.8 to 0.9% on an EPYC 7B13, before a last repair that
+  was timed on the Intel ones alone. We found it when we ported the engine to another
+  programming language for a try. The AVX-512 build and the file for ARM do not do it.
+- Some smaller ones (both sides): the hash table is asked without a guess for the right slot, a
+  pass keeps no sums of its own, and the list of what a move changes is laid out anew.
 
 And one that is for few people so far, because Windows gives nobody the right by itself:
 
@@ -133,6 +162,14 @@ expect no Elo:
 
 **Not taken:**
 
+- Guessing the evaluation of clear positions instead of asking the network: 4% faster, but
+  -5.7 +/- 6.1 at 60+0.6 (2,000 games).
+- A mend of how quiet moves are praised and blamed. Since 0.2.8 our networks see nearly every
+  quiet move as a small loss, so the search blames nearly all of them. Measured against what
+  a quiet usually loses it read -1.6 +/- 6.1 at 60+0.6, against the other quiets of the same
+  position -1.4 +/- 5.9 (2,000 games each). The other numbers were tuned around the fault, we
+  think, so it needs a tune of its own.
+- Seventeen new rules, tried together in 102,000 games: none passed.
 - Networks that knew the castling rights from their first step: +1.2 +/- 6.4 at 60+0.6 over
   those of 0.3.3 (2,000 games), level.
 - A search that begins a few depths below where the last one of the game ended: before it had

@@ -232,6 +232,8 @@ PROBES = {
 RELEASES = {
     "v0.3.3": ("https://github.com/VSHT3/MoruMori-1-releases/releases/download/v0.3.3/MoruMori-1-0.3.3-linux-x64.zip",
                "0771db283d6110ced4822c20ddaea3bb9d774d3cd400e384e2830c0ba531982c", "MoruMori-1-0.3.3-linux-x64"),
+    "v0.3.4": ("https://github.com/VSHT3/MoruMori-1/releases/download/v0.3.4/MoruMori-1-0.3.4-linux-x64.zip",
+               "7a2684a8ac5c4ed2112c52efde5bda2c15727cc4e768de8452fda03d73b28928", "MoruMori-1-0.3.4-linux-x64"),
 }
 SETS = {
     "a": ["RubiChess-20240817", "Stockfish-12", "Seer-2.8.0", "Koivisto-9.0"],

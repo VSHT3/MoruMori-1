@@ -632,10 +632,12 @@ mod places {
     }
 
     /// For each set of four 64-bit numbers the permutation (of their 32-bit
-    /// halves) that brings its members to the front.
+    /// halves) that brings its members to the front. The places behind them repeat
+    /// the first of the four, whole: `Accumulators::step` asks for the memory of
+    /// the first rows of a list without looking how many there are.
     #[cfg(not(avx512))]
     static CLOSE_UP: [Halves; 16] = {
-        let mut t = [const { Halves([0; 8]) }; 16];
+        let mut t = [const { Halves([0, 1, 0, 1, 0, 1, 0, 1]) }; 16];
         let mut m = 0;
         while m < 16 {
             let (mut n, mut i) = (0, 0);
@@ -1372,6 +1374,9 @@ pub(crate) mod tests {
                         }
                         let got = [&add[..n.0], &sub[..n.1]].map(|l| l.iter().map(|p| p.addr()).collect::<Vec<_>>());
                         assert_eq!(got, want, "{} in {}", mv.to_uci(), before.fen());
+                        // What is asked for past the last row to add is a row too.
+                        let past = &add[n.0..n.0.max(4)];
+                        assert!(past.iter().all(|p| p.addr() % WIDTH == 0 && p.addr() < ROWS * WIDTH), "{past:?}");
                         seen += n.0 + n.1;
                     }
                 });

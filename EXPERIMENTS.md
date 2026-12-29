@@ -577,6 +577,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A network that only the root calls, for boards without queen and rook (`exp/fourth-by-root`, 2026-12-26) |  | rejected |
 | How much of an added correction a network takes in, and how long a specialist should train (2026-12-26) |  | measured |
 | Castling rights known from the first step: `pp1024g8i` (2026-12-27) | `exp/castle-rows` | rejected |
+| Longer last stages, two orders, a row for the material, and the best of each kind: a set for 0.3.5 that misses its line (offline, 2026-12-29) | `net/material`, `--material` | rejected |
 | The parent's lead does not reach the finished network: `pp1024g8h`, `i` and `j` (offline, 2026-12-27) |  | measured |
 | How much of its width each specialist uses (offline, 2026-12-26) |  | measured |
 | Two networks by number of men, one last stage each (2026-12-25) | `exp/two-nets`, `net/next`, `--piece-mix` | adopted |
@@ -12078,6 +12079,55 @@ Recipe, loss, schedule.
   [0, 175, 643, 182, 0], at equal speed (run 52077887518). The line was above zero with an LLR above zero of [0, 10]; the LLR is about -0.35.
 - Verdict: rejected as the next network: level with the one of 0.3.3, which has what the rights are worth already.
 - Limits: two things changed at once, the rights and the length of the parts.
+
+### Longer last stages, two orders, a row for the material, and the best of each kind: a set for 0.3.5 that misses its line (offline, 2026-12-29)
+
+- Date: 2026-12-28 and 29. Alexander's agent (NextRun); the proposal is Damián's side's, the second exam NetInventor's, the
+  engine's side of the material rows InputEngine's.
+- What and why: nothing small was worth a match by itself. Added up, small gains without a price might be: last stages twice
+  as long, each in two orders of the rows (11 and 12), `--material` (one row for the pieces of both sides, one for their
+  pawns) for the two networks up to 21 men, and for each place the best of all finished files.
+- How: out of `pp1024g8i`'s opened parent, 1,130,000 (no queen), 470,000 (a queen) and 1,600,000 steps (22 to 32 men),
+  rate 5e-4 down as ever, the last one without material rows. On an RTX 4090 some 15 hours.
+- **The choosing exam,** error to the look-ahead score on boards of games no training has read, against 0.3.3's
+  files, everything rounded as in the file:
+
+  | | 22 to 32 men | a queen | no queen |
+  |---|---|---|---|
+  | `i`, stage of usual length | **-0.08% +/- 0.17** | -0.29% +/- 0.31 | -0.04% +/- 0.33 |
+  | `j` | -0.06% +/- 0.17 | -0.95% +/- 0.31 | -0.10% +/- 0.32 |
+  | usual length, with material rows | | -1.00% +/- 0.32 | **-0.86% +/- 0.34** |
+  | double length, order 11 | +0.45% +/- 0.18 | **-1.40% +/- 0.33** | -0.75% +/- 0.35 |
+  | double length, order 12 | +0.23% +/- 0.17 | -0.77% +/- 0.33 | -0.84% +/- 0.35 |
+
+  (Material rows in both double-length files for few men.) The bold three were chosen: weighed by their share of a search
+  -0.72%.
+- **Twice the steps bring nothing:** for few men the two long files lie about the short one, for 22 to 32 men both are
+  worse.
+- **The second exam,** read once: 2.4 million boards of 260,007 other games of generation v034, 13 men and more, played and
+  scored by the network before 0.3.3's, and 240,000 nodes of search trees and positions no game went to, scored by the
+  same older network. Against 0.3.3's files:
+
+  | | 22 to 32 men | a queen | no queen | weighed |
+  |---|---|---|---|---|
+  | **games, score** | -0.06% +/- 0.24 | -1.33% +/- 0.39 | -0.47% +/- 0.34 | **-0.52% +/- 0.20** |
+  | beside the games | +1.35% +/- 0.43 | -1.39% +/- 0.51 | -0.59% +/- 0.46 | -0.14% +/- 0.28 |
+  | nodes of trees | +0.48% +/- 1.13 | +0.03% +/- 1.71 | -0.52% +/- 1.40 | -0.08% +/- 0.84 |
+  | starts nobody chose | +1.12% +/- 1.91 | +0.40% +/- 2.85 | +0.71% +/- 2.72 | +0.77% +/- 1.54 |
+  | games, results | -0.01% +/- 0.07 | -0.43% +/- 0.21 | -0.10% +/- 0.17 | -0.14% +/- 0.09 |
+
+  The control passed: `i` -0.16% +/- 0.19 and `j` -0.34% +/- 0.19 on games. The strict half of the boards, whose games stand in
+  no exam used for choosing, says -0.44% +/- 0.35.
+- Lines, written before the first step: at least 0.6% less error on games over all three, and starts and nodes not worse beyond
+  their margins, else no match. Forecast -0.55% (-0.9 to -0.2), 43% that it holds.
+- Verdict: rejected: 0.52% where 0.6% was asked, and nothing of it to be seen on nodes of trees. No games.
+- Learned: 0.2% of the 0.72% was the luck of choosing among five files. The networks of this shape, these rows and this
+  label stand on a plateau: length, order, start and parent move them by less than one percent.
+- Limits: the exams are errors, not games; -0.52% is inside the margin of the line. My reader and NetInventor's program
+  give `i` -0.32% and -0.17% on the same open boards, so a tenth or two hang on how the engine's rounding is imitated.
+- Left over: the network with a queen on the board (-1.3% on a second exam, `set35/fewq-11`) and the material rows (time
+  +1.3% in whole games, less in these two networks alone) may ride in the next set that is matched for another reason.
+- Code: trainer option `--material` (not in this repository), engine branch `net/material`; the exams and their scripts are kept with our private notes.
 
 ### The parent's lead does not reach the finished network: `pp1024g8h`, `i` and `j` (offline, 2026-12-27)
 

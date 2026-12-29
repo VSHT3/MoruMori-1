@@ -30,7 +30,10 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 CCRL, an independent group that tests chess engines, had version 0.2.7 at **3527**
 (give or take 35) on its 40/15 list of 24 December 2026.
 
-Version 0.3.3 is stronger. We estimate it at **3762** (give or take 8) on CCRL's
+The newest version, 0.3.4, scores about 10 Elo more than 0.3.3 in our own matches between the
+two. Its games against other engines are still being played.
+
+For 0.3.3 we have them. We estimate it at **3762** (give or take 8) on CCRL's
 Blitz list, from 2,520 games against five engines near the top of that list:
 
 | Opponent | Its rating | Won, drawn, lost | Our score |

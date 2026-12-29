@@ -48,14 +48,15 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ## Versions
 
-### 0.3.4 (2026-12-30)
+### 0.3.4 (2026-12-29)
 
 The search was tuned once more, this time in long games, and searches with several threads
 have a second set of networks, so that not all threads make the same mistakes. The engine is
 also faster, and it has some repairs. With one thread the networks are those of 0.3.3.
 
 **It reads 9.8 +/- 3.1 Elo above 0.3.3 with one thread and 9.7 +/- 4.3 with four.** That is
-against ourselves. [[RATING]]
+against ourselves. Its games against 18 other engines were still being played when it came
+out; the result will stand here.
 
 **Download:** Assets, below, on the page of this version among the
 [releases of MoruMori-1](https://github.com/VSHT3/MoruMori-1/releases).

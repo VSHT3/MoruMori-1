@@ -55,8 +55,16 @@ have a second set of networks, so that not all threads make the same mistakes. T
 also faster, and it has some repairs. With one thread the networks are those of 0.3.3.
 
 **It reads 9.8 +/- 3.1 Elo above 0.3.3 with one thread and 9.7 +/- 4.3 with four.** That is
-against ourselves. Its games against 18 other engines were still being played when it came
-out; the result will stand here.
+against ourselves. Against 18 engines of the CCRL Blitz list it scores 50.4% in 6,720 games
+with one thread, about **3763 +/- 4 on the scale of the CCRL Blitz list and 3613 +/- 4 on
+that of the 40/15 list**. 0.3.3 had 3760 and 3610 in the same games, so only about 3 of the
+10 Elo show against others, and that is inside the margins.
+
+- These games were read after the release (60+0.6, Hash 64, the published Linux file, run
+  52545848720; no loss on time). The margins hold the chance of the games and that of the
+  list's own numbers, not that the testers use other openings, clocks and machines.
+- The same games had been played before by a build without a profile (run 52514229648): 50.2%,
+  3761. We had written down beforehand that the published file counts.
 
 **Download:** Assets, below, on the page of this version among the
 [releases of MoruMori-1](https://github.com/VSHT3/MoruMori-1/releases).

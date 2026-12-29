@@ -30,22 +30,23 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 CCRL, an independent group that tests chess engines, had version 0.2.7 at **3527**
 (give or take 35) on its 40/15 list of 24 December 2026.
 
-The newest version, 0.3.4, scores about 10 Elo more than 0.3.3 in our own matches between the
-two. Its games against other engines are still being played.
+The newest version, 0.3.4, is about **3763** (give or take 4) on the scale of CCRL's
+Blitz list. That is our own estimate, from 6,720 games with one thread against 18 engines
+of that list, in which it scored 50.4%. These are the five strongest of them:
 
-For 0.3.3 we have them. We estimate it at **3762** (give or take 8) on CCRL's
-Blitz list, from 2,520 games against five engines near the top of that list:
-
-| Opponent | Its rating | Won, drawn, lost | Our score |
+| Opponent | Its rating | Games | Our score |
 |---|---|---|---|
-| PlentyChess 8.0.0 | 3773 | 71, 344, 89 | 48.2% |
-| Reckless 0.9.0 | 3769 | 67, 341, 96 | 47.1% |
-| Viridithas 20.0.0 | 3751 | 85, 351, 68 | 51.7% |
-| Obsidian 16.0 | 3749 | 83, 356, 65 | 51.8% |
-| Stormphrax 8.0.0 | 3747 | 99, 345, 60 | 53.9% |
+| Stockfish 19 | 3793 | 336 | 43.8% |
+| Triumviratus 8.0 | 3787 | 336 | 44.5% |
+| Gaia 4.4.3 | 3780 | 336 | 47.0% |
+| PlentyChess 8.0.0 | 3773 | 336 | 49.1% |
+| Reckless 0.9.0 | 3770 | 336 | 49.1% |
 
-The two lists have different scales. On the 40/15 scale our estimate for 0.3.3 is
-3616. [HISTORY.md](HISTORY.md) has the results of every version and what changed.
+0.3.3 had 3760 in the same games. In matches between the two, 0.3.4 is about 10 Elo ahead;
+against other engines a gain is usually smaller.
+
+The two lists have different scales. On the 40/15 scale our estimate for 0.3.4 is
+3613. [HISTORY.md](HISTORY.md) has the results of every version and what changed.
 
 ## Play against it
 

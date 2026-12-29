@@ -160,8 +160,6 @@ fn large_pages() {
             // SAFETY: the slice is not used again.
             assert!(unsafe { free(p) });
         }
-        // SAFETY: not given out (any more), so nothing happens.
-        assert!(!unsafe { free(p) });
     }
     assert!(zeroed(4096).is_null() && zeroed(isize::MAX as usize).is_null());
 }

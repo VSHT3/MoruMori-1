@@ -35,7 +35,7 @@ NETWORK_SHA256 = '9eb061586246ebbeb9f87bd5fa86757c90544e0207442e55a5183e2837d8f0
 HELPER = ROOT / 'nets' / f'{NAME}-helper.nnue'
 HELPER_SHA256 = 'c363c395bfac5093be91ec657b4db8b9989e706ad39c6082477a897d72f754be'
 WITH_HELPER = 'helper' in MANIFEST['features'].get('default', [])
-BENCH = 1270577
+BENCH = 968910
 # The version whose matches the post in `draft` tells of: who writes new figures there changes it.
 FIGURES_OF = '0.3.3'
 

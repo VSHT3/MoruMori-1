@@ -3834,10 +3834,10 @@ mod count_tests {
                 let mut next = before;
                 w.play(&before, &mut next, mv, 0);
                 let score = w.search(&next, beta - 1, beta, depth, 1, true);
-                assert!(depth < 5 || score < beta, "{fen} depth {depth}: {score}");
+                assert!(depth < 6 || score < beta, "{fen} depth {depth}: {score}");
                 let left = w.probe(&next, 1);
                 assert!(
-                    depth < 5 || left.is_none_or(|e| e.bound != BOUND_LOWER || e.score < beta),
+                    depth < 6 || left.is_none_or(|e| e.bound != BOUND_LOWER || e.score < beta),
                     "{fen} depth {depth}: the table says beta is beaten"
                 );
             }
@@ -3954,7 +3954,8 @@ mod count_tests {
     /// not cut there. The side that has just moved holds the draw or the win
     /// by leaving the other nothing but bad moves. (All three were found in
     /// this engine's own games and endings; without a second look the cut
-    /// stands at every depth.)
+    /// stands at every depth. How deep the second look must be to see it hangs on
+    /// the tuned constants: 5 plies in 0.3.3, 6 since 0.3.4.)
     #[test]
     fn passing_does_not_save_a_squeezed_side() {
         crate::tests::init();
@@ -3965,7 +3966,7 @@ mod count_tests {
         ] {
             let before = Position::from_fen(fen).unwrap();
             let mv = before.parse_move(mv).unwrap();
-            for depth in 5..=12 {
+            for depth in 6..=12 {
                 let mut w = Worker::new(0, Shared::new(1, 1));
                 w.root_depth = depth;
                 let mut next = before;

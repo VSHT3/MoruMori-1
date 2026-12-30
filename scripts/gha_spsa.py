@@ -3,11 +3,11 @@
 
   scripts/gha_spsa.py dispatch --name NAME [--ref main] [--chains 20] [--games 2400]
       [--tc 10+0.1] [--steps 3] [--r-end 0.04] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
+      [--threads 4] [--only "se_depth ..."]   (tune with several threads a side; just these constants)
       [--flip 0.75 [--switches "--on f_a"]]   (a factorial of the switches instead: scripts/factorial.py)
+      [--bundle NAME:OPTION=VALUE,... ...]    (options dealt as one more switch each; EvalFile a file or URL#SHA-256)
       [--book MoruMori-v4]                    (a file of books/ on the default branch, without .epd)
-      [--switches=--real-clock]               (a tune on the wall clock, one game a core: each side pays for its own dearer nodes)
-      [--lane BRANCH]                         (run that branch's workflow and books instead of the default branch's)
-      [--dry-run]                             (check the order and print it, send nothing)
+      [--tools BRANCH]                        (workflow, book and scripts of this branch instead of the default one)
   scripts/gha_spsa.py combine RUN_ID [--write]
 
 Each runner plays its own chain of scripts/spsa.py from the defaults (own
@@ -28,9 +28,8 @@ combine downloads every chain's state, prints per constant where the chains
 ended on average, the spread between chains, and z = mean move / its standard
 error: the spread between independent chains is a direct measure of the
 noise, so |z| < 2 is indistinguishable from it. --write puts the rounded
-means into src/params.rs as the new defaults. Only chains of one tune are
-averaged: the same book, engine, constants, starting values, steps, schedule,
-clock, hash and options.
+means into src/params.rs as the new defaults. Chains of different books are
+never averaged.
 """
 
 import argparse
@@ -40,7 +39,6 @@ import json
 import math
 import os
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -48,29 +46,50 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gha_match import BOOK, gh, pin  # noqa: E402
-from spsa import one_book  # noqa: E402
+from gha_match import BOOK, gh, pin, publish_net  # noqa: E402
+from spsa import fingerprint, one_book  # noqa: E402
 
 WORKFLOW = "spsa.yml"
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def with_url(bundle):
+    """A bundle whose network is a file of this machine, with the file uploaded and named by its URL and SHA-256."""
+    def place(m):
+        path, _, sha = m[2].partition("#")
+        if path.startswith("https://"):
+            if not re.fullmatch("[0-9a-f]{64}", sha):
+                sys.exit(f"{path}: needs #SHA-256")
+            return m[0]
+        if not os.path.isfile(path) or sha and fingerprint(path) != sha:
+            sys.exit(f"{path}: no such file, or not that SHA-256")
+        return f"{m[1]}={publish_net(path)}#{fingerprint(path)}"
+    return re.sub(r"(?<=[:,])(EvalFile|HelperFile)=([^,]+)", place, bundle)
+
+
 def dispatch(a):
-    fields = {"name": a.name, "ref": a.ref if a.dry_run else pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
+    if a.bundle and not a.flip:
+        sys.exit("--bundle needs --flip: bundles are dealt in a factorial")
+    if a.flip and (a.only or a.threads != 1):
+        sys.exit("a factorial takes its threads in --switches, and no constants")
+    if a.switches and not a.flip:
+        sys.exit("--switches needs --flip; a tune has --threads and --only")
+    if a.exclude is None:
+        a.exclude = "" if a.only else "tm_soft tm_share tm_travel"
+    fields = {"name": a.name, "ref": pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     if a.flip:
-        fields["flip"] = a.flip
-    if a.flip or a.switches:
-        fields["switches"] = a.switches
+        fields |= {"flip": a.flip, "switches": a.switches}
+    elif a.only or a.threads != 1:
+        fields["switches"] = " ".join(["--threads", str(a.threads)] + (["--only", *a.only.split()] if a.only else []))
     if a.book != BOOK:
         fields["book"] = a.book
+    if a.bundle:
+        fields["bundles"] = " ".join(map(with_url, a.bundle))
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
-    cmd = ["workflow", "run", WORKFLOW] + (["--ref", a.lane] if a.lane else [])
+    cmd = ["workflow", "run", WORKFLOW] + (["--ref", a.tools] if a.tools else [])
     for k, v in fields.items():
         cmd += ["-f", f"{k}={v}"]
-    if a.dry_run:
-        print("nothing is sent: gh " + shlex.join(cmd))
-        return
     gh(*cmd)
     # The dispatch API returns no id; find the run by its title.
     for _ in range(30):
@@ -84,15 +103,6 @@ def dispatch(a):
                 print(r["databaseId"])
                 return
     sys.exit(f"dispatched, but the run did not show up; see `gh run list --workflow {WORKFLOW}`")
-
-
-def tune_of(settings):
-    """What the chains of one tune share: everything but the binary, which each runner builds for its CPU,
-    the runner's node rate, and the seed."""
-    fixed = {k: v for k, v in settings["fixed"].items() if k != "EvalFile"}  # a path; `net` is the file
-    if "NodeTime" in fixed:
-        fixed["NodeTime"] = "the runner's"
-    return {k: v for k, v in settings.items() if k not in ("engine", "seed", "fixed")} | {"options": fixed}
 
 
 def combine(a):
@@ -117,12 +127,9 @@ def combine(a):
     # Each runner builds for its own CPU, so the binaries differ; the constants must not.
     if any(c["settings"]["names"] != names for c in chains):
         sys.exit("chains tuned different constants")
-    tunes = [tune_of(c["settings"]) for c in chains]
-    differ = sorted({k for t in tunes for k in t.keys() | tunes[0].keys() if t.get(k) != tunes[0].get(k)})
-    if differ:  # the mean would be laid on the first chain's start and step, whichever that is
-        sys.exit(f"not averaged, these chains are of different tunes: other {', '.join(differ)}")
-    if len({c["settings"]["seed"] for c in chains}) < len(chains):
-        sys.exit("not averaged, two chains have one seed: the same draws twice")
+    threads = {c["settings"]["fixed"].get("Threads", "1") for c in chains}
+    if len(threads) > 1:
+        sys.exit(f"chains with different numbers of threads: {', '.join(sorted(threads))}")
     if len(benches) > 1:
         sys.exit("chains with different benches, so not one engine: "
                  + "; ".join(f"{nodes} in {where[0]} and {len(where) - 1} more" for nodes, where in benches.items()))
@@ -131,10 +138,8 @@ def combine(a):
     w, l, d = (sum(c[k] for c in chains) for k in ("wins", "losses", "draws"))
     s = chains[0]["settings"]
     print(f"{n} chains, {sum(games)} games ({min(games)}-{max(games)} per chain, of {s['games']} scheduled), "
-          f"+{w} -{l} ={d}; {s['tc']} {'node' if 'NodeTime' in s['fixed'] else 'real'} clock, r_end {s['r_end']}, Hash {s['hash']}, book {book}")
-    short = [g for g in games if 2 * g < sorted(games)[n // 2]]
-    if short:
-        print(f"WARNING: {len(short)} chains broke off early, after {', '.join(map(str, sorted(short)))} games, and count as much as the others")
+          f"+{w} -{l} ={d}; {s['tc']} node clock, r_end {s['r_end']}, Hash {s['hash']}, book {book}, "
+          f"threads {threads.pop()}")
     for nodes, where in benches.items():
         print(f"bench {nodes} in {len(where)} chains; the commit that was tuned must have the same")
     print("steps: the ones the run played, --steps times those in src/params.rs")
@@ -177,12 +182,15 @@ def main():
     d.add_argument("--r-end", default="0.04", help="each chain's final learning rate")
     d.add_argument("--hash", type=int, default=32)
     d.add_argument("--minutes", type=int, default=320)
-    d.add_argument("--exclude", default="tm_soft tm_share tm_travel")
-    d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance")
-    d.add_argument("--lane", help="branch whose workflow and books to run (default: the default branch)")
-    d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"; for a tune only =--real-clock')
-    d.add_argument("--dry-run", action="store_true", help="check the order and print it, send nothing")
+    d.add_argument("--threads", type=int, default=1, help="search threads of each side: one game at a time for so many CPUs")
+    d.add_argument("--only", default="", help="tune just these constants (space-separated)")
+    d.add_argument("--exclude", help="leave these at their values (default: tm_soft tm_share tm_travel, with --only none)")
+    d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance; or lean: scripts/leanings.py, --tc nodes:share,...")
+    d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"')
+    d.add_argument("--bundle", action="append", default=[], metavar="NAME:OPTION=VALUE,...",
+                   help="with --flip: options dealt together as one more switch (scripts/factorial.py)")
     d.add_argument("--book", default=BOOK, help="a file of books/ on the default branch, without .epd")
+    d.add_argument("--tools", help="the branch whose workflow, book and scripts play it (default: the default branch)")
     c = sub.add_parser("combine")
     c.add_argument("run_ids", nargs="+")
     c.add_argument("--write", action="store_true", help="put the rounded means into src/params.rs")

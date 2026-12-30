@@ -27,7 +27,7 @@ use crate::tt::*;
 use crate::types::*;
 use std::mem::MaybeUninit;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicI16, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU16, Ordering::Relaxed};
 #[cfg(not(single))]
 pub use std::time::Instant;
 #[cfg(single)]
@@ -62,6 +62,10 @@ const PAWN_HIST: usize = 512;
 const LOW_PLIES: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
+/// Percent of the time where all helpers hold the first thread's move, and what
+/// is added where none does (`f_t4_voices`).
+const VOICES_AGREE: f64 = 90.0;
+const VOICES_DIFFER: f64 = 180.0;
 /// Least depth at which the first thread borrows a ply: it takes a helper's
 /// result that lacks one for its own, for searching on confirms it in 98 of 100
 /// deep nodes. What rests on such a result goes into the hash table a ply
@@ -236,6 +240,9 @@ pub struct Shared {
     /// that no answer is ever half one thread's and half another's. Empty for
     /// one thread.
     told: Vec<AtomicU64>,
+    /// `f_t4_voices`: the root move each thread holds for the best, 0 before it
+    /// has one. Empty for one thread.
+    voices: Vec<AtomicU16>,
     /// None for one thread: it has its own.
     common: Option<Common>,
 }
@@ -254,6 +261,7 @@ impl Shared {
             #[cfg(helper)]
             seconds: (0..crew.places()).map(|_| Mutex::default()).collect(),
             told: (0..if crew.threads() > 1 { TOLD } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
+            voices: (0..if crew.threads() > 1 { crew.threads() } else { 0 }).map(|_| AtomicU16::new(0)).collect(),
             common: (crew.threads() > 1).then(|| Common::new(crew.threads())),
             crew,
         })
@@ -594,21 +602,46 @@ struct Line {
     pv: Vec<Move>,
 }
 
+/// What searches have taught about moves. Under `f_t9_taught` all threads read and
+/// write one set, without locks: an entry is loaded and stored whole, and of
+/// two lessons at the same moment one may be lost.
+#[repr(C)]
+struct Moves {
+    /// [side][from attacked][to attacked][from-to]
+    main: [AtomicI16; 2 * 4 * 4096],
+    /// [piece][to][captured type][to attacked]
+    capt: [AtomicI16; 12 * 64 * 7 * 2],
+    /// [pawn hash][piece-to]
+    pawn: [AtomicI16; PAWN_HIST * 768],
+    /// [previous move's class and piece-to (+1 empty row)][piece-to]
+    cont: [AtomicI16; (CONT_NONE + 1) * 768],
+}
+
+/// The `Moves` a thread asks and teaches: its own, or those of the first thread.
+#[derive(Clone, Copy)]
+struct Taught(std::ptr::NonNull<Moves>);
+
+// SAFETY: numbers that may be read and written from every thread.
+unsafe impl Send for Taught {}
+
+impl std::ops::Deref for Taught {
+    type Target = Moves;
+    #[inline(always)]
+    fn deref(&self) -> &Moves {
+        // SAFETY: those of a worker, who keeps them at one place. Another's are asked
+        // only while `go_with` has both workers.
+        unsafe { self.0.as_ref() }
+    }
+}
+
 /// What a thread has learned from its searches, in one piece on huge pages
 /// (`zeroed`: the alignment is `HUGE`).
 #[cfg_attr(target_os = "linux", repr(C, align(0x20_0000)))]
 #[cfg_attr(not(target_os = "linux"), repr(C, align(64)))]
 struct Histories {
-    /// [side][from attacked][to attacked][from-to]
-    main: [i16; 2 * 4 * 4096],
-    /// [piece][to][captured type][to attacked]
-    capt: [i16; 12 * 64 * 7 * 2],
+    moves: Moves,
     /// [ply][from-to]
     low: [i16; LOW_PLIES * 4096],
-    /// [pawn hash][piece-to]
-    pawn: [i16; PAWN_HIST * 768],
-    /// [previous move's class and piece-to (+1 empty row)][piece-to]
-    cont: [i16; (CONT_NONE + 1) * 768],
     /// [table][side][hash]; of use to a lone thread only (`Common`).
     corr: Corrections,
 }
@@ -646,6 +679,9 @@ pub struct Worker {
     /// The network to ask, chosen when a search begins.
     net: Option<&'static Network>,
     hist: Own<Histories>,
+    moves: Taught,
+    /// `fade` was done before the search began.
+    faded: bool,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
     pv: Vec<Move>,
@@ -743,14 +779,27 @@ static SAID: [i16; 4] = {
     [0, -LAST_WORD, 0, LAST_WORD]
 };
 
+/// The share of its usual time a search gets whose first thread holds `best`,
+/// by the moves the helpers hold (none before they have one): about 1 on average.
+fn time_for(best: Move, helpers: impl ExactSizeIterator<Item = Move>) -> f64 {
+    let all = helpers.len() as f64;
+    let others = helpers.filter(|m| !m.is_none() && *m != best).count() as f64;
+    (VOICES_AGREE + VOICES_DIFFER * others / all) / 100.0
+}
+
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
 /// It remembers whether this lesson was praise.
 #[inline(always)]
-fn learn(entry: &mut i16, bonus: i32) {
+fn learned(sum: i16, bonus: i32) -> i16 {
     let b = bonus.clamp(-HIST_MAX, HIST_MAX);
-    let v = *entry as i32;
+    let v = sum as i32;
     let taught = v + b - v * b.abs() / HIST_MAX;
-    *entry = (taught.min(HIST_MAX - 1) & !3 | if bonus > 0 { PRAISED } else { BLAMED }) as i16;
+    (taught.min(HIST_MAX - 1) & !3 | if bonus > 0 { PRAISED } else { BLAMED }) as i16
+}
+
+#[inline(always)]
+fn learn(entry: &AtomicI16, bonus: i32) {
+    entry.store(learned(entry.load(Relaxed), bonus), Relaxed);
 }
 
 /// An entry as it stands in the tables of quiet moves: with its last lesson heard
@@ -769,19 +818,16 @@ fn silent(entry: i16) -> i16 {
 
 /// `learn` for the tables of quiet moves.
 #[inline(always)]
-fn learn_aloud(entry: &mut i16, bonus: i32) {
-    let mut sum = silent(*entry);
-    learn(&mut sum, bonus);
-    *entry = aloud(sum);
+fn learn_aloud(entry: &AtomicI16, bonus: i32) {
+    entry.store(aloud(learned(silent(entry.load(Relaxed)), bonus)), Relaxed);
 }
 
 /// The same for a lesson from an evaluation. That is no verdict: what a search
 /// said last stays the last word.
 #[inline(always)]
-fn hint(entry: &mut i16, bonus: i32) {
-    let mut sum = silent(*entry);
-    learn(&mut sum, bonus);
-    *entry = aloud(sum & !3 | *entry & 3);
+fn hint(entry: &AtomicI16, bonus: i32) {
+    let old = entry.load(Relaxed);
+    entry.store(aloud(learned(silent(old), bonus) & !3 | old & 3), Relaxed);
 }
 
 /// Of such an entry `percent` stay, and its last word until nothing else is left.
@@ -809,7 +855,14 @@ fn main_index(stm: usize, threats: u64, mv: Move) -> usize {
 /// the continuation and pawn rows plus a piece-square index stay inside their
 /// tables by construction, and these reads are on the move-ordering path.
 #[inline(always)]
-fn hist_entry(table: &[i16], i: usize) -> i32 {
+fn hist_entry(table: &[AtomicI16], i: usize) -> i32 {
+    debug_assert!(i < table.len());
+    unsafe { table.get_unchecked(i).load(Relaxed) as i32 }
+}
+
+/// The same for the table of a thread's first plies.
+#[inline(always)]
+fn low_entry(table: &[i16], i: usize) -> i32 {
     debug_assert!(i < table.len());
     unsafe { *table.get_unchecked(i) as i32 }
 }
@@ -1142,7 +1195,7 @@ impl Picker {
             self.score_quiets_avx2(pos, w, at, start);
             if let Some(low) = at.low {
                 for i in start..self.list.len {
-                    let more = hist_entry(&w.hist.low, low + self.list.get(i).from_to()) * hist_w_low() / 128;
+                    let more = low_entry(&w.hist.low, low + self.list.get(i).from_to()) * hist_w_low() / 128;
                     // The score stands above the slot's number (`set_score`).
                     *self.keys.get_unchecked_mut(i).assume_init_mut() += more << 8;
                 }
@@ -1167,7 +1220,7 @@ impl Picker {
             s += order_check() * at.danger.gives_check(pt, to) as i32;
             s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
             if let Some(low) = at.low {
-                s += hist_entry(&w.hist.low, low + m.from_to()) * hist_w_low() / 128;
+                s += low_entry(&w.hist.low, low + m.from_to()) * hist_w_low() / 128;
             }
             self.set_score(i, s);
         }
@@ -1195,13 +1248,13 @@ impl Picker {
             // What is the same for every move is taken out of the tables and the
             // maps here: the compiler cannot know that the entries written below
             // change none of it, and read all of it again for each move.
-            let part = |table: &[i16], from: usize, len: usize| {
+            let part = |table: &[AtomicI16], from: usize, len: usize| {
                 debug_assert!(from + len <= table.len());
-                table.as_ptr().add(from)
+                table.as_ptr().add(from).cast::<i16>()
             };
-            let main = part(&w.hist.main, main_index(pos.stm, 0, Move::NONE), 4 * 4096);
-            let pawn = part(&w.hist.pawn, at.pawns, 12 * 64);
-            let [one, two, three] = at.rows.map(|row| part(&w.hist.cont, row, 12 * 64));
+            let main = part(&w.moves.main, main_index(pos.stm, 0, Move::NONE), 4 * 4096);
+            let pawn = part(&w.moves.pawn, at.pawns, 12 * 64);
+            let [one, two, three] = at.rows.map(|row| part(&w.moves.cont, row, 12 * 64));
             let (board, moves, by_any) = (pos.board.as_ptr(), self.list.padded(), at.danger.by_any);
             for i in start..len {
                 // Says nothing and does nothing, but keeps the compiler from
@@ -1309,10 +1362,10 @@ impl Picker {
             // Quiescence does not work out what is attacked: it takes the
             // mean of both answers.
             let history = match at {
-                Some(at) => hist_entry(&w.hist.capt, capt_index(pos, at.danger.by_any, m)),
+                Some(at) => hist_entry(&w.moves.capt, capt_index(pos, at.danger.by_any, m)),
                 None => {
                     let i = capt_index(pos, 0, m);
-                    (hist_entry(&w.hist.capt, i) + hist_entry(&w.hist.capt, i + 1)) / 2
+                    (hist_entry(&w.moves.capt, i) + hist_entry(&w.moves.capt, i + 1)) / 2
                 }
             };
             let mut s = SEE_VALUE[victim(pos, m)] * order_victim() / 16 + history;
@@ -1436,11 +1489,14 @@ impl Picker {
 
 impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
+        let hist = Histories::new();
         Worker {
             id,
             net: sh.network(id),
             sh,
-            hist: Histories::new(),
+            moves: Taught((&hist.moves).into()),
+            hist,
+            faded: false,
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
@@ -1477,12 +1533,28 @@ impl Worker {
         }
     }
 
+    /// This thread's own move histories.
+    fn own_moves(&self) -> Taught {
+        Taught((&self.hist.moves).into())
+    }
+
+    /// Before a search, once: what the last one taught of the from-to table counts a
+    /// little less. No other thread may be searching with it.
+    fn fade(&mut self) {
+        if hist_keep() < 100 && !self.faded {
+            for e in &mut self.hist.moves.main {
+                wane(e.get_mut(), hist_keep());
+            }
+        }
+        self.faded = true;
+    }
+
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
-        self.hist.main.fill(0);
-        self.hist.pawn.fill(0);
-        self.hist.capt.fill(0);
-        self.hist.cont.fill(0);
+        let Moves { main, capt, pawn, cont } = &mut self.hist.moves;
+        for table in [&mut main[..], capt, pawn, cont] {
+            table.iter_mut().for_each(|e| *e.get_mut() = 0);
+        }
         self.hist.corr.iter_mut().for_each(|e| *e.get_mut() = 0);
         self.plan = [[0; 64]; 2];
     }
@@ -1547,11 +1619,11 @@ impl Worker {
     #[inline(always)]
     fn quiet_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        (hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
-            + hist_entry(&self.hist.pawn, at.pawns + pt) * hist_w_pawn()
-            + hist_entry(&self.hist.cont, at.rows[0] + pt) * hist_w_one()
-            + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
-            + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four())
+        (hist_entry(&self.moves.main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
+            + hist_entry(&self.moves.pawn, at.pawns + pt) * hist_w_pawn()
+            + hist_entry(&self.moves.cont, at.rows[0] + pt) * hist_w_one()
+            + hist_entry(&self.moves.cont, at.rows[1] + pt) * hist_w_two()
+            + hist_entry(&self.moves.cont, at.rows[2] + pt) * hist_w_four())
             / 128
     }
 
@@ -1561,19 +1633,27 @@ impl Worker {
         let bonus = bonus * cont_rate() / 128;
         for &row in rows {
             if row != CONT_NONE * 768 {
-                learn_aloud(&mut self.hist.cont[row + pt], bonus);
+                learn_aloud(&self.moves.cont[row + pt], bonus);
             }
         }
     }
 
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        learn_aloud(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
-        learn_aloud(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
+        learn_aloud(&self.moves.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
+        learn_aloud(&self.moves.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
         if let Some(low) = at.low {
-            learn(&mut self.hist.low[low + mv.from_to()], bonus);
+            let e = &mut self.hist.low[low + mv.from_to()];
+            *e = learned(*e, bonus);
         }
         self.learn_cont(pt, &at.rows, bonus);
+    }
+
+    /// What a helper adds to a constant or takes off it (`aid_*`): the first thread
+    /// nothing.
+    #[inline(always)]
+    fn aid(&self, by: i32) -> i32 {
+        if self.id != 0 { by } else { 0 }
     }
 
     /// Slots of the correction tables for `pos`, the position at `ply`.
@@ -1709,6 +1789,23 @@ impl Worker {
         if held.ready {
             self.sh.stop.store(true, Relaxed);
         }
+    }
+
+    /// Tell the first thread which root move this one holds for the best. With
+    /// some moves barred it is only the best of the rest.
+    #[inline(always)]
+    fn speak(&self, mv: Move) {
+        if f_t4_voices() != 0 && self.barred.is_empty() && self.id < self.sh.voices.len() {
+            self.sh.voices[self.id].store(mv.0, Relaxed);
+        }
+    }
+
+    /// `time_for` the moves the helpers hold now; 1 without this rule.
+    fn heard(&self, best: Move) -> f64 {
+        if f_t4_voices() == 0 || self.sh.voices.len() < 2 || !self.barred.is_empty() {
+            return 1.0;
+        }
+        time_for(best, self.sh.voices[1..].iter().map(|v| Move(v.load(Relaxed))))
     }
 
     /// Whether an iteration that ends now is to be the last: `target`
@@ -1891,7 +1988,7 @@ impl Worker {
                 while goals != 0 {
                     let to = pop_lsb(&mut goals);
                     let i = pos.piece_on(from) * 64 + to;
-                    let sum = |i: usize| silent(hist_entry(&self.hist.cont, i) as i16) as i32;
+                    let sum = |i: usize| silent(hist_entry(&self.moves.cont, i) as i16) as i32;
                     let said = sum(one + i) + sum(two + i);
                     if said > most {
                         most = said;
@@ -2092,7 +2189,7 @@ impl Worker {
         let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * trust + se_lead() * lead / 32;
         let bar = e.score - depth * margin.max(16) / 256;
         // At depth 0 quiescence would answer, which knows no excluded move.
-        let look = ((depth - 1) * se_share() / 100).max(1);
+        let look = ((depth - 1) * (se_share() - self.aid(aid_test())) / 100).max(1);
         if let Some(score) = self.told(pos, e.mv, bar, beta, look) {
             return (bar - score, score);
         }
@@ -2367,7 +2464,7 @@ impl Worker {
             // (Like idea: Stockfish, Obsidian, Clover, Viridithas, Triumviratus.)
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let bonus = (-hist_swing() * swing).clamp(-swing_most(), swing_most());
-                hint(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                hint(&self.moves.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
@@ -2397,7 +2494,7 @@ impl Worker {
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
             if !in_check && !former_pv && depth <= prune_depth() + 1 && eval < MATE_IN_MAX && beta > -MATE_IN_MAX {
-                let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
+                let margin = (rfp_margin() - self.aid(aid_reverse())) * depth + rfp_curve() * depth * depth / 16
                     - rfp_better() * improving as i32
                     - rfp_swing() * (swing > 0) as i32
                     + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
@@ -2440,7 +2537,7 @@ impl Worker {
                 && pos.has_non_pawn_material(pos.stm)
                 && beta > -MATE_IN_MAX
             {
-                let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
+                let r = nmp_base() + self.aid(aid_null()) + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
                 // With half a pawn to spare a look a ply shallower says the same in all
                 // but 1 to 4 of 10,000 cases. (Like idea: Stockfish.)
                 let short = static_eval >= beta + 50 && depth * PLY - r >= PLY;
@@ -2590,7 +2687,7 @@ impl Worker {
                 let ramp = |at: i32| ((short - slack) * PLY / (at + 1)).clamp(0, PLY);
                 extension = PLY;
                 if self.stack[s].extended < se_most() {
-                    extension += ramp(se_second()) + ramp(se_third());
+                    extension += ramp(se_second() + self.aid(aid_second())) + ramp(se_third());
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
@@ -2634,8 +2731,9 @@ impl Worker {
         node += eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
         node -= eff_swing() * swing.clamp(-256, 256) / 128;
         node += eff_men() * men(pos) / 8;
-        node += eff_ply() * ((ply as i32).min(32) - PLIES) / 8;
+        node += (eff_ply() + self.aid(aid_ply())) * ((ply as i32).min(32) - PLIES) / 8;
         node += eff_place() * place(previous.number) / 8;
+        node += self.aid(aid_effort());
 
         let at = match at {
             Some(at) => at,
@@ -2659,7 +2757,7 @@ impl Worker {
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
         // Quiets after this many moves are left out.
-        let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
+        let few = (lmp_base() + depth * depth) * (lmp_mul() - self.aid(aid_count())) / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         // In check the count is not lowered for a falling evaluation: none is
         // known. (Stockfish 7 to 10 had this idea too.)
@@ -2761,7 +2859,7 @@ impl Worker {
                     own -= eff_plan();
                 }
             } else {
-                hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                hist = hist_entry(&self.moves.capt, capt_index(pos, at.danger.by_any, mv));
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
             }
@@ -2774,7 +2872,7 @@ impl Worker {
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
-                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
+                        let hope = static_eval + fut_base() - self.aid(aid_futility()) + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
                             + fut_trend() * slope / 128
                             + fut_men() * men(pos) / 8;
                         if hope <= alpha {
@@ -2787,7 +2885,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen {
+                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - (hist_spare() - self.aid(aid_history())) - promise_spare() * unseen {
                         continue;
                     }
                     // With at most four plies to go a quiet that leaves a piece hanging for
@@ -2908,7 +3006,7 @@ impl Worker {
                 // at the start: nothing is known of any move there.)
                 if quiet {
                     let i = pos.piece_on(mv.from()) * 64 + mv.to();
-                    let unseen = |row: usize| (row != CONT_NONE * 768) & (hist_entry(&self.hist.cont, row + i) == 0);
+                    let unseen = |row: usize| (row != CONT_NONE * 768) & (hist_entry(&self.moves.cont, row + i) == 0);
                     if unseen(at.rows[0]) & unseen(at.rows[1]) {
                         spared += eff_unseen();
                     }
@@ -3000,6 +3098,7 @@ impl Worker {
                     }
                     if root {
                         self.root_best = mv;
+                        self.speak(mv);
                         self.root_score = score;
                         self.root_pv.clear();
                         self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
@@ -3074,8 +3173,8 @@ impl Worker {
         {
             let bonus = (previous.number * upset_step()).min(upset_max());
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
-            learn_aloud(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
-            learn_aloud(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
+            learn_aloud(&self.moves.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+            learn_aloud(&self.moves.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
         }
@@ -3098,11 +3197,11 @@ impl Worker {
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());
-                learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, best_move)], bonus);
+                learn(&self.moves.capt[capt_index(pos, at.danger.by_any, best_move)], bonus);
             }
             let malus = lesson(capt_mult(), capt_sub(), capt_max());
             for &n in noisies {
-                learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
+                learn(&self.moves.capt[capt_index(pos, at.danger.by_any, n)], -malus);
             }
         }
 
@@ -3240,11 +3339,11 @@ impl Worker {
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
         self.null_floor = 0;
-        if hist_keep() < 100 {
-            for e in &mut self.hist.main {
-                wane(e, hist_keep());
-            }
+        // (A set of all threads belongs to the first one, who has done it.)
+        if self.moves.0 == self.own_moves().0 {
+            self.fade();
         }
+        self.faded = false;
         self.net = self.sh.network(self.id);
         if let Some(net) = self.net {
             self.nnue.reset(net, pos);
@@ -3387,7 +3486,8 @@ impl Worker {
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
-                        * (hi - lo).max(3.0).sqrt();
+                        * (hi - lo).max(3.0).sqrt()
+                        * self.heard(result.best);
                     let target = soft_ms as f64 * scale;
                     self.target_ms = if self.held.is_none() { target } else { f64::MAX };
                     // (A score that has risen would win more time here.)
@@ -3485,6 +3585,17 @@ pub fn clear(workers: &mut [Box<Worker>]) {
     sh.crew.share(workers.len(), |id| workers[id].lock().unwrap().clear());
 }
 
+/// Before the helpers start: all threads ask and teach the first one's move
+/// histories (`one`), or each its own.
+#[cfg(not(single))]
+fn share_moves(main: &mut Worker, helpers: &mut [Box<Worker>], one: bool) {
+    // (Now: a helper would meet the table half faded.)
+    main.fade();
+    for h in helpers {
+        h.moves = if one { main.own_moves() } else { h.own_moves() };
+    }
+}
+
 /// So many helpers are started by a thread of their own.
 #[cfg(not(single))]
 const MANY_HELPERS: usize = 16;
@@ -3511,7 +3622,11 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
     for n in &sh.nodes {
         n.store(0, Relaxed);
     }
+    for v in &sh.voices {
+        v.store(0, Relaxed);
+    }
     let (main, helpers) = workers.split_first_mut().unwrap();
+    share_moves(main, helpers, f_t9_taught() != 0);
     sh.crew.settle(0);
     for h in helpers.iter_mut() {
         h.keys.clone_from(&main.keys);
@@ -3743,7 +3858,7 @@ mod thread_tests {
                     assert!(sh.nodes[0].load(Relaxed) > 0);
                 }
                 clear(&mut all);
-                assert!(all.iter().all(|w| w.hist.main.iter().chain(&w.hist.cont).all(|&e| e == 0)));
+                assert!(all.iter().all(|w| w.moves.main.iter().chain(&w.moves.cont).all(|e| e.load(Relaxed) == 0)));
             });
         });
     }
@@ -3765,10 +3880,11 @@ mod tests {
             seed
         };
         let mut w = Worker::new(0, Shared::new(1, 1));
-        let hist = &mut *w.hist;
-        for table in [&mut hist.main[..], &mut hist.pawn[..], &mut hist.cont[..], &mut hist.low[..]] {
-            table.iter_mut().for_each(|e| *e = ((next() % (2 * HIST_MAX as u64 + 1)) as i32 - HIST_MAX) as i16);
+        let mut any = || ((next() % (2 * HIST_MAX as u64 + 1)) as i32 - HIST_MAX) as i16;
+        for table in [&w.moves.main[..], &w.moves.pawn[..], &w.moves.cont[..]] {
+            table.iter().for_each(|e| e.store(any(), Relaxed));
         }
+        w.hist.low.iter_mut().for_each(|e| *e = any());
         let mut scored = 0;
         for _ in 0..200 {
             let mut pos = Position::startpos();
@@ -4316,6 +4432,48 @@ mod shared_tests {
         });
     }
 
+    /// The clock gives less where all agree, more with each helper that does
+    /// not, and takes a helper without a move for one that agrees.
+    #[test]
+    fn helpers_that_differ_ask_for_time() {
+        let (a, b, c) = (Move(77), Move(88), Move(99));
+        let time = |helpers: [Move; 3]| time_for(a, helpers.into_iter());
+        assert!(time([a, a, a]) < 1.0 && time([a, Move::NONE, a]) == time([a, a, a]));
+        assert!(time([a, a, a]) < time([a, b, a]) && time([a, b, a]) < time([b, c, a]));
+        assert!(time([b, c, a]) < time([b, b, b]) && time([b, b, b]) == time([c, b, c]));
+        assert!(1.0 < time([a, b, a]));
+    }
+
+    /// One set of move histories: what a helper learns the first thread knows, and
+    /// the helper's own stays empty. Asked for again, each has its own.
+    #[test]
+    fn a_lesson_on_a_move_is_for_all() {
+        deep(|| {
+            let mut all = workers(&Shared::new(1, 3));
+            let (main, helpers) = all.split_first_mut().unwrap();
+            let pos = Position::startpos();
+            let mv = pos.parse_move("g1f3").unwrap();
+            let mut room = MaybeUninit::uninit();
+            let at = main.lookup(&pos, 6, &mut room);
+            for one in [true, false] {
+                share_moves(main, helpers, one);
+                helpers[1].learn_quiet(&pos, mv, at, if one { 900 } else { -900 });
+                assert!(main.quiet_history(&pos, mv, at) > 0);
+                assert_eq!(helpers[0].quiet_history(&pos, mv, at) > 0, one);
+                assert_eq!(helpers[1].quiet_history(&pos, mv, at) > 0, one);
+            }
+        });
+    }
+
+    /// Only helpers search with other constants (`aid_*`).
+    #[test]
+    fn the_first_thread_goes_the_usual_way() {
+        deep(|| {
+            let all = workers(&Shared::new(1, 3));
+            assert_eq!(all.iter().map(|w| w.aid(5)).collect::<Vec<_>>(), [0, 5, 5]);
+        });
+    }
+
     /// One thread has nobody to ask, to tell or to borrow from.
     #[test]
     fn a_lone_thread_notices_nothing() {
@@ -4610,7 +4768,7 @@ mod slow_tests {
             let at = w.lookup(&pos, 6, &mut room);
             let mv = pos.parse_move(if pos.stm == WHITE { "c3d5" } else { "c6d4" }).unwrap();
             w.learn_quiet(&pos, mv, at, 1000);
-            let of = |side: usize| w.hist.main[main_index(side, at.danger.by_any, mv)];
+            let of = |side: usize| w.moves.main[main_index(side, at.danger.by_any, mv)].load(Relaxed);
             assert!(of(pos.stm) > 0 && of(pos.stm ^ 1) == 0, "{fen}");
             assert!(w.quiet_history(&pos, mv, at) > 0, "{fen}");
             w.clear();
@@ -4618,12 +4776,11 @@ mod slow_tests {
         }
         deep(move || {
             w.iterate(&Position::startpos(), &Limits { depth: Some(8), silent: true, ..Limits::default() });
-            let taught = |table: &[i16]| [table.iter().any(|&e| e > 0), table.iter().any(|&e| e < 0)];
-            assert_eq!(taught(&w.hist.pawn[..]), [true, true]);
-            let corrections = |w: &Worker| w.hist.corr.iter().map(|e| e.load(Relaxed)).collect::<Vec<_>>();
-            assert_eq!(taught(&corrections(&w)), [true, true]);
+            let taught = |table: &[AtomicI16]| [table.iter().any(|e| e.load(Relaxed) > 0), table.iter().any(|e| e.load(Relaxed) < 0)];
+            assert_eq!(taught(&w.moves.pawn[..]), [true, true]);
+            assert_eq!(taught(&w.hist.corr[..]), [true, true]);
             w.clear();
-            for table in [&w.hist.main[..], &w.hist.pawn[..], &w.hist.capt[..], &w.hist.cont[..], &corrections(&w)] {
+            for table in [&w.moves.main[..], &w.moves.pawn[..], &w.moves.capt[..], &w.moves.cont[..], &w.hist.corr[..]] {
                 assert_eq!(taught(table), [false, false]);
             }
         });

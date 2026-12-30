@@ -468,11 +468,54 @@ params! {
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
 
+    // ----- Rules on trial for several threads -----
+    // All threads learn one set of move histories, with whole steps: which moves
+    // cut is true for whichever thread meets them. The first plies stay with
+    // each thread.
+    f_t9_taught = 0, 0, 1, 1.0;
+    // Where a helper holds another root move than the first thread, that move
+    // is five to ten times as likely to change in the next doubling of the
+    // search as where all agree. The clock listens: agreement ends the search
+    // sooner, and the time goes where the threads differ.
+    // (Like idea: Stockfish, Coda, Gaia, Triumviratus, Pawnocchio.)
+    f_t4_voices = 0, 0, 1, 1.0;
+    // Two that do nothing: what a match reads for them is its own noise.
+    empty_one = 0, 0, 1;
+    empty_two = 0, 0, 1;
+
+    // What a helper does otherwise than the first thread: added to the constant that is
+    // named, or taken off it, in every thread but the first. Up is less effort: more is left
+    // out or looked at shallower. Only `aid_ply` turns: up is less from ply 14 on and more
+    // nearer to the root. The first thread reads 3 to 6% of what a helper finds. All
+    // nine were read together, in one match of four threads: they are one set.
+    // Every late move: how much shallower (1/1024 ply).
+    aid_effort = 0, -1024, 1024;
+    // ... and how fast that grows with the distance from the root (added to eff_ply).
+    aid_ply = 0, -800, 800;
+    // Quiets left out by their number: so much of lmp_mul is taken off.
+    aid_count = 0, -100, 40;
+    // Quiets left out for a bad history: taken off hist_spare.
+    aid_history = 0, -8000, 5930;
+    // Quiets whose evaluation cannot reach alpha: taken off fut_base.
+    aid_futility = 0, -160, 160;
+    // Reverse futility: taken off rfp_margin.
+    aid_reverse = 0, -40, 8;
+    // The null move: how much shallower (added to nmp_base).
+    aid_null = 0, -3000, 3000;
+    // The test of the hash move: taken off the share of its depth (se_share). What it finds
+    // is told to the other threads, and answers them only if it looked as deep as they would.
+    aid_test = 0, -20, 15;
+    // The second ply for a hash move that stands alone: how much later (added to se_second).
+    aid_second = 0, -17, 60;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
 }
+
+// (Read by nobody, and that is meant.)
+const _: [fn() -> i32; 2] = [empty_one, empty_two];
 
 #[cfg(feature = "tune")]
 pub fn set(name: &str, value: i32) -> bool {

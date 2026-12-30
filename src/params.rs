@@ -249,6 +249,10 @@ params! {
     node_refuted = 1880, 0, 6000, 130.0;
     node_high = 1500, 0, 6000, 120.0;
     node_low = 3300, 0, 9000, 180.0;
+    f_pn = 0, 0, 1;
+    f_pb = 0, 0, 1;
+    f_pp = 0, 0, 1;
+    f_pc = 0, 0, 1;
     // Bits at which it is left at once: at no depth, and more for each ply.
     need_leave = 5600, 2000, 14000, 170.0;
     need_leave_ply = 60, -400, 1000, 25.0;

@@ -2293,6 +2293,7 @@ impl Worker {
         // asks this one number, in bits: leave the node at once, try the pass or a
         // capture first, look less at late moves, expect the contrary of the child.
         let word = word(depth);
+        let handed = expect;
         let mut expect = expect;
         let mut room = MaybeUninit::uninit();
         let mut at = None;
@@ -2331,6 +2332,7 @@ impl Worker {
             // 0 to 1.5%: so the first doubt of lead counts most.)
             if depth >= null_from()
                 && expect > 0
+                && (f_pn() == 0 || handed > 0)
                 && !test_hash
                 && !must_move
                 && value >= beta
@@ -2398,6 +2400,7 @@ impl Worker {
             let bar = beta + doubt * probcut_far() / BIT;
             if depth >= probcut_from()
                 && expect > 0
+                && (f_pn() == 0 || handed > 0)
                 && beta.abs() < MATE_IN_MAX
                 && !entry.is_some_and(|e| e.bound != BOUND_NONE && e.score < bar)
                 && (tt_move.is_none() || tt_move.is_noisy())
@@ -2436,7 +2439,7 @@ impl Worker {
 
         // No hash move at a node that matters: a shallower search finds one, and the
         // next iteration comes back with it. (Like idea: Schröder's Rebel.)
-        if depth >= blind_from() && tt_move.is_none() && (pv_node || expect > 0) && !testing {
+        if depth >= blind_from() && tt_move.is_none() && (pv_node || if f_pb() != 0 { handed } else { expect } > 0) && !testing {
             depth -= blind_less();
         }
 
@@ -2485,12 +2488,13 @@ impl Worker {
 
         // ----- What speaks against every move here -----
         // Bits by which a late move is likelier to stay below alpha than elsewhere.
-        let against_all = (law_alone() * alone - law_prior() * expect) / BIT + law_taking() * tt_noisy as i32;
+        let asked = if f_pp() != 0 { handed } else { expect };
+        let against_all = (law_alone() * alone - law_prior() * asked) / BIT + law_taking() * tt_noisy as i32;
         let hopeless = |alpha: i32| {
             if in_check || alpha.abs() >= MATE_IN_MAX { 0 } else { ruler.doubts(alpha - value).clamp(-word_above(), word_most()) }
         };
         // And bits that say how little a mistake would cost.
-        let price = expect.max(0) * price_expect() / BIT
+        let price = asked.max(0) * price_expect() / BIT
             - price_free()
             - price_pv() * pv_node as i32
             - price_mark() * former_pv as i32;
@@ -2614,7 +2618,7 @@ impl Worker {
                         let lead = ruler.doubts(value - beta).clamp(0, lead_most());
                         look = (look - lead_less() * lead / BIT).max(look.min(look_least()));
                     }
-                    score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, hands_on(-expect));
+                    score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, hands_on(if f_pc() != 0 { -handed } else { -expect }));
                 }
             } else {
                 let mut look = new_depth;

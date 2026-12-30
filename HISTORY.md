@@ -48,6 +48,52 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ## Versions
 
+### 0.3.5 (a draft, not released)
+
+What the next version has so far. Nothing here is out yet, and the whole has not played 0.3.4.
+The networks and the numbers of the search are those of 0.3.4, and so is the bench: 968910.
+With one thread it plays the moves of 0.3.4, a little faster.
+
+**In so far,** one thing for more than one thread:
+
+- **The threads share what they learn about the network's mistakes** (Damián's side). The
+  search notes how far the network's score was off for a kind of position, such as the same
+  pawns or the same last moves, and mends the next one by it. Each thread did that for
+  itself, though they mostly look at the same positions. Now all teach and ask one set of
+  tables. Against 0.3.4, four threads, real clock 60+0.6, Hash 256, book v5: **+3.3 +/- 4.2**
+  (4,000 games, 793 wins, 755 losses, 2,452 draws, Ptnml [0, 280, 1402, 318, 0], run
+  52713427938, fork), no loss on time.
+  - By the line set before the games it is in: an LLR above 0, and it is 1.17. The test itself
+    asks 2.94 and was not passed: the worth lies between -1 and +7 Elo, most likely above
+    zero. In an earlier trial, among other ideas and with the numbers of 0.3.3, it had read
+    +5.8 +/- 3.0.
+  - It searches 2.3 +/- 0.2% fewer positions a second there, which is in that result. The
+    machines of this match have fewer real cores than threads. Other machines and other
+    numbers of threads were not measured in games.
+  - It takes 6 MB of memory more with four threads and 24 MB at the most. With one thread
+    nothing changes.
+  - Others have like ideas: Stockfish, which names Caissa as the first, Reckless,
+    PlentyChess, Integral, Igel, Halogen, Stormphrax and Berserk.
+
+And one step that leaves every move as it was:
+
+- **A capture that takes back is one step** (Damián's side). A piece that lands and is taken
+  at once no longer goes into the sums of the network and out again. Less time for a position
+  in whole games: 0.31 +/- 0.17% on six x86 machines and 0.89 +/- 0.14% on two with ARM, each
+  build with a profile (run 52708966597, fork). Like idea: Stockfish had one in 2025 and has
+  removed it since.
+
+**Tried for it and not taken** (each has its record in `EXPERIMENTS.md`), at 60+0.6 with one
+thread where nothing else is said:
+
+- Networks chosen from longer last stages: 0.52% less error where 0.6% was asked, no match.
+- More time for a move, `tm_travel` 890 in place of 740: -2.3 +/- 4.4 (4,000 games).
+- A repaired lesson for quiet moves with a tune around it: +1.3 +/- 3.1 (8,000 games).
+- Seven more rules of the search and two of its rules left out, in long games at a fixed number
+  of nodes, each less its price in time: no new rule reached the +1.5 that was asked, and
+  neither could be left out for nothing.
+- A coarser question for later moves behind a better one: -6.4 +/- 3.4 at 10+0.1 (8,000 games).
+
 ### 0.3.4 (2026-12-29)
 
 The search was tuned once more, this time in long games, and searches with several threads

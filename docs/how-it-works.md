@@ -52,8 +52,9 @@ masks.
 **Search** (`src/search.rs`). Iterative-deepening principal variation search
 with aspiration windows and a shared lock-free transposition table
 (`src/tt.rs`), whose key also tells apart how near the fifty-move rule is.
-Threads cooperate through that table (Lazy SMP) and through a small one of tests of
-the hash move. The search counts
+Threads cooperate through that table (Lazy SMP), through a small one of tests of
+the hash move and through one set of correction tables, which all of them teach and ask;
+a lone thread has its own. The search counts
 effort in 1/1024 of a ply: what is known about a node (its type, what the
 hash table says, how its evaluation stands and has moved) and about a move
 (its number, its history, the danger it enters or leaves, the position after

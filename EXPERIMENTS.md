@@ -456,6 +456,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Reverse futility on a guess: what a cheap judge can save (2026-12-25) | `exp/cheap-judge`, `rules/night-two`, `exp/cheap-judge-on`, `exp/skip-eval`, `speed-ratio` | open |
 | Which evaluations are superfluous? (`speed/eval-thrift`, `f_e_guess`, 2026-12-28) |  | open |
 | What the first layer's rounding costs (2026-12-22) | `--qat`, `--qat-inputs` | measured |
+| Rounding the first layer: what it costs 0.3.3's networks, and a fit that wins half of it back (offline, 2026-12-28) | `exp/quant` | rejected |
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24) | `--revive`, `--squares`, `--shared-heads` | rejected |
@@ -7715,6 +7716,7 @@ reverse: no loss there does not mean a win ("A last stage on results alone", und
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock; SPRT `0 20` on the node clock at the x86 ratio (oci2): -1.46 +/- 9.38, 1,430 games (H0) | H0 at small data; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
 | Threat inputs v2 (59,808 pruned attacker-target features, int8 rows in the one accumulator), pilot `v-thr-lab100` on 844M | **+9.52 +/- 7.65** over its plain twin `v-lab100`, node clock 60+0.6 with the threat build charged its 0.642 speed, book v4, 1,862 games (H1) | passed at pilot size |
 | Rounding the first layer to the engine's 1/255 steps: twice the noise | +1.7 +/- 5.1 node clock 10+0.1 (4,000 games): costs nothing | a measurement; `--qat-inputs` not used |
+| Rounding the first layer: what it costs 0.3.3's networks, and a fit that wins half of it back (offline, 2026-12-28) | unrounded -0.47 +/- 0.05% error on games, -0.18 +/- 0.24% on nodes; the fit **-0.27 +/- 0.06%**, line -0.3%; no match | rejected, narrowly |
 | Weights along the line from 0.2.9's parent to 0.2.9 | results predicted best at 0.2.9 itself, worse on both sides | rejected (offline) |
 | Cutting out 0.2.9's dead products (hidden 768 -> 576) | same bench, about +1% nps on the M3; does not build on AVX2 | not pursued |
 | The same at full size (`qs768kb4thr-lab100-big`: 0.2.7's recipe plus `--threats`) | **+26.29 +/- 15.83** over `qs768kb4-lab100-big` (0.2.7's net), node clock 60+0.6, each build at its own rate (0.628), 384 games (H1); held-out loss -5.6% | passed |
@@ -8608,6 +8610,28 @@ reverse: no loss there does not mean a win ("A last stage on results alone", und
   1157, 424, 8].
 - Verdict: rounding noise of this size costs nothing the games can see, so
   there is nothing to win back. The option stays in the trainer, off.
+
+### Rounding the first layer: what it costs 0.3.3's networks, and a fit that wins half of it back (offline, 2026-12-28)
+
+- Damián's agent. No games were played for it.
+- What and why: the trainer keeps the first layer in floating point, the file has whole 255ths. How much is lost, and can the choice of the whole numbers win it back?
+- How: error to the look-ahead score against 0.3.3's file, all else as in the engine, less is better. Games of `v034`, played and scored by the network before (1.7M boards), and
+  0.1M nodes of that network's own trees; 0.016% of the boards with 13 to 27 men stand in a training row.
+- The fit: each number may only become one of its two neighbours, and the target is the unrounded network's own answer, no label; half games, half nodes, 4,000 steps at rate 2e-5.
+
+  | | 22 men and more | to 21, a queen | to 21, no queen | weighed by a search |
+  |---|---|---|---|---|
+  | unrounded, games | -0.61 +/- 0.08% | -0.18 +/- 0.08% | -0.49 +/- 0.10% | **-0.47 +/- 0.05%** |
+  | unrounded, nodes | -0.68 +/- 0.36% | +0.10 +/- 0.33% | +0.04 +/- 0.41% | -0.18 +/- 0.24% |
+  | the fit, games | -0.38 +/- 0.08% | -0.06 +/- 0.08% | -0.28 +/- 0.11% | **-0.27 +/- 0.06%** |
+  | the fit, nodes | -0.37 +/- 0.39% | +0.18 +/- 0.37% | -0.16 +/- 0.47% | -0.16 +/- 0.26% |
+
+- With the shift for the side to move taken out the fit reads -0.23 +/- 0.06% on games. Starts nobody chose: -0.61 +/- 0.46%. Results: -0.06 +/- 0.03%.
+- Two fits by least squares on older networks (2026-12-24 and 25), on the first layer's sums, had won 0.20 and 0.20 to 0.25 +/- 0.08%; their records stand on the branch.
+- What we learned: leave the rounding as it is. Half a percent of error is about the most that any choice of whole numbers, or a finer format of this layer, could give back;
+  that is about 1.6 Elo by our exchange, the fit about 1, and no match of ours can show it.
+- Verdict: rejected by its line, set before: -0.3% on games. Missed narrowly; closed.
+- Code: the least-squares fits `train/fit_inputs.py` and `train/fit_rows.py` on `exp/quant`; the last one is not in the repository.
 
 ### Weights along the line from a stage's start to its end (2026-12-22)
 

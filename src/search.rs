@@ -102,16 +102,21 @@ static RATE: [AtomicI16; 512] = [const { AtomicI16::new(0) }; 512];
 /// Share (1/128) of the way to a hash score that its depth is worth.
 static TRUST: [AtomicI16; 128] = [const { AtomicI16::new(0) }; 128];
 
+/// The doublings (1/1024) in `x`, by the logarithm of this system.
+pub fn in_bits(x: f64, ln: fn(f64) -> f64) -> i16 {
+    (ln(x) / std::f64::consts::LN_2 * BIT as f64).round() as i16
+}
+
 /// Fill the tables above. Must run once at startup, and again whenever a tuning
 /// parameter changes.
 pub fn init_tables() {
     for (n, e) in DOUBLINGS.iter().enumerate().skip(1) {
-        e.store(((n as f64).log2() * BIT as f64) as i16, Relaxed);
+        e.store(in_bits(n as f64, f64::ln), Relaxed);
     }
     for (n, e) in RATE.iter().enumerate() {
-        // Between two eighths the middle one speaks.
-        let depth = (n as f64 + 0.5) / 8.0;
-        e.store((rate_base() as f64 + rate_log() as f64 * depth.log2()).max(0.0) as i16, Relaxed);
+        // Between two eighths of a ply the middle one speaks.
+        let doublings = in_bits((n as f64 + 0.5) / 8.0, f64::ln) as i32;
+        e.store((rate_base() + rate_log() * doublings / BIT).max(0) as i16, Relaxed);
     }
     for (depth, e) in TRUST.iter().enumerate() {
         let looked = 16 * (depth as i32 + 1);
@@ -3361,7 +3366,7 @@ mod tests {
         };
         let mut w = Worker::new(0, Shared::new(1, 1));
         let hist = &mut *w.hist;
-        for table in [&mut hist.main[..], &mut hist.pawn[..], &mut hist.cont[..], &mut hist.low[..]] {
+        for table in [&mut hist.main[..], &mut hist.pawn[..], &mut hist.cont[..]] {
             table.iter_mut().for_each(|e| *e = ((next() % (2 * HIST_MAX as u64 + 1)) as i32 - HIST_MAX) as i16);
         }
         let mut scored = 0;
@@ -3376,9 +3381,8 @@ mod tests {
                 let row = |n: u64| (n as usize % (CONT_NONE + 1)) * 768;
                 let at = Lookup {
                     danger: Danger::new(&pos),
-                    rows: [row(next()), row(next()), row(next())],
+                    rows: [row(next()), row(next())],
                     pawns: (next() as usize % PAWN_HIST) * 768,
-                    low: [None, Some(next() as usize % LOW_PLIES * 4096)][next() as usize % 2],
                 };
                 let mut both = [const { Vec::new() }; 2];
                 for (plain, keys) in both.iter_mut().enumerate() {
@@ -3439,7 +3443,7 @@ mod count_tests {
             w.sh.tt.clear();
             w.sh.tt.store(pos.table_key(), mv, raw + 400, raw, 0, BOUND_LOWER, false, 1);
             w.nodes = 0;
-            w.search(&pos, raw - 1, raw, 1, 1, true);
+            w.search(&pos, raw - 1, raw, PLY, 1, expect_most());
             w.nodes
         };
         assert_eq!(nodes(take), 1);
@@ -3457,7 +3461,7 @@ mod count_tests {
         for _ in 0..200 {
             w.learn_correction(&pos, 1, 128, 20);
         }
-        let own = w.adjusted(&pos, raw, w.correction(&pos, 1));
+        let own = w.adjusted(&pos, raw, w.correction(&pos, 1).shift);
         assert!(own > raw + 60, "{own} {raw}");
         let beta = raw + 5;
         let some = pos.legal_moves().as_slice()[0];
@@ -3465,7 +3469,7 @@ mod count_tests {
             w.sh.tt.clear();
             w.sh.tt.store(pos.table_key(), some, score, raw, 0, bound, false, 1);
             w.nodes = 0;
-            w.search(&pos, beta - 1, beta, 1, 1, true);
+            w.search(&pos, beta - 1, beta, PLY, 1, expect_most());
             w.nodes
         };
         assert!(nodes(BOUND_UPPER, own - 2) > 1);
@@ -3495,7 +3499,7 @@ mod count_tests {
                 w.root_depth = depth;
                 let mut next = before;
                 w.play(&before, &mut next, mv, 0);
-                let score = w.search(&next, beta - 1, beta, depth, 1, true);
+                let score = w.search(&next, beta - 1, beta, depth * PLY, 1, expect_most());
                 assert!(depth < 6 || score < beta, "{fen} depth {depth}: {score}");
                 let left = w.probe(&next, 1);
                 assert!(
@@ -3526,7 +3530,7 @@ mod count_tests {
                 w.root_depth = depth.max(1);
                 // The second time the hash table may answer.
                 for _ in 0..2 {
-                    let score = w.search(&pos, alpha, beta, depth, 3, false);
+                    let score = w.search(&pos, alpha, beta, depth * PLY, 3, 0);
                     assert!(score >= 0, "depth {depth}, above {alpha}: {score}");
                 }
             }
@@ -3575,7 +3579,7 @@ mod count_tests {
                 let mut w = Worker::new(0, Shared::new(1, 1));
                 w.keys.extend_from_slice(keys);
                 w.root_depth = depth;
-                let score = w.search(&pos, -3000, 3000, depth, 3, false);
+                let score = w.search(&pos, -3000, 3000, depth * PLY, 3, 0);
                 (score, w.sh.tt.probe(pos.table_key(), 3).unwrap())
             };
             let (worth, _) = look(&[]);
@@ -3584,31 +3588,33 @@ mod count_tests {
         }
     }
 
-    /// An entry tells praise from blame from no lesson at all, whatever its size and
-    /// sign, and gives back the sum of its lessons.
+    /// The delta rule comes to rest where the memories together foretell what
+    /// happens, however often it is taught, with no entry at the end of its scale;
+    /// what was foretold teaches nothing.
     #[test]
-    fn an_entry_without_a_lesson_has_no_last_word() {
-        for v in -16384..16384i16 {
-            let word = match v as i32 & 3 {
-                PRAISED => LAST_WORD,
-                BLAMED => -LAST_WORD,
-                _ => 0,
-            };
-            assert_eq!((aloud(v), silent(aloud(v))), (v + word, v));
+    fn a_lesson_ends_where_it_was_foretold() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let slots = [5, 7, 768 * 3 + 7, 768 * 9 + 7];
+        for outcome in [-SURE, SURE / 2] {
+            for _ in 0..1000 {
+                w.teach_quiet(slots, outcome, 90);
+            }
+            assert!((w.foretold(slots) - outcome).abs() < 200, "{}", w.foretold(slots));
+            assert!((w.hist.main[5] as i32).abs() < HIST_MAX * 3 / 4);
         }
-        let mut e = 0;
-        hint(&mut e, 700);
-        assert_eq!(e, 700, "an evaluation is no verdict");
-        learn_aloud(&mut e, 700);
-        assert!(e > 1400 + LAST_WORD - 100 && e & 3 == PRAISED as i16, "{e}");
-        hint(&mut e, -400);
-        assert_eq!(e & 3, PRAISED as i16);
-        learn_aloud(&mut e, -400);
-        assert!(e < 700 - LAST_WORD + 100 && e & 3 == BLAMED as i16, "{e}");
-        while e != 0 {
-            let before = silent(e).abs();
-            wane(&mut e, 80);
-            assert!(silent(e).abs() < before);
+        // One in four succeeds.
+        for n in 0..4000 {
+            w.teach_quiet(slots, if n % 4 == 0 { SURE } else { -SURE }, 20);
+        }
+        assert!((w.foretold(slots) + SURE / 2).abs() < SURE / 8, "{}", w.foretold(slots));
+    }
+
+    /// A slot holds its two numbers apart, whatever their signs.
+    #[test]
+    fn mean_and_spread_share_a_slot() {
+        for (mean, spread) in [(0, 0), (-1, 1), (12_288, -832), (-12_288, 12_000), (32_767, -32_768)] {
+            assert_eq!(unfold(fold(mean, spread)), (mean, spread));
         }
     }
 
@@ -3634,7 +3640,7 @@ mod count_tests {
                 let mut next = before;
                 w.play(&before, &mut next, mv, 0);
                 w.keys.push(before.hash);
-                let score = w.search(&next, -least - 1, -least, depth, 1, true);
+                let score = w.search(&next, -least - 1, -least, depth * PLY, 1, expect_most());
                 assert!(score < -least, "{fen} depth {depth}: {score}");
                 assert!(w.stack.iter().all(|s| !s.must_move) && w.keys.len() == 1 && w.null_floor == 0);
             }
@@ -3659,8 +3665,7 @@ mod count_tests {
             w.keys = vec![before.hash];
             let mut next = before;
                 w.play(&before, &mut next, mv, 0);
-            w.stack[SS].number = 1;
-            assert!(w.search(&next, -148, -147, depth, 1, true) >= -147, "depth {depth}");
+            assert!(w.search(&next, -148, -147, depth * PLY, 1, expect_most()) >= -147, "depth {depth}");
             let left = w.probe(&next, 1).unwrap();
             assert!(depth < 11 || left.bound != BOUND_LOWER || left.score < 95, "depth {depth}: {}", left.score);
         }
@@ -3695,21 +3700,9 @@ mod count_tests {
             w.root_depth = 9;
             w.node_limit = limit;
             w.stack[SS].mv = Move::new(20, 29, QUIET);
-            w.search(&pos, 89, 90, 9, 1, true);
+            w.search(&pos, 89, 90, 9 * PLY, 1, expect_most());
             assert!(w.stack.iter().all(|s| !s.must_move) && w.keys.is_empty() && w.null_floor == 0, "{limit} nodes");
         }
-    }
-
-    /// The cutoffs that reduce later root moves are those of this look at the
-    /// root: what earlier ones left behind does not count.
-    #[test]
-    fn root_counts_its_own_cutoffs() {
-        crate::tests::init();
-        let mut w = Worker::new(0, Shared::new(1, 1));
-        w.root_depth = 3;
-        w.stack[SS + 1].cutoffs = 1000;
-        w.search(&Position::startpos(), -INF, INF, 3, 0, false);
-        assert!(w.stack[SS + 1].cutoffs < 1000);
     }
 }
 
@@ -3788,7 +3781,7 @@ mod shared_tests {
                 w.node_limit = 5000;
                 w.stack[1 + SS].must_move = must_move;
                 w.sh.tt.store(pos.table_key(), some, 700, 20, told, BOUND_LOWER, false, 1);
-                let score = w.search(&pos, 599, 600, asked, 1, false);
+                let score = w.search(&pos, 599, 600, asked * PLY, 1, 0);
                 let case = format!("thread {id}, told {told}, asked {asked}, {must_move}");
                 assert_eq!(w.nodes == 1 && score == 700, taken, "{case}");
                 assert_eq!(w.nodes == 1 && w.borrowed != 0, owes, "{case}");
@@ -3812,7 +3805,7 @@ mod shared_tests {
                         w.sh.tt.store(next.table_key(), Move::NONE, child, 0, told, bound, false, 2);
                     }
                     let beta = if bound == BOUND_LOWER { 600 } else { 300 };
-                    let score = w.search(&pos, beta - 1, beta, 10, 1, false);
+                    let score = w.search(&pos, beta - 1, beta, 10 * PLY, 1, 0);
                     assert_eq!(score >= beta, bound == BOUND_UPPER);
                     let e = w.sh.tt.probe(pos.table_key(), 1).unwrap();
                     assert_eq!(e.depth | if e.lent { LENT } else { 0 }, left, "thread {id}, children {child} at {told}");
@@ -3832,7 +3825,7 @@ mod shared_tests {
             w.stack[SS].mv = pos.parse_move("d2d3").unwrap();
             let raw = w.evaluate(&pos, 1);
             let beta = raw - 60;
-            assert!(w.search(&pos, beta - 1, beta, 14, 1, true) >= beta);
+            assert!(w.search(&pos, beta - 1, beta, 14 * PLY, 1, expect_most()) >= beta);
             let e = w.sh.tt.probe(pos.table_key(), 1).unwrap();
             assert!(e.mv.is_none() && e.bound == BOUND_LOWER && e.score >= beta && !e.lent, "no pass has cut here");
         });
@@ -3884,13 +3877,13 @@ mod shared_tests {
             let teach = |w: &Worker| w.learn_correction(&white, 6, 100, 12);
             let lone = Worker::new(0, Shared::new(1, 1));
             teach(&lone);
-            let once = lone.correction(&white, 6);
+            let once = lone.correction(&white, 6).shift;
             teach(&lone);
-            let twice = lone.correction(&white, 6);
+            let twice = lone.correction(&white, 6).shift;
             assert!(0 < once && once < twice);
 
             let mut all = workers(&Shared::new(1, 4));
-            let heard = |all: &[Box<Worker>], pos: &Position| all.iter().map(|w| w.correction(pos, 6)).collect::<Vec<_>>();
+            let heard = |all: &[Box<Worker>], pos: &Position| all.iter().map(|w| w.correction(pos, 6).shift).collect::<Vec<_>>();
             teach(&all[1]);
             assert_eq!((heard(&all, &white), heard(&all, &black)), (vec![once; 4], vec![0; 4]));
             teach(&all[2]);
@@ -3902,11 +3895,11 @@ mod shared_tests {
                 let common = Common::new(threads);
                 assert!(common.more == more && common.corr.len() == lone.hist.corr.len() << more, "{threads} threads");
             }
-            // The last slot of the last table, and none beyond it.
+            // The last slot of a table, and none beyond the last table.
             let mut last = black;
-            last.minor_hash = !0;
+            last.nonpawn_hash[BLACK] = !0;
             let slots = all[0].corr_slots(&last, 6, 2);
-            assert_eq!(slots[3], 4 * 2 * CORR_SIZE * 4 - 1);
+            assert_eq!(slots[2], 3 * 2 * CORR_SIZE * 4 - 1);
             assert!(slots.iter().all(|&i| i < all[0].sh.common.as_ref().unwrap().corr.len()));
         });
     }
@@ -4048,7 +4041,7 @@ mod slow_tests {
             let mut w = Worker::new(0, Shared::new(1, 1));
             let pos = Position::from_fen(&format!("8/8/3k4/8/8/8/1R6/K7 w - - {counter} 90")).unwrap();
             w.sh.tt.store(pos.table_key(), Move::NONE, 900, 500, 20, BOUND_EXACT, true, 1);
-            assert_eq!(w.search(&pos, 0, 1, 3, 1, false), worth, "counter at {counter}");
+            assert_eq!(w.search(&pos, 0, 1, 3 * PLY, 1, 0), worth, "counter at {counter}");
         }
     }
 
@@ -4059,7 +4052,7 @@ mod slow_tests {
         crate::tests::init();
         let mut w = Worker::new(0, Shared::new(1, 1));
         let pos = Position::from_fen("7k/8/6K1/8/8/8/8/R7 w - - 0 1").unwrap();
-        assert_eq!(w.search(&pos, MATE - 5, MATE, 2, 2, false), MATE - 3);
+        assert_eq!(w.search(&pos, MATE - 5, MATE, 2 * PLY, 2, 0), MATE - 3);
     }
 
     /// The test of the hash move leaves the node as it found it.
@@ -4072,14 +4065,14 @@ mod slow_tests {
         let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, lent: false };
         let s = 2 + SS;
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
-            (w.stack[slot].cutoffs, w.stack[slot].static_eval) = (70 + n as i32, 20);
+            (w.stack[slot].refuted, w.stack[slot].static_eval) = (70 + n as i32, 20);
         }
         w.root_depth = 8;
-        w.singular(&pos, &entry, 0, 8, 2, true, false);
+        w.singular(&pos, &entry, 0, 8 * PLY, 2, expect_most(), false);
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
             let left = &w.stack[slot];
             assert!(left.excluded.is_none(), "{n}");
-            assert_eq!((left.cutoffs, left.static_eval), (70 + n as i32, 20));
+            assert_eq!((left.refuted, left.static_eval), (70 + n as i32, 20));
         }
         assert!(w.keys.is_empty());
     }
@@ -4201,21 +4194,21 @@ mod slow_tests {
         let mut w = Worker::new(0, Shared::new(1, 1));
         for fen in ["4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1", "4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 b - - 0 1"] {
             let pos = Position::from_fen(fen).unwrap();
-            let mut room = MaybeUninit::uninit();
-            let at = w.lookup(&pos, 6, &mut room);
             let mv = pos.parse_move(if pos.stm == WHITE { "c3d5" } else { "c6d4" }).unwrap();
-            w.learn_quiet(&pos, mv, at, 1000);
-            let of = |side: usize| w.hist.main[main_index(side, at.danger.by_any, mv)];
-            assert!(of(pos.stm) > 0 && of(pos.stm ^ 1) == 0, "{fen}");
-            assert!(w.quiet_history(&pos, mv, at) > 0, "{fen}");
+            let pt = pos.piece_on(mv.from()) * 64 + mv.to();
+            let of = |w: &Worker, side: usize| w.quiet_slots(side, pt, mv, 0, 768, [CONT_NONE * 768; 2]);
+            w.teach_quiet(of(&w, pos.stm), SURE, 50);
+            assert!(w.hist.main[of(&w, pos.stm)[0]] > 0 && w.hist.main[of(&w, pos.stm ^ 1)[0]] == 0, "{fen}");
+            assert!(w.foretold(of(&w, pos.stm)) > 0, "{fen}");
+            assert!(w.hist.cont[CONT_NONE * 768..].iter().all(|&e| e == 0), "no move before it, no lesson");
             w.clear();
-            assert_eq!(w.quiet_history(&pos, mv, at), 0, "{fen}");
+            assert_eq!(w.foretold(of(&w, pos.stm)), 0, "{fen}");
         }
         deep(move || {
             w.iterate(&Position::startpos(), &Limits { depth: Some(8), silent: true, ..Limits::default() });
             let taught = |table: &[i16]| [table.iter().any(|&e| e > 0), table.iter().any(|&e| e < 0)];
             assert_eq!(taught(&w.hist.pawn[..]), [true, true]);
-            let corrections = |w: &Worker| w.hist.corr.iter().map(|e| e.load(Relaxed)).collect::<Vec<_>>();
+            let corrections = |w: &Worker| w.hist.corr.iter().map(|e| unfold(e.load(Relaxed)).0 as i16).collect::<Vec<_>>();
             assert_eq!(taught(&corrections(&w)), [true, true]);
             w.clear();
             for table in [&w.hist.main[..], &w.hist.pawn[..], &w.hist.capt[..], &w.hist.cont[..], &corrections(&w)] {
@@ -4233,9 +4226,19 @@ mod slow_tests {
         let white = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1").unwrap();
         let black = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 b - - 0 1").unwrap();
         w.learn_correction(&white, 6, 100, 8);
-        assert!(w.correction(&white, 6) > 0 && w.correction(&black, 6) == 0);
+        assert!(w.correction(&white, 6).shift > 0 && w.correction(&black, 6).shift == 0);
         w.learn_correction(&black, 6, -100, 8);
-        assert!(w.correction(&white, 6) > 0 && w.correction(&black, 6) < 0);
+        assert!(w.correction(&white, 6).shift > 0 && w.correction(&black, 6).shift < 0);
+        // What could not be foretold is doubted, and less so where it holds.
+        let doubt = || w.correction(&white, 6).doubt;
+        let usual = doubt();
+        w.learn_correction(&white, 6, 300, 20);
+        w.learn_correction(&white, 6, -300, 20);
+        let shaken = doubt();
+        for _ in 0..50 {
+            w.learn_correction(&white, 6, 0, 20);
+        }
+        assert!(shaken > usual && doubt() < usual, "{usual} {shaken} {}", doubt());
         let mut late = white;
         late.halfmove = 90;
         for raw in [-400, 400] {

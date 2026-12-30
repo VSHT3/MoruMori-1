@@ -2371,12 +2371,15 @@ impl Worker {
             hint(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
         }
 
+        // No line is made longer once it is twice as long as the iteration is deep.
+        let deeper_yet = (ply as i32) < self.root_depth * 2;
+
         // The hash move will be tested against the others: a deep enough
         // score says it is good.
         let test_hash = !root
             && !testing
             && depth >= se_depth() + former_pv as i32
-            && (ply as i32) < self.root_depth * 2
+            && deeper_yet
             && entry.is_some_and(|e| {
                 e.depth >= depth - se_known()
                     && (e.bound == BOUND_LOWER || e.bound == BOUND_EXACT)
@@ -2749,7 +2752,7 @@ impl Worker {
                 && !in_check
                 && (1..=close_call()).contains(&here.weigh(beta - own_eval))
                 && above < se_most()
-                && (ply as i32) < self.root_depth * 2
+                && deeper_yet
             {
                 new_depth += 1;
                 self.stack[s].extended += 1;
@@ -2821,8 +2824,9 @@ impl Worker {
                 }
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 // Quiescence alone says that this quiet beats alpha, and by
-                // little: there it errs most, as it sees no quiet answer.
-                if d <= 0 && quiet && score > alpha && here.weigh(score - alpha) <= again_leaf() && !self.stopped {
+                // little: there it errs most, as it sees no quiet answer. (Unbounded, one
+                // such look led to the next: 107 plies deep in an iteration of ten.)
+                if d <= 0 && quiet && deeper_yet && score > alpha && here.weigh(score - alpha) <= again_leaf() && !self.stopped {
                     score = -self.search(&next, -alpha - 1, -alpha, 1, ply + 1, !cut_node);
                 }
             }

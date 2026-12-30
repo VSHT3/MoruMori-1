@@ -168,7 +168,7 @@ params! {
     doubt_rest = 4, 0, 2000, 2.0;
     // The mean doubt, by which the margins below are given. (Counted. It is no knob:
     // all margins together do the same.)
-    doubt_mean = 28, 5, 120;
+    doubt_mean = 34, 5, 120;
     // Slots a side of each table, as a power of two.
     corr_bits = 16, 12, 16;
     // What the network's score is worth by the men on the board (search.rs), and

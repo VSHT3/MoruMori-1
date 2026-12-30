@@ -253,6 +253,10 @@ params! {
     f_pb = 0, 0, 1;
     f_pp = 0, 0, 1;
     f_pc = 0, 0, 1;
+    f_slack = 512, -1024, 1024;
+    f_whole = 0, 0, 1;
+    f_sharp = 0, 0, 1;
+    f_near = 0, 0, 1;
     // Bits at which it is left at once: at no depth, and more for each ply.
     need_leave = 5600, 2000, 14000, 170.0;
     need_leave_ply = 60, -400, 1000, 25.0;

@@ -1625,6 +1625,9 @@ impl Worker {
             return own;
         }
         let sharp = e.sharpen(own);
+        if f_sharp() != 0 && e.depth > 0 {
+            return sharp;
+        }
         if sharp == own || sharp.abs() >= MATE_IN_MAX { sharp } else { own + (sharp - own) * trust(e.depth) / 128 }
     }
 
@@ -1926,6 +1929,14 @@ impl Worker {
             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
                 return self.no_less(pos, ply, e.score);
             }
+            if f_near() != 0 && !pv_node && pos.halfmove < 90 && e.depth >= 3 && e.score.abs() < MATE_IN_MAX {
+                if e.bound == BOUND_LOWER && e.score + 16 >= beta {
+                    return beta;
+                }
+                if e.bound == BOUND_UPPER && e.score - 16 <= alpha {
+                    return alpha;
+                }
+            }
         }
 
         let raw_eval;
@@ -2162,6 +2173,7 @@ impl Worker {
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, expect: i32) -> i32 {
+        let depth = if f_whole() != 0 { plies(depth) * PLY } else { depth };
         if depth < leaf_from() { self.qsearch(pos, alpha, beta, ply) } else { self.search_on(pos, alpha, beta, depth, ply, expect) }
     }
 
@@ -2235,7 +2247,7 @@ impl Worker {
             // whatever it finds with it is told to the table a ply less deep: so
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
-            let asked = plies(depth);
+            let asked = (depth + PLY - f_slack()) >> 10;
             let borrows = self.id == 0 && e.lent && asked >= BORROWS && e.depth == asked - 1 && !must_move;
             if !pv_node && (e.depth >= asked || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
                 self.borrowed += borrows as u64;

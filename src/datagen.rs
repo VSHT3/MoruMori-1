@@ -163,35 +163,7 @@ fn back_rank(rng: &mut Rng) -> [u8; 8] {
 /// and over in self-play (+99 and +32 in the median; 1,240 of 1,241 and 398 of
 /// 398 games drawn, DataInventor, 2026-12-27). The game plays on by the score.
 pub fn label(pos: &Position, white_score: i32) -> i32 {
-    if white_score.abs() < MATE_IN_MAX && dead_draw(pos) { 0 } else { white_score }
-}
-
-/// Two knights against the bare king, who cannot be mated by force; or bishops
-/// and pawns on one rook file against the bare king on the promotion square or
-/// next to it, with no bishop of that square's shade: he can always stay there
-/// or is stalemated. (Further from the corner such boards can be won.)
-fn dead_draw(pos: &Position) -> bool {
-    const DARK: u64 = 0xAA55_AA55_AA55_AA55;
-    if pos.pieces[ROOK] | pos.pieces[QUEEN] != 0 {
-        return false;
-    }
-    [WHITE, BLACK].into_iter().any(|us| {
-        let king = pos.king_sq(us ^ 1);
-        let [pawns, knights, bishops] = [PAWN, KNIGHT, BISHOP].map(|piece| pos.piece_bb(us, piece));
-        if pos.colors[us ^ 1] != 1 << king {
-            return false;
-        }
-        if knights != 0 {
-            return knights.count_ones() == 2 && pawns | bishops == 0;
-        }
-        let corner = if pawns & !FILE_A == 0 { 0 } else { 7 } + if us == WHITE { 56 } else { 0 };
-        let shade = if DARK >> corner & 1 != 0 { DARK } else { !DARK };
-        pawns != 0
-            && pawns & !(FILE_A << (corner & 7)) == 0
-            && bishops != 0
-            && bishops & shade == 0
-            && (crate::attacks::king_attacks(corner) | 1 << corner) >> king & 1 != 0
-    })
+    if white_score.abs() < MATE_IN_MAX && pos.is_dead_draw() { 0 } else { white_score }
 }
 
 /// Deterministic paired-match openings, generated from our legal moves only.

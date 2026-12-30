@@ -1317,6 +1317,34 @@ impl Position {
         (self.pieces[KNIGHT] | self.pieces[BISHOP]).count_ones() <= 1
     }
 
+    /// Two knights against the bare king, who cannot be mated by force; or bishops
+    /// and pawns on one rook file against the bare king on the promotion square or
+    /// next to it, with no bishop of that square's shade: he can always stay there
+    /// or is stalemated. (Further from the corner such boards can be won.)
+    pub fn is_dead_draw(&self) -> bool {
+        const DARK: u64 = 0xAA55_AA55_AA55_AA55;
+        if self.pieces[ROOK] | self.pieces[QUEEN] != 0 {
+            return false;
+        }
+        [WHITE, BLACK].into_iter().any(|us| {
+            let king = self.king_sq(us ^ 1);
+            let [pawns, knights, bishops] = [PAWN, KNIGHT, BISHOP].map(|piece| self.piece_bb(us, piece));
+            if self.colors[us ^ 1] != 1 << king {
+                return false;
+            }
+            if knights != 0 {
+                return knights.count_ones() == 2 && pawns | bishops == 0;
+            }
+            let corner = if pawns & !FILE_A == 0 { 0 } else { 7 } + if us == WHITE { 56 } else { 0 };
+            let shade = if DARK >> corner & 1 != 0 { DARK } else { !DARK };
+            pawns != 0
+                && pawns & !(FILE_A << (corner & 7)) == 0
+                && bishops != 0
+                && bishops & shade == 0
+                && (king_attacks(corner) | 1 << corner) >> king & 1 != 0
+        })
+    }
+
     /// Parse coordinate notation ("e2e4", "e7e8q") against the legal moves.
     /// Letters may come in either case: a GUI that writes "e7e8Q" must not
     /// leave the engine on the previous position.

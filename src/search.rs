@@ -1710,10 +1710,24 @@ impl Worker {
     /// Fifty-move rule, bare material, or a repeated position. A repetition
     /// inside the search tree counts at once; one from the game history must
     /// have occurred twice. Positions from before a null move do not count.
+    /// Boards that nobody can win by force count at once as well.
     #[inline(always)]
     fn is_draw(&self, pos: &Position, ply: usize) -> bool {
+        // A bishop of the wrong shade with edge pawns, or two knights. (Common
+        // knowledge.)
+        if pos.pieces[ROOK] | pos.pieces[QUEEN] == 0 && Self::is_dead(pos) {
+            return true;
+        }
         // Nothing repeats within three moves of a capture or a pawn's move.
         if pos.halfmove < 4 { pos.is_insufficient_material() } else { self.is_draw_late(pos, ply) }
+    }
+
+    /// Out of line: hardly any node comes here. On the edge a king may already stand in
+    /// the two knights' mate, so there the search looks.
+    #[inline(never)]
+    fn is_dead(pos: &Position) -> bool {
+        let edge = FILE_A | FILE_A << 7 | RANK_1 | RANK_8;
+        pos.is_dead_draw() && (pos.pieces[KNIGHT] == 0 || pos.pieces[KING] & edge == 0)
     }
 
     fn is_draw_late(&self, pos: &Position, ply: usize) -> bool {

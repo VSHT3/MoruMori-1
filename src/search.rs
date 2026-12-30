@@ -14,6 +14,9 @@
 //! first look goes, and how deep a second look goes. The hash move is
 //! measured directly against all other moves instead (`singular`).
 
+mod proof;
+mod relay;
+
 use crate::attacks::{
     between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks,
 };
@@ -449,6 +452,11 @@ pub struct Settle {
 #[derive(Clone, Copy)]
 struct Stack {
     static_eval: i32,
+    /// Actual reply that cut in this invocation, not the table's preferred move.
+    witness: Move,
+    evidence: proof::Evidence,
+    /// What the table said about this node's question before its moves ran.
+    prior: proof::Prior,
     mv: Move,
     excluded: Move,
     /// The node may be cut only by a move, not by passing or by its evaluation.
@@ -474,6 +482,9 @@ struct Stack {
 
 const EMPTY_STACK: Stack = Stack {
     static_eval: NO_SCORE,
+    witness: Move::NONE,
+    evidence: proof::Evidence::None,
+    prior: proof::Prior::Unknown,
     mv: Move::NONE,
     excluded: Move::NONE,
     must_move: false,
@@ -647,6 +658,7 @@ pub struct Worker {
     net: Option<&'static Network>,
     hist: Own<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
+    claims: proof::Book,
     nnue: Accumulators,
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
@@ -686,6 +698,8 @@ pub struct Worker {
     hard_ms: u64,
     /// What the clock grants this search by its last iteration, in milliseconds.
     target_ms: f64,
+    /// Also checked mid-iteration, including immediately after a ponder hit.
+    level_ms: u64,
     /// One line is wanted and its score is no label for training: an iteration
     /// may end with a bound.
     bound_will_do: bool,
@@ -1442,6 +1456,7 @@ impl Worker {
             sh,
             hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
+            claims: proof::Book::default(),
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
@@ -1465,6 +1480,7 @@ impl Worker {
             start: Instant::now(),
             hard_ms: u64::MAX,
             target_ms: f64::MAX,
+            level_ms: u64::MAX,
             bound_will_do: false,
             over: false,
             node_limit: u64::MAX,
@@ -1683,7 +1699,7 @@ impl Worker {
         } else if self.id == 0
             && (self.nodes >= self.node_limit
                 || self.node_limit != u64::MAX && self.sh.total_nodes() >= self.node_limit
-                || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms))
+                || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms.min(self.level_ms)))
         {
             self.sh.stop.store(true, Relaxed);
             self.stopped = true;
@@ -1754,6 +1770,9 @@ impl Worker {
     /// have occurred twice. Positions from before a null move do not count.
     #[inline(always)]
     fn is_draw(&self, pos: &Position, ply: usize) -> bool {
+        if f_relay_draws() != 0 && relay::corner_draw(pos) {
+            return true;
+        }
         // Nothing repeats within three moves of a capture or a pawn's move.
         if pos.halfmove < 4 { pos.is_insufficient_material() } else { self.is_draw_late(pos, ply) }
     }
@@ -2200,6 +2219,12 @@ impl Worker {
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        if f_proof() != 0 {
+            self.stack[ply + SS].evidence = proof::Evidence::None;
+        }
+        if f_relay() != 0 {
+            self.stack[ply + SS].witness = Move::NONE;
+        }
         if depth <= 0 { self.qsearch(pos, alpha, beta, ply) } else { self.search_on(pos, alpha, beta, depth, ply, cut_node) }
     }
 
@@ -2264,6 +2289,7 @@ impl Worker {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
+        let mut prior = proof::Prior::Unknown;
         if let Some(e) = entry {
             // The first thread borrows the last ply from a helper's result, and
             // whatever it finds with it is told to the table a ply less deep: so
@@ -2289,6 +2315,9 @@ impl Worker {
                     self.learn_cont(pt, &rows, -malus);
                 }
                 return self.no_less(pos, ply, e.score);
+            }
+            if f_proof() != 0 {
+                prior = proof::Prior::read(e, alpha, beta);
             }
         }
 
@@ -2547,6 +2576,9 @@ impl Worker {
                     }
                     if score >= bar {
                         self.keys.pop();
+                        if f_relay() != 0 {
+                            self.stack[s].witness = mv;
+                        }
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, self.honest(d + 1, owed), BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
                     }
@@ -2644,6 +2676,16 @@ impl Worker {
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
         let mut picker = Picker::new(tt_move, false);
+        let alpha_before = alpha;
+        let mut round = relay::Round::new(ply, depth, cut_node, pv_node, beta, testing);
+        // In the stack, not in locals, which would stay live across every
+        // child of every node. Written here, after the test with a move
+        // barred: that one runs on this very entry.
+        if f_proof() != 0 {
+            let here = &mut self.stack[s];
+            here.prior = prior;
+            here.evidence = proof::Evidence::None;
+        }
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut seen = 0usize;
@@ -2657,7 +2699,6 @@ impl Worker {
         let mut cut_cost = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
-        let alpha_before = alpha;
         // Quiets after this many moves are left out.
         let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
@@ -2862,11 +2903,10 @@ impl Worker {
                 new_depth += 1;
                 self.stack[s].extended += 1;
             }
-            let mut score = 0;
 
             // ----- How deep is the first look? -----
             let spared = own + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
-            if depth >= 2 && seen > 1 + root as usize {
+            let plan = if depth >= 2 && seen > 1 + root as usize {
                 // The evaluation after the move, if it was asked for.
                 let mut stands = -INF;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
@@ -2928,6 +2968,9 @@ impl Worker {
                 {
                     spared += eff_back();
                 }
+                if quiet && !in_check && !next.in_check() {
+                    spared += round.price(&next);
+                }
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {
@@ -2937,24 +2980,16 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look).max(1);
-                self.stack[s].spared = new_depth * PLY - look;
-                score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
-                self.stack[s].spared = 0;
-                if score > alpha && !self.stopped {
-                    // The first look surprised us; decide how deep the second goes.
-                    if !root {
-                        new_depth += (score > best_score + again_deeper() + 2 * new_depth) as i32;
-                        // The evaluation after the move had promised as much
-                        // as the first look found: no surprise, so a ply less
-                        // will do to confirm it.
-                        let expected = !pv_node && stands >= alpha + again_expected();
-                        new_depth -= (score < best_score + again_shallower() || expected) as i32;
-                    }
-                    if d < new_depth {
-                        score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
-                    }
-                }
+                // The deep group (10+ plies) alone covered a tenth of later
+                // reversals. The count excluded checks, root and partial searches.
+                let reviewed = f_proof() != 0 && depth >= 10 && quiet && !in_check && !next.in_check() && !root && !testing;
+                let (look, edge) = if reviewed && alpha.abs() < MATE_IN_MAX {
+                    let key = pos.table_key();
+                    (self.claims.schedule(key, mv, alpha, look, new_depth), key)
+                } else {
+                    (look, 0)
+                };
+                relay::Plan::Scout { look, stands, edge }
             } else if !pv_node || seen > 1 {
                 let mut d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
                 // The more the evaluation lies above beta, the less will show it.
@@ -2966,16 +3001,11 @@ impl Worker {
                         d = plies(d * PLY - less).max(d.min(1));
                     }
                 }
-                score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
-                // Quiescence alone says that this quiet beats alpha, and by
-                // little: there it errs most, as it sees no quiet answer.
-                if d <= 0 && quiet && score > alpha && score <= alpha + again_leaf() && !self.stopped {
-                    score = -self.search(&next, -alpha - 1, -alpha, 1, ply + 1, !cut_node);
-                }
-            }
-            if pv_node && (seen == 1 || score > alpha) {
-                score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
-            }
+                relay::Plan::Front(d)
+            } else {
+                relay::Plan::Principal
+            };
+            let score = round.search(self, &next, plan, new_depth, alpha, best_score);
             if self.stopped {
                 self.keys.pop();
                 return 0;
@@ -2990,6 +3020,9 @@ impl Worker {
             }
 
             if score > best_score {
+                if f_proof() != 0 {
+                    self.stack[s].evidence = self.stack[s + 1].evidence;
+                }
                 best_score = score;
                 if score > alpha {
                     best_move = mv;
@@ -3054,8 +3087,7 @@ impl Worker {
         }
 
         // ----- What the tables learn from it -----
-        // SAFETY: the first `n_quiets` and `n_noisies` slots have been written, each
-        // as its count grew past it.
+        // SAFETY: the counts advance only after the corresponding writes.
         let (quiets, costs, noisies) = unsafe {
             (quiets[..n_quiets].assume_init_ref(), costs[..n_quiets].assume_init_ref(), noisies[..n_noisies].assume_init_ref())
         };
@@ -3080,6 +3112,9 @@ impl Worker {
             self.learn_cont(pt, &rows, bonus);
         }
         if best_score >= beta {
+            if f_relay() != 0 {
+                self.stack[s].witness = best_move;
+            }
             self.stack[s].cutoffs += 1;
             // Reward the move that refuted this node; penalise those tried
             // before it. A cutoff the evaluation did not foresee says more.
@@ -3129,6 +3164,10 @@ impl Worker {
             {
                 self.learn_correction(pos, ply, best_score - own_eval, depth);
             }
+        }
+        if f_proof() != 0 {
+            let here = &mut self.stack[s];
+            here.evidence = here.prior.resolve(here.evidence, best_score >= beta);
         }
         if root || testing { best_score } else { self.no_less(pos, ply, best_score) }
     }
@@ -3237,7 +3276,9 @@ impl Worker {
         self.node_time = limits.node_time;
         self.nodes = 0;
         self.stopped = false;
+        self.level_ms = u64::MAX;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+        self.claims.begin();
         self.hist.low.fill(0);
         self.null_floor = 0;
         if hist_keep() < 100 {
@@ -3390,6 +3431,17 @@ impl Worker {
                         * (hi - lo).max(3.0).sqrt();
                     let target = soft_ms as f64 * scale;
                     self.target_ms = if self.held.is_none() { target } else { f64::MAX };
+                    // A long iteration in a dead draw can otherwise run from
+                    // the target to the hard stop. When the entire clock
+                    // history is exactly level, honour the target inside the
+                    // next iteration too. Pondering still holds the clock.
+                    if f_relay_draws() != 0 {
+                        self.level_ms = if depth >= TRAVEL as i32 && lo == 500.0 && hi == lo {
+                            target.ceil() as u64
+                        } else {
+                            u64::MAX
+                        };
+                    }
                     // (A score that has risen would win more time here.)
                     if self.time_is_up(target) || self.over {
                         break;

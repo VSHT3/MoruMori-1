@@ -201,6 +201,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A seventh correction table asked only by which pieces are left, kept from move to move (offline, |  | rejected |
 | A constant for the side on move, added where a node holds its evaluation against the window (`on_move`, | `rules/on-move` | open |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, |  | measured |
+| Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30) | `experiment/relay-search` | open |
 | Moves are left out only while the evaluation holds what it promises (`search/v5b`) | `rules/promise`, `exp/leaf-exam`, `f_promise` | adopted |
 | Care for the opponent's resources (`care_*`, `exp/leaf-exam`) |  | rejected |
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
@@ -1008,6 +1009,52 @@ marked *uncertain*.
 | Fifteen ways to spend the end of a search, and what a halving of the nodes is worth on boards (2026-12-28) | the two best of fifteen on 24,279 fresh boards: -6 [-14, +1] and -2 [-13, +10] Elo; the boards see 26% [17, 36] of what games give for a halving | no rule |
 | What a search takes over from the one before it: marks of former main lines only from this search (`f_c6_marks`), the game's moves before the root, the last search's move and score first (2026-12-27) | marks: nodes to a depth x0.91 [0.87, 0.94] at 1,000,000 a move, answers level (+0.05 +/- 0.08% of winning chance); the others save nothing there | marks open, no game played; the others rejected by their counts |
 | A new best move that a later pass takes back: how often a stop plays it, and which move is right (2026-12-27) | played by 1 of 3,357 searches on the clocks 60+0.6 and 12 min + 8 s; the old move is better by +1.0 [-1.1, +3.2] points in 100 games (138 pairs, each move at 64 times the nodes); reckoned +0.1 Elo, no match | a measurement: the repair (`fix/root-retry`) stays |
+| Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30) | second draft -5.79 +/- 27.83 at 400,000 nodes (120 games); 0.9935 +/- 0.0092 of the speed in whole games | open |
+
+### Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30)
+
+- What and why: several moves sometimes lose to the same reply. Does a quiet move that makes
+  that reply illegal or loses material for the opponent deserve more depth? Count only replies
+  that cut in this search. Cancel unlike replies in pairs and start over when alpha rises.
+- First draft: a geometric threat test, a last look at a close loser and new quiet lessons,
+  with changes to pruning and draws. Bench 1,600,243 against 968,910. The two depth prices
+  at zero still gave 1,624,353. At 400,000 nodes the mean depth fell from 20.39 to 18.78.
+  Speed in six seats of whole games 1.0122 +/- 0.0326. Set aside.
+- Count beside the unchanged search, 96 openings from v5 at both 400,000 and 1,600,000 nodes,
+  then 96 others, empty tables per opening. Count late quiets outside check that do not give
+  check, excluding the root and searches with barred moves. Compare how often they beat alpha
+  after confirmation for the nodes of the first narrow look. Match by depth (18 and up together),
+  node type, support for the reply, place in the list, reduction, evaluation gap and sign of history.
+  A single vote missed the line of twice as many rises per node at depth 10 and up.
+- With at least two votes left for one reply, a move that made it illegal or lost material for
+  the opponent in the exchange bought this many times the rises of one that left it sound.
+  Second half only, 95% by leaving out one opening at a time:
+
+  | Plies left | 400,000 nodes | 1,600,000 nodes |
+  |---|---|---|
+  | 5 to 9 | 2.37 [2.21, 2.53] | 2.43 [2.36, 2.51] |
+  | 10 and up | 2.34 [2.07, 2.65] | 2.37 [2.23, 2.52] |
+
+- These are moves the old search found. The count cannot tell whether spending more there
+  will uncover others. The second draft adds a ply to the allowance where the reply breaks.
+  Where it holds, the first looks together cost about eight times as many nodes on the first
+  half. With a ply roughly doubling the cost, start by taking a quarter ply from these.
+  The confirmation rules, pruning, quiet lessons and clock stay the same. Bench 903,573
+  on ARM and x86, 968,910 with both prices at zero. Speed 0.9935 +/- 0.0092 over 16 seats
+  of whole games. Mean depth 20.00 against 20.01 at 400,000 nodes.
+- Games against `972afd20`, same bundled network, one thread, Hash 32, i9-13900K, v5, seed
+  3012, 60 pairs per row. Fixed nodes, no speed charged.
+
+  | Draft | Nodes a move | W-L-D | Elo |
+  |---|---|---|---|
+  | First | 20,000 | 23-29-68 | -17.39 +/- 30.93 |
+  | First | 400,000 | 17-24-79 | -20.29 +/- 26.87 |
+  | Second | 20,000 | 38-32-50 | +17.39 +/- 42.56 |
+  | Second | 400,000 | 22-24-74 | -5.79 +/- 27.83 |
+
+- Verdict: open. These screens show no gain. The second draft needs games on the clock.
+- Code: `experiment/relay-search`. The wrong-bishop draw and the stop inside an iteration
+  after a run of level scores (`f_relay_draws`) are off in the second draft's games.
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 

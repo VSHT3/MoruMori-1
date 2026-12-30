@@ -53,6 +53,23 @@ macro_rules! params {
 }
 
 params! {
+    // At 5+ plies, a quiet that breaks a repeated reply buys more
+    // than twice the raises per node. Give it one reply ply; across the
+    // other first looks (about eight times the work) trim a quarter ply.
+    // Both prices are in 1/1024 ply. See "Relay" in EXPERIMENTS.md.
+    f_relay = 0, 0, 1;
+    relay_break = 1024, 0, 3072, 128.0;
+    relay_repeat = 256, 0, 2048, 64.0;
+    // Keep the draw repairs separate from the test of reply evidence.
+    f_relay_draws = 0, 0, 1;
+    // The line behind a failed scout determines the next visit's depth.
+    // At 1.6M nodes the challenged lines took 2.61M nodes, the ordinary
+    // ones with two or more plies to gain 7.29M. With cost doubling per
+    // ply, +1/2 versus -1/4 pays roughly the same for the whole group.
+    f_proof = 0, 0, 1;
+    proof_open = 512, 0, 2048, 96.0;
+    proof_save = 256, 0, 1024, 48.0;
+
     // ----- The window at the root -----
     // Aspiration half-width at the start of an iteration.
     asp_delta = 6, 3, 40, 1.2;

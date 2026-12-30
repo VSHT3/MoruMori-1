@@ -1,6 +1,8 @@
 //! Self-checks. `cargo test --release` runs everything in a few seconds;
 //! `cargo test --release -- --ignored` adds the full-depth perft suite.
 
+mod auction;
+
 use crate::attacks;
 use crate::nnue;
 use crate::play::{parse_user_move, san};

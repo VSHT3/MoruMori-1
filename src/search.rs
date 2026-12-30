@@ -4117,14 +4117,16 @@ mod count_tests {
             };
             assert_eq!((aloud(v), silent(aloud(v))), (v + word, v));
         }
-        let mut e = 0;
-        hint(&mut e, 700);
-        assert_eq!(e, 700, "an evaluation is no verdict");
-        learn_aloud(&mut e, 700);
+        let entry = AtomicI16::new(0);
+        let after = |lesson: fn(&AtomicI16, i32), bonus: i32| {
+            lesson(&entry, bonus);
+            entry.load(Relaxed)
+        };
+        assert_eq!(after(hint, 700), 700, "an evaluation is no verdict");
+        let e = after(learn_aloud, 700);
         assert!(e > 1400 + LAST_WORD - 100 && e & 3 == PRAISED as i16, "{e}");
-        hint(&mut e, -400);
-        assert_eq!(e & 3, PRAISED as i16);
-        learn_aloud(&mut e, -400);
+        assert_eq!(after(hint, -400) & 3, PRAISED as i16);
+        let mut e = after(learn_aloud, -400);
         assert!(e < 700 - LAST_WORD + 100 && e & 3 == BLAMED as i16, "{e}");
         while e != 0 {
             let before = silent(e).abs();

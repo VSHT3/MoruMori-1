@@ -17554,6 +17554,9 @@ node count unchanged unless noted.
 - 768 read later the same day: the network for full boards cut to 768 and trained 2,400 steps on, against the uncut one after the same steps,
   error +1.29 +/- 0.29% (results +1.32 +/- 0.43%) on boards no network has read; the line was +1.0%. The steps were too coarse (2e-4: the
   uncut network lost 2.1% by them), so a next test of this kind takes a lower rate and first asks that the uncut one keeps its error.
+  Those boards were games that 0.3.3's own network had played and scored, and that favours the uncut network, which stays nearer to it. By
+  scores of the network before it, 360,000 of the same boards: +1.37 +/- 0.36%. Its choice of the boards remains, so the number may still be
+  too high; it does not reopen 768.
 - Verdict: rejected, all: 896 / 128 (line set before: +5%), 896 / 192 and 768 / 192. The M2 promised too much: price a shape on x86.
 - Threat rows of 128 gain nothing with AVX-512 through our code (read, not timed): `avx512::span` has a tile for 192 numbers and none for 128,
   so two tiles of 64 walk the list of rows twice instead of once. AVX2 has one. Who wants rows of 128 writes that tile first.

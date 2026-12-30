@@ -50,6 +50,9 @@ const CORR_SIZE: usize = 65536;
 /// Correction tables: pawns, White's pieces, Black's pieces, minor pieces and
 /// kings, the last two moves, the last move and the one three plies before it.
 const CORR_TABLES: usize = 6;
+/// So many of them, the first ones, are kept by what stands on the board, the others by
+/// the last moves.
+const CORR_BOARD: usize = 4;
 const CORR_GRAIN: i32 = 256;
 /// By men on the board (2-5, 6-9, .. 30-32), in 1/200: what a score of the
 /// network is worth more or less than its number, by the results of games of
@@ -205,16 +208,52 @@ fn answers(known: u64, mark: u64, id: usize, bar: i32, beta: i32, look: i32) -> 
 /// Integral, Igel, Halogen, Stormphrax and Berserk share theirs too.)
 struct Common {
     /// As `Histories::corr`, with more slots.
-    corr: Vec<AtomicI16>,
+    corr: Slots,
     /// So many times those of one thread, as a power of two.
     more: i32,
 }
 
+/// Numbers in one piece, all 0 at first, on small pages or on huge ones.
+struct Slots(std::ptr::NonNull<AtomicI16>, usize, std::alloc::Layout);
+
+// SAFETY: it owns numbers that may be read and written from every thread.
+unsafe impl Send for Slots {}
+unsafe impl Sync for Slots {}
+
+impl Slots {
+    fn new(len: usize, huge: bool) -> Slots {
+        // (Rounded up to whole pages: only those become huge.)
+        let layout = std::alloc::Layout::array::<AtomicI16>(len).unwrap().align_to(if huge { HUGE } else { 64 }).unwrap().pad_to_align();
+        // SAFETY: not empty; zeros are valid numbers.
+        let p = unsafe { zeroed(layout) }.cast();
+        Slots(std::ptr::NonNull::new(p).unwrap_or_else(|| std::alloc::handle_alloc_error(layout)), len, layout)
+    }
+}
+
+impl std::ops::Deref for Slots {
+    type Target = [AtomicI16];
+    #[inline(always)]
+    fn deref(&self) -> &[AtomicI16] {
+        // SAFETY: made with room for so many, and valid until `drop`.
+        unsafe { std::slice::from_raw_parts(self.0.as_ptr(), self.1) }
+    }
+}
+
+impl Drop for Slots {
+    fn drop(&mut self) {
+        // SAFETY: from `zeroed`, for this layout, and this is the end of it.
+        unsafe { free(self.0.as_ptr().cast(), self.2) }
+    }
+}
+
 impl Common {
     /// The more threads fill the tables, the more slots; at the most 24 MB.
-    fn new(threads: usize) -> Common {
+    /// On trial, in this order: as it is, on huge pages (`f_t9_pages`), with the slots of
+    /// one thread (`f_t9_small`), and both.
+    fn forms(threads: usize) -> [Common; 4] {
         let more = threads.next_power_of_two().ilog2().min(4);
-        Common { corr: (0..CORR_TABLES * 2 * CORR_SIZE << more).map(|_| AtomicI16::new(0)).collect(), more: more as i32 }
+        [(more, false), (more, true), (0, false), (0, true)]
+            .map(|(more, huge)| Common { corr: Slots::new(CORR_TABLES * 2 * CORR_SIZE << more, huge), more: more as i32 })
     }
 }
 
@@ -244,7 +283,7 @@ pub struct Shared {
     /// has one. Empty for one thread.
     voices: Vec<AtomicU16>,
     /// None for one thread: it has its own.
-    common: Option<Common>,
+    common: Option<[Common; 4]>,
 }
 
 impl Shared {
@@ -262,7 +301,7 @@ impl Shared {
             seconds: (0..crew.places()).map(|_| Mutex::default()).collect(),
             told: (0..if crew.threads() > 1 { TOLD } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
             voices: (0..if crew.threads() > 1 { crew.threads() } else { 0 }).map(|_| AtomicU16::new(0)).collect(),
-            common: (crew.threads() > 1).then(|| Common::new(crew.threads())),
+            common: (crew.threads() > 1).then(|| Common::forms(crew.threads())),
             crew,
         })
     }
@@ -1656,16 +1695,32 @@ impl Worker {
         if self.id != 0 { by } else { 0 }
     }
 
-    /// Slots of the correction tables for `pos`, the position at `ply`.
+    /// The tables that several threads share now, and those for the last moves: the same,
+    /// or under `f_t9_two` this thread's own. With each how many times the slots of one
+    /// thread it has, as a power of two.
     #[inline(always)]
-    fn corr_slots(&self, pos: &Position, ply: usize, more: i32) -> [usize; CORR_TABLES] {
-        let bits = corr_bits() + more;
+    fn shared_corrections<'a>(&'a self, forms: &'a [Common; 4]) -> ([&'a [AtomicI16]; 2], [i32; 2]) {
+        self.form(&forms[(f_t9_pages() + 2 * f_t9_small()) as usize & 3], f_t9_two() != 0)
+    }
+
+    #[inline(always)]
+    fn form<'a>(&'a self, common: &'a Common, two: bool) -> ([&'a [AtomicI16]; 2], [i32; 2]) {
+        if two { ([&common.corr, &self.hist.corr], [common.more, 0]) } else { ([&common.corr, &common.corr], [common.more; 2]) }
+    }
+
+    /// Slots of the correction tables for `pos`, the position at `ply`: those kept by the
+    /// board in tables with `more[0]` times the slots, the others with `more[1]`.
+    #[inline(always)]
+    fn corr_slots(&self, pos: &Position, ply: usize, more: [i32; 2]) -> [usize; CORR_TABLES] {
         let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);
         let pair = |n: usize| {
             let moves = (last + self.stack[ply + SS - n].cont) as u64;
-            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - bits)) as usize
+            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - corr_bits() - more[1])) as usize
         };
-        let slot = |table: usize, key: usize| ((table * 2 + pos.stm) * CORR_SIZE << more) + (key & ((1 << bits) - 1));
+        let slot = |table: usize, key: usize| {
+            let more = more[(table >= CORR_BOARD) as usize];
+            ((table * 2 + pos.stm) * CORR_SIZE << more) + (key & ((1 << (corr_bits() + more)) - 1))
+        };
         [
             slot(0, pos.pawn_hash as usize),
             slot(1, pos.nonpawn_hash[WHITE] as usize),
@@ -1681,16 +1736,17 @@ impl Worker {
     fn prefetch_corr(&self, pos: &Position, ply: usize) {
         match &self.sh.common {
             Some(common) => self.prefetch_common(common, pos, ply),
-            None => self.corr_slots(pos, ply, 0).iter().for_each(|&i| prefetch(self.hist.corr.as_ptr().wrapping_add(i))),
+            None => self.corr_slots(pos, ply, [0; 2]).iter().for_each(|&i| prefetch(self.hist.corr.as_ptr().wrapping_add(i))),
         }
     }
 
     /// The same for several threads. Apart, as `common_correction`: so a lone thread
     /// reckons its slots with numbers known when the program is built.
     #[inline(never)]
-    fn prefetch_common(&self, common: &Common, pos: &Position, ply: usize) {
-        for slot in self.corr_slots(pos, ply, common.more) {
-            prefetch(common.corr.as_ptr().wrapping_add(slot));
+    fn prefetch_common(&self, common: &[Common; 4], pos: &Position, ply: usize) {
+        let (corr, more) = self.shared_corrections(common);
+        for (table, slot) in self.corr_slots(pos, ply, more).into_iter().enumerate() {
+            prefetch(corr[(table >= CORR_BOARD) as usize].as_ptr().wrapping_add(slot));
         }
     }
 
@@ -1701,22 +1757,25 @@ impl Worker {
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
         match &self.sh.common {
             Some(common) => self.common_correction(common, pos, ply),
-            None => self.weigh_corrections(&self.hist.corr, self.corr_slots(pos, ply, 0)),
+            None => self.weigh_corrections([&self.hist.corr, &self.hist.corr], self.corr_slots(pos, ply, [0; 2])),
         }
     }
 
     #[inline(never)]
-    fn common_correction(&self, common: &Common, pos: &Position, ply: usize) -> i32 {
-        self.weigh_corrections(&common.corr, self.corr_slots(pos, ply, common.more))
+    fn common_correction(&self, common: &[Common; 4], pos: &Position, ply: usize) -> i32 {
+        let (corr, more) = self.shared_corrections(common);
+        self.weigh_corrections(corr, self.corr_slots(pos, ply, more))
     }
 
     #[inline(always)]
-    fn weigh_corrections(&self, corr: &[AtomicI16], slots: [usize; CORR_TABLES]) -> i32 {
-        let [p, w, b, m, l, f] = slots.map(|i| {
+    fn weigh_corrections(&self, corr: [&[AtomicI16]; 2], slots: [usize; CORR_TABLES]) -> i32 {
+        let said = |table: usize| {
+            let (corr, i) = (corr[(table >= CORR_BOARD) as usize], slots[table]);
             debug_assert!(i < corr.len());
             // SAFETY: a slot is below the tables' number times two sides times their slots a side.
             unsafe { corr.get_unchecked(i).load(Relaxed) as i32 }
-        });
+        };
+        let [p, w, b, m, l, f] = [said(0), said(1), said(2), said(3), said(4), said(5)];
         (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
     }
 
@@ -1737,11 +1796,12 @@ impl Worker {
         let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
         let step = diff.clamp(-corr_clip(), corr_clip()) * CORR_GRAIN * share / 256;
         let limit = corr_limit() * CORR_GRAIN;
-        let (corr, slots) = match &self.sh.common {
-            Some(common) => (&common.corr[..], self.corr_slots(pos, ply, common.more)),
-            None => (&self.hist.corr[..], self.corr_slots(pos, ply, 0)),
+        let (corr, more) = match &self.sh.common {
+            Some(common) => self.shared_corrections(common),
+            None => ([&self.hist.corr[..]; 2], [0; 2]),
         };
-        for slot in slots {
+        for (table, slot) in self.corr_slots(pos, ply, more).into_iter().enumerate() {
+            let corr = corr[(table >= CORR_BOARD) as usize];
             // Of two threads that write at once the slower one's step may be lost.
             let e = corr[slot].load(Relaxed) as i32;
             corr[slot].store((e + step - e * step.abs() / limit).clamp(-limit, limit) as i16, Relaxed);
@@ -3578,7 +3638,7 @@ pub fn clear(workers: &mut [Box<Worker>]) {
     for answer in &sh.told {
         answer.store(0, Relaxed);
     }
-    for entry in sh.common.iter().flat_map(|c| &c.corr) {
+    for entry in sh.common.iter().flatten().flat_map(|c| &c.corr[..]) {
         entry.store(0, Relaxed);
     }
     let workers: Vec<_> = workers.iter_mut().map(Mutex::new).collect();
@@ -4422,15 +4482,32 @@ mod shared_tests {
             assert_eq!(heard(&all, &white), [0; 4]);
 
             for (threads, more) in [(2, 1), (3, 2), (4, 2), (5, 3), (16, 4), (100, 4)] {
-                let common = Common::new(threads);
-                assert!(common.more == more && common.corr.len() == lone.hist.corr.len() << more, "{threads} threads");
+                for (common, more) in Common::forms(threads).iter().zip([more, more, 0, 0]) {
+                    assert!(common.more == more && common.corr.len() == lone.hist.corr.len() << more, "{threads} threads");
+                    assert!(common.corr.iter().all(|e| e.load(Relaxed) == 0));
+                }
             }
             // The last slot of the last table, and none beyond it.
             let mut last = black;
             last.minor_hash = !0;
-            let slots = all[0].corr_slots(&last, 6, 2);
+            let slots = all[0].corr_slots(&last, 6, [2; 2]);
             assert_eq!(slots[3], 4 * 2 * CORR_SIZE * 4 - 1);
-            assert!(slots.iter().all(|&i| i < all[0].sh.common.as_ref().unwrap().corr.len()));
+            assert!(slots.iter().all(|&i| i < all[0].sh.common.as_ref().unwrap()[0].corr.len()));
+            // Every form reads what it was taught, in slots of its own; under `two` the
+            // tables for the last moves are the thread's own.
+            for (which, common) in all[0].sh.common.as_ref().unwrap().iter().enumerate() {
+                for two in [false, true] {
+                    let (corr, more) = all[0].form(common, two);
+                    let slots = all[0].corr_slots(&last, 6, more);
+                    assert_eq!(slots[3] + 1, corr[0].len() / CORR_TABLES * CORR_BOARD, "form {which}");
+                    assert!(slots[CORR_BOARD..].iter().all(|&i| i < corr[1].len()));
+                    assert_eq!(std::ptr::eq(corr[1], &all[0].hist.corr[..]), two);
+                    assert_eq!(all[0].weigh_corrections(corr, slots), 0);
+                    slots.iter().enumerate().for_each(|(t, &i)| corr[(t >= CORR_BOARD) as usize][i].store(9000, Relaxed));
+                    assert!(all[0].weigh_corrections(corr, slots) > 0);
+                    slots.iter().enumerate().for_each(|(t, &i)| corr[(t >= CORR_BOARD) as usize][i].store(0, Relaxed));
+                }
+            }
         });
     }
 

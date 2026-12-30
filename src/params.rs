@@ -479,6 +479,13 @@ params! {
     // sooner, and the time goes where the threads differ.
     // (Like idea: Stockfish, Coda, Gaia, Triumviratus, Pawnocchio.)
     f_t4_voices = 0, 0, 1, 1.0;
+    // The correction tables that all threads share cost four threads on two cores 2.3%
+    // of their speed. Three ways to have some of it back: huge pages, as a thread's own
+    // tables have; the slots of one thread instead of four times as many; and the two
+    // tables for the last moves left to each thread.
+    f_t9_pages = 0, 0, 1, 1.0;
+    f_t9_small = 0, 0, 1, 1.0;
+    f_t9_two = 0, 0, 1, 1.0;
     // Two that do nothing: what a match reads for them is its own noise.
     empty_one = 0, 0, 1;
     empty_two = 0, 0, 1;

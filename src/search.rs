@@ -3481,7 +3481,7 @@ mod count_tests {
             w.sh.tt.clear();
             w.sh.tt.store(pos.table_key(), mv, raw + 400, raw, 0, BOUND_LOWER, false, 1);
             w.nodes = 0;
-            w.search(&pos, raw - 1, raw, PLY, 1, 0);
+            w.search(&pos, raw - 1, raw, PLY, 1, BIT);
             w.nodes
         };
         assert_eq!(nodes(take), 1);
@@ -3507,7 +3507,7 @@ mod count_tests {
             w.sh.tt.clear();
             w.sh.tt.store(pos.table_key(), some, score, raw, 0, bound, false, 1);
             w.nodes = 0;
-            w.search(&pos, beta - 1, beta, PLY, 1, 0);
+            w.search(&pos, beta - 1, beta, PLY, 1, BIT);
             w.nodes
         };
         assert!(nodes(BOUND_UPPER, own - 2) > 1);

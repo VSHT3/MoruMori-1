@@ -796,7 +796,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Threat inputs v2: engine and trainer speed, second round | `speed/thr-apply`, `speed/thr-find`, `speed/thr-trainer`, `speed/threats-all` | adopted |
 | Two sources, one build folder: cargo hands out the old program (2026-12-27) | `--target-dir` | measured |
 | What a look into the hash table costs, and two exact changes found on the way (2026-12-28) | `speed/table-door`, `rules/replies-fast`, `rules/known-fast`, `f_v_known`, `f_v_known_near` | open |
-| Exact speed-ups timed in turns inside whole games: a recapture in one step, a lifted piece kept, corrections asked for early, and the two of `speed/from-blood` (2026-12-28) | `speed/from-blood-layout` | adopted |
+| Exact speed-ups timed in turns inside whole games: a recapture in one step, a lifted piece kept, corrections asked for early, and the two of `speed/from-blood` (2026-12-28) | `speed/delta-bits` | adopted |
 | A trainer that left out its own options without a word (2026-12-27) | `--lr-head`, `--lr-threats`, `--decay-inputs`, `--decay-threats` | measured |
 | Matches on GitHub Actions |  | adopted |
 
@@ -18303,8 +18303,8 @@ node count unchanged unless noted.
   | Form | What it does | Time a node | Off against itself | Line | |
   |---|---|---|---|---|---|
   | A, 07c209f7 | the next move's corrections asked for while this one is searched | +0.18 +/- 0.17% | 0.00 +/- 0.01% | -0.2% | out |
-  | B, 24482e3e | moves of one piece start from the board without it, kept for two pieces a ply (1.1 MB a thread) | **+2.17 +/- 0.19%** | 0.00 +/- 0.01% | -0.3% | out |
-  | C, 0c597a85 | a piece that is taken where it has just landed never lands: one pass over the sums for two moves | **-0.37 +/- 0.03%** | | -0.3% | passes |
+  | B, 5d2fdf19 | moves of one piece start from the board without it, kept for two pieces a ply (1.1 MB a thread) | **+2.17 +/- 0.19%** | 0.00 +/- 0.01% | -0.3% | out |
+  | C, a83c27e5 | a piece that is taken where it has just landed never lands: one pass over the sums for two moves | **-0.37 +/- 0.03%** | | -0.3% | passes |
   | from-blood, 4095ff97 and 00531946 | the table's slot found without a guess for each; a node's facts written where they stay | **-0.91 +/- 0.16%** x86, +0.02 +/- 0.23% ARM | +0.07 +/- 0.21% | below 0 | in |
   | .. and 0521a4c5 | our own layout for a change of the threats, against the row above | +0.09 +/- 0.34% x86, 0.00 +/- 0.26% ARM | | not 0.5% slower | in |
 
@@ -18314,7 +18314,7 @@ node count unchanged unless noted.
 - What we learned: one processor does not decide for the others: A read -0.42 +/- 0.06% on an i9-13900K and +0.34 to +0.41% on a Xeon 6975P-C. B saves
   arithmetic and loses time all the same; our guess, not measured: two passes over the sums when a half is made, and 1.1 MB more that has to lie near.
 - Verdict: from-blood and the layout adopted, in 0.3.4. C is open for 0.3.5: it stands on B in the code, has to be freed from it and timed again. A and B rejected.
-- Code: A, B and C with the timing `bench/three-turns-2` 9bc69eaf, A alone `bench/three-turns` a98d98c0; `speed/from-blood`, `speed/from-blood-layout`, timed by
+- Code: A, B and C with the timing `bench/three-turns-2` 9bc69eaf, A alone `bench/three-turns` a98d98c0; `speed/from-blood` 00531946 and `speed/delta-bits` 0521a4c5, timed by
   `bench/blood-turns` d63fdf7c. Runs 52255154670 (A), 52275026647 (B, C), 52275022822.
 
 ### A trainer that left out its own options without a word (2026-12-27)

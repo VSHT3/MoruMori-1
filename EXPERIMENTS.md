@@ -204,6 +204,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30) | `experiment/relay-search` | rejected |
 | What the line behind a refutation rests on decides the next visit's depth (`f_proof`, 2026-12-30) | `experiment/relay-search` | rejected |
 | Trials by coin inside the search: what a ply more buys, by kind of move (2026-12-30) | `experiment/relay-search`, `f_v_graded`, `f_run_late`, `f_run_lead`, `f_run_skip` | open |
+| Choosing the move without its score (2026-12-31) | `experiment/root-auction` | rejected |
+| Work before a cutoff and stale replies in the table (2026-12-31) |  | measured |
+| Returning a ply without reversing the order of two moves (`f_order_back`, 2026-12-31) | `experiment/depth-order` | open |
 | Moves are left out only while the evaluation holds what it promises (`search/v5b`) | `rules/promise`, `exp/leaf-exam`, `f_promise` | adopted |
 | Care for the opponent's resources (`care_*`, `exp/leaf-exam`) |  | rejected |
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
@@ -1014,6 +1017,9 @@ marked *uncertain*.
 | Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30) | second draft -7.7 [-16.2, +0.8], node clock 10+0.1 (1,349 games, stopped by hand); -5.79 +/- 27.83 at 400,000 nodes (120 games) | rejected |
 | What the line behind a refutation rests on decides the next visit's depth (`f_proof`, 2026-12-30) | moves whose refutation rested on an older result further down, or against one, turned 2.55 [2.09, 3.13] times as often (48 games not used to find it); 0.9749 +/- 0.0100 of the speed in whole games, line 0.98 | rejected by its cost, no games |
 | Trials by coin inside the search: what a ply more buys, by kind of move (2026-12-30) | At 5+0.05 in 4,000 games, counting refutations gave -0.2, -8.4 and -12.2. Steeper reductions where a cut is expected gave +6.6 +/- 5.6. | open: confirm `f_cut_slope` alone |
+| Choosing the move without its score (2026-12-31) | Same choice in 64 comparisons, 40% and 85% more nodes at depths 4 and 5 | rejected |
+| Work before a cutoff and stale replies in the table (2026-12-31) | At 1.6M nodes, 27.24% before a cutoff, 11.63% after reuse. Only 12 of 90,406 deep table cuts faced a newer conflicting reply | measured |
+| Returning a ply without reversing the order of two moves (`f_order_back`, 2026-12-31) | The least change in the reduction can buy a ply in the wrong direction. Ordered within the rounding band, no games yet | open |
 
 ### Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30)
 
@@ -1155,6 +1161,55 @@ marked *uncertain*.
   at a time missed the separate line of -5 after speed, despite taking 38% fewer nodes to depth 18
   on 240 boards. The version that steps by one again near the time limit was not played.
 - Code: `experiment/relay-search`. The measuring build alone: `count/coin-trial`, `COIN=0` for tests.
+
+### Choosing the move without its score (2026-12-31)
+
+- What and why: one move's floor reaching every other move's ceiling settles the choice.
+  At the final depth, ask the leader for the previous score. On a miss let a rival tie
+  the ceiling. Resolve only the overlapping ranges. Never report a bound as an exact score.
+- Fixed trees, every legal move, bundled evaluation at the leaves, same earlier iterations,
+  order and table as the comparison search. No substitution across depths. First 32 v5
+  positions from index 61 in steps of 149. Against principal variation search including
+  the work already spent, at depths 4 and 5 the moves agreed in all 64 cases. Total nodes
+  x1.402 and x1.845. Geometric means by board 1.46 [1.34, 1.58] and 1.78 [1.59, 2.01].
+- Even with the winning move first in both searches and its score given free as a threshold
+  in the second, the ratios were 0.939 and 0.931. On complete trees of 32 boards at depth 3
+  and eight at depth 4, using the cheapest sufficient refutation instead of the strongest
+  saved 4.8% and 3.5% of the leaves needed for a proof, without transpositions.
+- Verdict: rejected. Required 10% fewer nodes at both depths without being given the answer.
+  No games. Code: `experiment/root-auction` (`b9c5f685`).
+
+### Work before a cutoff and stale replies in the table (2026-12-31)
+
+- What and why: which searches of earlier moves could a better order have spared? Take the
+  union of the tries before a cutoff outside the main line, excluding quiescence roots
+  and tests of the hash move. Where an entry was read outside the union, charge back
+  the entire search that wrote it, including earlier results that search read in turn.
+  This does not account for history, corrections or what a different order would search.
+- One thread, Hash 32, 48 of the 96 boards in the check across iterations above. At 400,000
+  and 1,600,000 nodes, 24.12 +/- 0.87% and 27.24 +/- 0.67% before charging back, then
+  10.54 +/- 0.48% and 11.63 +/- 0.43%. Of the latter 11.63 points, 9.40 came at nodes
+  expecting a cut and 9.77 ended with a quiet move. The groups overlap.
+- Also checked: a table cutoff rests on one move. Has another route to its child since
+  produced a lower bound against that move at least as deep, at the same halfmove clock,
+  contradicting both the old and current cutoffs? At depths 10 and up, 3 of 18,014 and
+  12 of 90,406. Also requiring the reversible paths to match left zero and one.
+- Verdict: a measurement. Reopening on a direct contradiction missed the line of one per
+  thousand. The ordering count concerns work, not a saving in games. Code: `count/cut-dependencies`
+  (`f1c85a17`). All 24 bench positions and the 48 original choices at 400,000 nodes reproduced.
+
+### Returning a ply without reversing the order of two moves (`f_order_back`, 2026-12-31)
+
+- What and why: of ten plies, a reduction of 2,932 units leaves seven. A reduction of 2,933
+  also leaves seven but earns one back if the evaluation did not move against the mover.
+  Asking for slightly more search can therefore get less.
+- The whole band 2,561 to 3,584 rounds to the same depth. Move the 652 returns from its
+  high end to its low end. Shorten the band first where the one-ply floor and main-line
+  bonus limit it. No fitted numbers. This preserves the number of returns on a uniform
+  grid, not necessarily their frequency in a game.
+- Checked both ties and a whole band of thresholds, the ends of the tuning range and
+  truncated bands. ARM bench 968,910 off, 962,544 on.
+- Verdict: open, no games. Code: `experiment/depth-order` (`996a2409`).
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 

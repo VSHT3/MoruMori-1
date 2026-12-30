@@ -15,7 +15,7 @@
 //! measured directly against all other moves instead (`singular`).
 
 use crate::attacks::{
-    between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks,
+    bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks,
 };
 use crate::eval;
 use crate::hanging::Hanging;
@@ -885,7 +885,7 @@ pub struct Danger {
 }
 
 impl Danger {
-    #[inline(always)]
+    #[cfg(test)]
     pub fn new(pos: &Position) -> Danger {
         let mut room = MaybeUninit::uninit();
         Danger::find(pos, &mut room);

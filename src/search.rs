@@ -2305,7 +2305,7 @@ impl Worker {
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
             let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move;
-            if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
+            if !pv_node && (e.depth >= depth || borrows) && (pos.halfmove as i32) < tt_counter() && e.settles(alpha, beta) {
                 if borrows {
                     self.borrowed += 1;
                 }
@@ -2371,8 +2371,8 @@ impl Worker {
             hint(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
         }
 
-        // No line is made longer once it is twice as long as the iteration is deep.
-        let deeper_yet = (ply as i32) < self.root_depth * 2;
+        // No line is made longer once it is so many times as long as the iteration is deep.
+        let deeper_yet = (ply as i32) < self.root_depth * longest() / 4;
 
         // The hash move will be tested against the others: a deep enough
         // score says it is good.
@@ -2416,7 +2416,7 @@ impl Worker {
             // evaluation has to be ahead itself: without a lead such a cut was wrong in 8
             // to 12% of our cases at every depth, with one in 0 to 1.5%.
             let lead = here.weigh(own_eval - beta);
-            if depth >= 3
+            if depth >= nmp_depth()
                 && cut_node
                 && !test_hash
                 && !must_move
@@ -2483,7 +2483,7 @@ impl Worker {
 
             // ProbCut: a capture that beats beta by a margin at reduced depth
             // almost always beats beta at full depth. (Common knowledge.)
-            let bar = beta + here.margin(probcut_margin() - probcut_better() * improving as i32).max(20);
+            let bar = beta + here.margin(probcut_margin() - probcut_better() * improving as i32).max(probcut_least());
             if depth >= probcut_depth()
                 && cut_node
                 && beta.abs() < MATE_IN_MAX
@@ -2564,7 +2564,7 @@ impl Worker {
         node -= eff_in_check() * in_check as i32;
         node += eff_worse() * !improving as i32;
         node -= eff_doubt() * (here.doubt - 256) / 256;
-        node += eff_gap() * gap.min(384) / 128;
+        node += eff_gap() * gap.min(eff_gap_most()) / 128;
         // How much the node matters: it is, or was, on a principal variation.
         // That says how deep its moves deserve to be searched, not how many
         // of them: `prune_mark` weighs it apart where moves are left out.
@@ -2711,7 +2711,7 @@ impl Worker {
                     // A capture that cannot come near alpha even if it wins the piece.
                     if hopes
                         && !mv.is_promo()
-                        && here.weigh(alpha - own_eval - SEE_VALUE[victim(pos, mv)]) >= cfut_base() + cfut_mult() * reach / PLY + hist / 8
+                        && here.weigh(alpha - own_eval - SEE_VALUE[victim(pos, mv)]) >= cfut_base() + cfut_mult() * reach / PLY + hist * cfut_hist() / 1024
                     {
                         continue;
                     }
@@ -2760,10 +2760,10 @@ impl Worker {
             let mut score = 0;
 
             // ----- How deep is the first look? -----
-            if depth >= 2 && seen > 1 + root as usize {
+            if depth >= eff_from() && seen > 1 + root as usize {
                 let mut spared = own + node - eff_check() * next.in_check() as i32
                     + eff_raised() * raised
-                    + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
+                    + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, eff_cutoffs_most());
                 // How the evaluation after the move stands to alpha, if it was asked for.
                 let mut stands = -INF;
                 if !in_check && !next.in_check() {
@@ -2785,7 +2785,7 @@ impl Worker {
                     }
                 }
                 // While nothing comes near alpha the next one is looked at more closely.
-                spared -= eff_short() * (here.weigh(alpha - best_score).clamp(0, 256) - short_mean()) / 128;
+                spared -= eff_short() * (here.weigh(alpha - best_score).clamp(0, short_most()) - short_mean()) / 128;
                 // A reply that refutes the move we are about to play is worth
                 // more than any other; the wrong ones stood early in the list.
                 if pv_node && ply == 1 && seen as i32 <= refute_moves() {
@@ -2798,7 +2798,7 @@ impl Worker {
                     spared -= spared * kept / 128;
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY)
-                    + (eff_pv_after() + eff_pv_first() * (seen <= 5) as i32) * pv_node as i32;
+                    + (eff_pv_after() + eff_pv_first() * (seen as i32 <= pv_first()) as i32) * pv_node as i32;
                 let d = plies(look).max(1);
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 if score > alpha && !self.stopped {
@@ -2819,7 +2819,7 @@ impl Worker {
                 // The more the evaluation lies above beta, the less will show it.
                 // (Like idea: Feldmann's chess program Zugzwang, Stockfish, Viridithas.)
                 if cut_node && !pv_node && !testing && !in_check && depth >= lead_depth() {
-                    let less = lead_high() * here.weigh(own_eval - beta).clamp(0, 384) / 128;
+                    let less = lead_high() * here.weigh(own_eval - beta).clamp(0, lead_most()) / 128;
                     d = plies(d * PLY - less).max(d.min(1));
                 }
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);

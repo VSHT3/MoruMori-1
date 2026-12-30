@@ -52,7 +52,8 @@ pub const MAX_ACTIVE: usize = 96;
 
 /// More changes than one move can make: a pawn put or taken pairs with at
 /// most the 15 other pawns; a move is at most three such steps (a pawn
-/// taking a pawn, en passant), after the first two of which 14 are left.
+/// taking a pawn, en passant), after the first two of which 14 are left. So
+/// is a pawn's move with the capture that answers it (`Skeletons::over`).
 pub const MAX_CHANGES: usize = 48;
 
 /// For each square of ranks 2-7, the squares of ranks 2-7 at most one file
@@ -210,6 +211,13 @@ impl Skeletons {
         let pawn = after[us] >> from & 1;
         after[us] = after[us] & !bit(from) | pawn << to & MID;
         Skeletons { before, after }
+    }
+
+    /// The pawns before a move in `prev` and after the next one, `mv` in `then`.
+    #[inline(always)]
+    pub fn over(prev: &Position, then: &Position, mv: Move) -> Skeletons {
+        let pawns = prev.pieces[PAWN] & MID;
+        Skeletons { before: prev.colors.map(|c| pawns & c), after: Skeletons::of(then, mv).after }
     }
 
     /// The changes of the pawn-pair set, one call of `each` for every pair:

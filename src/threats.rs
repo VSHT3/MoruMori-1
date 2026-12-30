@@ -81,8 +81,10 @@ const MASKS: [Masks; 6] = {
 /// piece changes at most 8 of its own threats, 20 on it (4 pawns, 8 knights,
 /// 8 sliders) and 8 seen through its square: 36. A capture in place changes
 /// at most 2 x 8 + 2 x 20 = 56. En passant is three steps (108), castling
-/// four of which two are king steps (8 each), so 108 is the most.
-pub const MAX_DELTAS: usize = 112;
+/// four of which two are king steps (8 each), and a capture with the one that
+/// answers it (`record_recapture`) two steps and one in place (128), so 128 is
+/// the most.
+pub const MAX_DELTAS: usize = 128;
 
 /// At most eight threats per piece and 32 pieces.
 pub const MAX_ACTIVE: usize = 256;
@@ -869,6 +871,35 @@ pub fn record(prev: &Position, mv: Move, out: &mut Deltas) {
     record_by_sets(prev, mv, out)
 }
 
+/// The changes made by two moves together, `first` in `prev` and then one that
+/// takes the piece it moved, from `from` on. What came with that piece on its
+/// new square and goes with it is not among them. Neither move is castling, a
+/// promotion or en passant.
+#[inline]
+pub fn record_recapture(prev: &Position, first: Move, from: usize, out: &mut Deltas) {
+    debug_assert!(matches!(first.flag(), QUIET | DOUBLE_PUSH | CAPTURE));
+    #[cfg(avx512)]
+    unsafe {
+        rays::record_recapture(prev, first, from, out)
+    }
+    #[cfg(not(avx512))]
+    {
+        let to = first.to();
+        let (piece, taker) = (prev.board[first.from()] as usize, prev.board[from] as usize);
+        let list = &mut out.list;
+        let mut b = Board { prev, occ: prev.occ() };
+        let n = b.step(list, 0, piece, first.from(), false);
+        b.occ ^= bit(first.from());
+        let n = b.step(list, n, taker, from, false);
+        b.occ ^= bit(from);
+        out.n = if first.is_capture() {
+            b.replace(list, n, prev.board[to] as usize, taker, to)
+        } else {
+            b.step(list, n, taker, to, true)
+        };
+    }
+}
+
 /// `record` with sets of squares.
 #[cfg_attr(avx512, allow(dead_code))]
 #[inline]
@@ -1146,7 +1177,7 @@ mod rays {
         unsafe {
             let board = _mm512_loadu_si512(prev.board.as_ptr().cast());
             let list = out.list.as_mut_ptr();
-            let (from, to) = (mv.from(), mv.to());
+            let from = mv.from();
             let piece = prev.board[from] as usize;
             if mv.is_castle() || mv.is_en_passant() {
                 return rare(prev, mv, out);
@@ -1154,13 +1185,35 @@ mod rays {
             let placed = if mv.is_promo() { prev.stm * 6 + mv.promo_type() } else { piece };
             let occ = prev.occ();
             let n = View::new(board, occ, from).step(list, 0, piece, false);
-            let there = View::new(board, occ ^ bit(from), to);
-            out.n = if mv.is_capture() {
-                let n = there.around(list, n, prev.board[to] as usize, false);
+            out.n = arrive(prev, mv, board, occ ^ bit(from), placed, list, n);
+        }
+    }
+
+    /// `placed` comes to where `mv` ends, among the pieces of `occ`.
+    #[inline(always)]
+    unsafe fn arrive(prev: &Position, mv: Move, board: __m512i, occ: u64, placed: usize, list: *mut Delta, n: usize) -> usize {
+        unsafe {
+            let there = View::new(board, occ, mv.to());
+            if mv.is_capture() {
+                let n = there.around(list, n, prev.board[mv.to()] as usize, false);
                 there.around(list, n, placed, true)
             } else {
                 there.step(list, n, placed, true)
-            };
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub unsafe fn record_recapture(prev: &Position, first: Move, from: usize, out: &mut Deltas) {
+        unsafe {
+            let board = _mm512_loadu_si512(prev.board.as_ptr().cast());
+            let list = out.list.as_mut_ptr();
+            let (piece, taker) = (prev.board[first.from()] as usize, prev.board[from] as usize);
+            let occ = prev.occ();
+            let n = View::new(board, occ, first.from()).step(list, 0, piece, false);
+            let occ = occ ^ bit(first.from());
+            let n = View::new(board, occ, from).step(list, n, taker, false);
+            out.n = arrive(prev, first, board, occ ^ bit(from), taker, list, n);
         }
     }
 
@@ -1347,6 +1400,47 @@ pub(crate) mod tests {
         assert!(moves > 20_000, "{moves}");
         assert!(most <= MAX_DELTAS);
         eprintln!("{moves} moves, {:.2} changes per move, at most {most}, {:.2} per move cancel within the move", total as f64 / moves as f64, cancelled as f64 / moves as f64);
+    }
+
+    /// A move and the capture that takes its piece again, recorded together,
+    /// lead from the set before both to the set after them.
+    #[test]
+    fn recaptures_match_lists() {
+        init();
+        let (mut seen, mut captures, mut kings, mut most, mut spared) = (0usize, 0usize, 0usize, 0usize, 0usize);
+        for (g, start) in STARTS.iter().enumerate() {
+            for round in 0..40 {
+                play(0x7EC4 + (g * 1000 + round) as u64, start, 150, |before, first, middle, d| {
+                    if !matches!(first.flag(), QUIET | DOUBLE_PUSH | CAPTURE) {
+                        return;
+                    }
+                    for &mv in middle.legal_moves().as_slice() {
+                        if mv.flag() != CAPTURE || mv.to() != first.to() {
+                            continue;
+                        }
+                        let mut both = Deltas::new();
+                        record_recapture(before, first, mv.from(), &mut both);
+                        let mut set = raw(before);
+                        for x in both.as_slice() {
+                            let new = if x.add() { set.insert(x.key()) } else { set.remove(&x.key()) };
+                            assert!(new, "{} {} in {}", first.to_uci(), mv.to_uci(), before.fen());
+                        }
+                        let mut after = *middle;
+                        after.make(mv);
+                        assert_eq!(set, raw(&after), "{} {} in {}", first.to_uci(), mv.to_uci(), before.fen());
+                        let mut second = Deltas::new();
+                        record(middle, mv, &mut second);
+                        seen += 1;
+                        captures += first.is_capture() as usize;
+                        kings += (type_of(middle.piece_on(mv.from())) == KING) as usize;
+                        most = most.max(both.n);
+                        spared += d.n + second.n - both.n;
+                    }
+                });
+            }
+        }
+        eprintln!("{seen} recaptures, {captures} of a capture, {kings} by a king, at most {most} changes, {:.2} spared each", spared as f64 / seen as f64);
+        assert!(seen > 5_000 && captures > 1_000 && kings > 500 && most <= MAX_DELTAS, "{seen} {captures} {kings} {most}");
     }
 
     /// Worked out eight at a time, the rows of a move's changes are those that

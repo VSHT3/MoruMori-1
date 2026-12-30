@@ -111,10 +111,6 @@ params! {
     spread_rate = 64, 8, 256, 8.0;
     spread_clip = 400, 100, 900, 30.0;
     spread_near = 60, 0, 250, 8.0;
-    // Where the best move so far falls short of the value, the doubt grows by
-    // this share (1/128) of what the shortfall has beyond so many centipawns.
-    lapse_share = 100, 0, 512, 10.0;
-    lapse_from = 4, 0, 200, 5.0;
 
     // ----- The odds of a move -----
     // Weight (1/128) of each memory of quiet moves: from-to with the squares
@@ -124,9 +120,9 @@ params! {
     say_one = 146, 16, 256, 9.0;
     say_two = 140, 16, 256, 9.0;
     // Points of memory that make one bit, for quiets and for captures.
-    odds_quiet = 8000, 2000, 24000, 500.0;
-    odds_noisy = 5000, 1500, 24000, 400.0;
-    // Points for a direct check, for taking a piece out of reach of a cheaper
+    odds_quiet = 10400, 3000, 30000, 600.0;
+    odds_noisy = 11400, 3000, 40000, 900.0;
+    // For the order of the quiets only (they say nothing about the odds): points for a direct check, for taking a piece out of reach of a cheaper
     // attacker (less for moving into one; value of the piece * w / 32), and
     // for attacking a dearer piece from a square no cheaper one attacks.
     odds_check = 12000, 0, 30000, 900.0;
@@ -137,7 +133,7 @@ params! {
     order_victim = 252, 100, 600, 22.0;
     order_good = 22, 0, 60, 2.5;
     // Captures: bits of the odds for each pawn (100) of the victim.
-    odds_victim = 60, 0, 800, 40.0;
+    odds_victim = 200, 0, 800, 30.0;
 
     // ----- What moves teach (the delta rule) -----
     // Share (1/1024) of the surprise that a result moves each memory by: so much
@@ -161,51 +157,64 @@ params! {
     hist_keep = 86, 40, 100, 3.0;
 
     // ----- The law: bits against a late move -----
+    // (The starts are a logistic fit to 3.9 million late moves of our own searches,
+    // each looked at to the full depth whatever the rules said.)
+    // Bits against any quiet move and any capture, and for each doubling of the
+    // number in the list.
+    law_quiet = 2700, 0, 8000, 160.0;
+    law_noisy = 1850, -2000, 8000, 160.0;
+    late_quiet = 360, 0, 1500, 35.0;
+    late_noisy = 500, 0, 1800, 45.0;
+    // When all moves at this ply were refuted lately, against none; how fast
+    // that is forgotten (1/1024 for every move).
+    law_refuted = 1520, 0, 6000, 130.0;
+    refuted_rate = 128, 16, 512, 12.0;
+    // Beside a hash move that takes; for each doubt by which the hash move beat all
+    // others alone, up to a limit; and for each bit by which the node above expected
+    // this one to fail low.
+    law_taking = 1150, -500, 4000, 100.0;
+    law_alone = 700, -500, 3000, 80.0;
+    alone_most = 7168, 1024, 16000, 400.0;
+    law_prior = 270, -256, 1024, 25.0;
+    // Off for a check. On for a quiet that loses something in the exchange, and more if
+    // that is so many centipawns; on for a capture that loses.
+    law_gives = 1480, 0, 5000, 130.0;
+    law_loses = 1370, 0, 5000, 130.0;
+    law_loses_more = 3200, 0, 9000, 220.0;
+    loses_more = 100, 20, 400, 9.0;
+    law_loses_noisy = 2700, 0, 8000, 200.0;
+    // The word of the evaluation: for each doubt that it lies below alpha, less by
+    // half at a look so deep. After the move that of the child speaks, before it this
+    // share (1/128) of that of the node; of either this share for captures. It is heard
+    // up to so many doubts, before the move above alpha up to fewer.
+    law_word = 2830, 0, 9000, 170.0;
+    word_half = 4096, 512, 32000, 400.0;
+    word_before = 91, 0, 256, 6.0;
+    word_noisy = 40, 0, 256, 5.0;
+    word_most = 8192, 1024, 20000, 450.0;
+    word_above = 4096, 0, 12000, 300.0;
+    // What the hash table says of the position after the move: good for us, or bad,
+    // both by the trust in its depth.
+    law_good = 5000, 0, 12000, 300.0;
+    law_bad = 1500, 0, 7000, 150.0;
+
+    // ----- What a mistake costs, in bits -----
+    // Bits that a late move has free. On for each bit that this node was expected to
+    // fail high, up to a limit; off for the principal variation and a node once on it.
+    price_free = 2500, -2000, 9000, 170.0;
+    price_expect = 512, 0, 1536, 30.0;
+    price_pv = 4096, 0, 9000, 220.0;
+    price_mark = 1900, 0, 6000, 150.0;
+    expect_most = 5120, 1024, 12000, 300.0;
+    expect_least = 2560, 0, 12000, 300.0;
     // Plies spared for a bit: this much, and this much more for every doubling
     // of the depth.
     rate_base = 360, 0, 1200, 24.0;
     rate_log = 105, 0, 400, 9.0;
-    // Bits against any quiet move and any capture, and for each doubling of the
-    // number in the list.
-    law_quiet = 2650, 0, 8000, 160.0;
-    law_noisy = 1500, -2000, 8000, 160.0;
-    late_quiet = 900, 200, 2400, 45.0;
-    late_noisy = 700, 100, 2400, 45.0;
-    // For each bit that this node was expected to fail high, up to a limit, and
-    // for each that it was expected to fail low.
-    law_expect = 512, 0, 1536, 30.0;
-    law_unexpect = 512, -512, 1536, 40.0;
-    expect_most = 5120, 1024, 12000, 300.0;
-    expect_least = 2560, 0, 12000, 300.0;
-    // Off for the principal variation, for a node once on it, and in check.
-    law_pv = 4096, 0, 9000, 220.0;
-    law_mark = 1900, 0, 6000, 150.0;
-    law_check = 660, -2000, 4000, 140.0;
-    // For each doubt that the evaluation fell over two plies, up to a limit.
-    law_trend = 460, 0, 2000, 45.0;
-    trend_most = 2048, 512, 6000, 120.0;
-    // For each doubt that the value lies below alpha, up to a limit.
-    law_behind = 80, -400, 800, 40.0;
-    behind_most = 4096, 512, 10000, 250.0;
-    // Off for a doubt larger than usual (centipawns), per 64 of them.
-    law_doubt = 1024, -1000, 4000, 130.0;
-    doubt_usual = 50, 10, 150;
-    // A quiet beside a hash move that takes; and for each doubt by which that
-    // move beat all others alone, up to a limit.
-    law_taking = 1300, -500, 4000, 140.0;
-    law_alone = 150, -500, 1500, 60.0;
-    alone_most = 7168, 1024, 16000, 400.0;
-    // When all moves at this ply were refuted lately, against none; how fast
-    // that is forgotten (1/1024 for every move).
-    law_refuted = 3000, 0, 8000, 200.0;
-    refuted_rate = 128, 16, 512, 12.0;
-    // For each doubt that the evaluation after the move lies below alpha, up to
-    // a limit; and what the hash table says of the position after it: good for
-    // us, or bad, both by the trust in its depth.
-    law_after = 420, 0, 1600, 40.0;
-    after_most = 7168, 1024, 16000, 400.0;
-    word_good = 2200, 0, 7000, 160.0;
-    word_bad = 1500, 0, 7000, 150.0;
+    // Bits needed to leave a move out: at no depth, and more for each ply that it
+    // would get.
+    need_none = 7700, 2000, 20000, 250.0;
+    need_ply = 200, -500, 3000, 50.0;
     // The most depth that good odds give a late move beyond the plain one, and
     // the least that its first look has.
     law_over = 300, 0, 1024, 60.0;
@@ -221,27 +230,6 @@ params! {
     // alpha: a coin that leans a little.
     expect_again = 1024, -4096, 5120, 250.0;
 
-    // ----- Leaving moves out -----
-    // Bits needed against a quiet move: at no depth, and more for each ply that
-    // it would get.
-    need_quiet = 2900, 500, 9000, 150.0;
-    need_ply = 1150, 200, 4000, 70.0;
-    // Bits for each doubt that the value lies below alpha, and for each that the
-    // evaluation fell over two plies.
-    out_gap = 900, 100, 3000, 60.0;
-    out_trend = 256, 0, 1500, 35.0;
-    out_late = 1000, 200, 2400, 50.0;
-    // A value above alpha speaks for the moves by so many doubts at most.
-    out_above = 1024, 0, 6000, 100.0;
-    // Doubts needed between alpha and the value with the victim added.
-    need_noisy = 4900, 500, 16000, 300.0;
-    need_noisy_ply = 3900, 500, 12000, 250.0;
-    // Exchanges: a quiet may lose w * reach^2 centipawns, more if something
-    // cheaper attacks it where it stands, a capture w * depth.
-    see_quiet = 18, 3, 60, 2.2;
-    see_hung = 216, 0, 800, 25.0;
-    see_noisy = 86, 15, 220, 8.0;
-
     // ----- Leaving nodes -----
     // Doubts by which the value must lie above beta: at no depth, for each ply,
     // for the square of the depth, and less for a rising evaluation.
@@ -249,6 +237,7 @@ params! {
     clear_ply = 700, 100, 3000, 60.0;
     clear_curve = 40, 0, 300, 9.0;
     clear_trend = 350, 0, 2000, 45.0;
+    trend_most = 2048, 512, 6000, 120.0;
     // Never less than this for each ply.
     clear_least = 80, 0, 600, 30.0;
     // Null move: depth taken off, for each ply of it, for the first doubt of

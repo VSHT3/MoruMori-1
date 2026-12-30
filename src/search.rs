@@ -99,6 +99,8 @@ static DOUBLINGS: [AtomicI16; 256] = [const { AtomicI16::new(0) }; 256];
 /// Depth spared for one bit against a move, by the depth of the node in eighths
 /// of a ply.
 static RATE: [AtomicI16; 512] = [const { AtomicI16::new(0) }; 512];
+/// Bits for a doubt that the evaluation lies below alpha, by the depth in eighths of a ply.
+static WORD: [AtomicI16; 512] = [const { AtomicI16::new(0) }; 512];
 /// Share (1/128) of the way to a hash score that its depth is worth.
 static TRUST: [AtomicI16; 128] = [const { AtomicI16::new(0) }; 128];
 
@@ -118,6 +120,10 @@ pub fn init_tables() {
         let doublings = in_bits((n as f64 + 0.5) / 8.0, f64::ln) as i32;
         e.store((rate_base() + rate_log() * doublings / BIT).max(0) as i16, Relaxed);
     }
+    for (n, e) in WORD.iter().enumerate() {
+        let depth = n as i32 * PLY / 8 + PLY / 16;
+        e.store((law_word() * word_half() / (word_half() + depth)) as i16, Relaxed);
+    }
     for (depth, e) in TRUST.iter().enumerate() {
         let looked = 16 * (depth as i32 + 1);
         e.store((128 * looked / (looked + trust_half())) as i16, Relaxed);
@@ -132,6 +138,11 @@ fn doublings(number: usize) -> i32 {
 #[inline(always)]
 fn rate(depth: i32) -> i32 {
     RATE[(depth as usize >> 7).min(511)].load(Relaxed) as i32
+}
+
+#[inline(always)]
+fn word(depth: i32) -> i32 {
+    WORD[(depth as usize >> 7).min(511)].load(Relaxed) as i32
 }
 
 #[inline(always)]
@@ -2462,19 +2473,27 @@ impl Worker {
         }
 
         // ----- What speaks against every move here -----
-        // Bits by which a late move is less likely to beat alpha than elsewhere.
-        let behind = |alpha: i32| if in_check || alpha.abs() >= MATE_IN_MAX { 0 } else { ruler.doubts(alpha - value) };
-        let doubts = (law_behind() * behind(alpha).clamp(-behind_most(), behind_most()) - law_trend() * trend
-            + law_refuted() * self.stack[s].refuted
-            + law_alone() * alone)
-            / BIT
-            - law_check() * in_check as i32
-            - law_doubt() * (doubt - doubt_usual()) / 64;
+        // Bits by which a late move is likelier to stay below alpha than elsewhere.
+        let against_all = (law_alone() * alone - law_prior() * expect) / BIT + law_taking() * tt_noisy as i32;
+        // The word of the evaluation, in bits for a doubt: the less the deeper the look.
+        let word = word(depth);
+        let hopeless = |alpha: i32| {
+            if in_check || alpha.abs() >= MATE_IN_MAX { 0 } else { ruler.doubts(alpha - value).clamp(-word_above(), word_most()) }
+        };
         // And bits that say how little a mistake would cost.
-        let price = expect.max(0) * law_expect() / BIT + expect.min(0) * law_unexpect() / BIT
-            - law_pv() * pv_node as i32
-            - law_mark() * former_pv as i32;
+        let price = expect.max(0) * price_expect() / BIT
+            - price_free()
+            - price_pv() * pv_node as i32
+            - price_mark() * former_pv as i32;
         let rate = rate(depth);
+        // Depth spared for so many bits.
+        let spared = |bits: i32| (bits + price) * rate >> 10;
+        // Left out, if so much speaks against a move. What a mistake costs grows with the
+        // depth that the move would get.
+        let left_out = |bits: i32| {
+            let reach = (depth - PLY - spared(bits).max(0)).max(0);
+            bits > need_none() + reach / 16 * need_ply() / (PLY / 16)
+        };
 
         let mut picker = Picker::new(tt_move, false);
         let mut best_score = -INF;
@@ -2487,16 +2506,6 @@ impl Worker {
         let mut noisies = [const { MaybeUninit::<(Move, i32)>::uninit() }; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let alpha_before = alpha;
-        // Leaving out rests on the word of the evaluation. When the moves that were
-        // searched fall short of it, the word has lapsed: this share (1/256) of all that
-        // speaks against the others is left. (Counted: two plies of search err more than
-        // one, 208 for 158, for want of this.)
-        let mut hold = 256;
-        let promised = if in_check {
-            if previous.static_eval == NO_SCORE { -INF } else { -previous.static_eval }
-        } else {
-            value
-        };
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
         // What was borrowed before the moves, and before the last of them.
         let owed_before = self.borrowed;
@@ -2511,37 +2520,21 @@ impl Worker {
             let quiet = !mv.is_noisy();
             let pt = type_of(pos.piece_on(mv.from()));
 
-            // ----- The odds of the move -----
-            let (odds, own_law, late);
-            if quiet {
-                // Captures searched before do not use up the count of the quiets: they say
-                // nothing about how good the quiets are. (Like idea: RubiChess, Caissa,
-                // Koivisto.)
-                late = doublings(seen - n_noisies.min(seen - 1));
-                odds = picker.points * BIT / odds_quiet();
-                own_law = law_quiet() + late_quiet() * late / BIT + law_taking() * tt_noisy as i32;
-            } else {
-                late = doublings(seen);
-                let history = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
-                odds = history * BIT / odds_noisy() + SEE_VALUE[victim(pos, mv)] * odds_victim() / 100;
-                own_law = law_noisy() + late_noisy() * late / BIT;
-            }
-            // Bits by which it is likelier to stay at or below alpha than to beat it, and
-            // with the price of a mistake here on top.
-            let mut unlikely = (own_law - odds + doubts) * hold / 256;
-            let against = unlikely + price;
-
-            // ----- Is it worth a search at all? -----
-            if prunable && best_score > -MATE_IN_MAX {
-                // The depth it would get. What a mistake costs grows with it: a good move
-                // found takes 1.57 times as many nodes for every ply.
-                let reach = (depth - PLY - (against * rate >> 10).max(0)).max(0);
-                let short = behind(alpha);
+            let mut unlikely = 0;
+            let mut said = 0;
+            if seen > 1 {
+                // ----- The odds of the move -----
+                let may_go = prunable && best_score > -MATE_IN_MAX;
+                let facts = against_all + law_refuted() * self.stack[s].refuted / BIT;
+                let says = word * hopeless(alpha) / BIT * word_before() / 128;
                 if quiet {
-                    let short = short.max(-out_above());
-                    let against = (out_late() * late + out_gap() * short - out_trend() * trend) / BIT - odds;
-                    if against * hold / 256 > need_quiet() + reach / 16 * need_ply() / (PLY / 16) {
-                        // Those still to come have worse odds and higher numbers.
+                    // Captures searched before do not use up the count of the quiets: they say
+                    // nothing about how good the quiets are. (Like idea: RubiChess, Caissa,
+                    // Koivisto.)
+                    let late = doublings(seen - n_noisies.min(seen - 1));
+                    let known = law_quiet() + late_quiet() * late / BIT + facts + says;
+                    if may_go && left_out(known - picker.points * BIT / odds_quiet()) {
+                        // Those still to come have fewer points and higher numbers.
                         picker.skip_quiets = true;
                         continue;
                     }
@@ -2549,25 +2542,33 @@ impl Worker {
                     if !picker.asked {
                         self.sh.tt.prefetch(pos.table_key_after(mv));
                     }
-                    // A piece that something cheaper attacks is half lost where it
-                    // stands: about what it would lose by staying may go with it.
-                    let hung = at.danger.threatened >> mv.from() & 1 != 0;
-                    let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024 + see_hung() * hung as i32;
-                    if !pos.see_ge(mv, -loss) {
-                        continue;
+                    let to = pos.piece_on(mv.from()) * 64 + mv.to();
+                    let memory = self.foretold(self.quiet_slots(pos.stm, to, mv, at.danger.by_any, at.pawns, at.rows));
+                    unlikely = known - memory * BIT / odds_quiet();
+                    if !pos.see_ge(mv, 0) {
+                        unlikely += law_loses();
+                        if !pos.see_ge(mv, -loses_more()) {
+                            unlikely += law_loses_more();
+                        }
                     }
+                    said = says;
                 } else {
-                    let gain = ruler.doubts(SEE_VALUE[victim(pos, mv)]);
-                    if !in_check
-                        && !mv.is_promo()
-                        && short - gain - odds > need_noisy() + reach / 16 * need_noisy_ply() / (PLY / 16)
-                        && !at.danger.gives_check(pt, mv.to())
-                    {
-                        continue;
+                    let late = doublings(seen);
+                    let history = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                    said = says * word_noisy() / 128;
+                    unlikely = law_noisy() + late_noisy() * late / BIT + facts + said
+                        - history * BIT / odds_noisy()
+                        - SEE_VALUE[victim(pos, mv)] * odds_victim() / 100;
+                    if !pos.see_ge(mv, 0) {
+                        unlikely += law_loses_noisy();
                     }
-                    if !pos.see_ge(mv, -see_noisy() * (depth / 16) / (PLY / 16)) {
-                        continue;
-                    }
+                }
+                // ----- Is it worth a search at all? -----
+                if may_go && left_out(unlikely - law_gives()) {
+                    continue;
+                }
+                if left_out(unlikely) && may_go && !at.danger.gives_check(pt, mv.to()) {
+                    continue;
                 }
             }
 
@@ -2604,21 +2605,25 @@ impl Worker {
                 }
             } else {
                 let mut look = new_depth;
+                if next.in_check() {
+                    unlikely -= law_gives();
+                }
                 if new_depth > look_least() {
                     if !in_check && !next.in_check() && alpha.abs() < MATE_IN_MAX {
-                        // The child's own belief speaks about the move. It needs its
-                        // evaluation anyway, so that is only asked for early.
+                        // Now the child's own evaluation speaks about the move, in the place of
+                        // this node's. The child needs it anyway, so it is only asked for early.
                         let (after, child) = self.evaluate_after(&next, ply);
-                        unlikely += law_after() * ruler.doubts(alpha - after).clamp(-after_most(), after_most()) / BIT;
+                        let says = word * ruler.doubts(alpha - after).clamp(-word_most(), word_most()) / BIT;
+                        unlikely += if quiet { says } else { says * word_noisy() / 128 } - said;
                         if let Some(e) = child {
                             if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
-                                unlikely -= word_good() * trust(e.depth) / 128;
+                                unlikely -= law_good() * trust(e.depth) / 128;
                             } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
-                                unlikely += word_bad() * trust(e.depth) / 128;
+                                unlikely += law_bad() * trust(e.depth) / 128;
                             }
                         }
                     }
-                    look = (new_depth - ((unlikely + price) * rate >> 10)).clamp(look_least(), new_depth + law_over());
+                    look = (new_depth - spared(unlikely)).clamp(look_least(), new_depth + law_over());
                 }
                 score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, hands_on(unlikely));
                 if score > alpha && look < new_depth && !self.stopped {
@@ -2645,10 +2650,6 @@ impl Worker {
 
             if score > best_score {
                 best_score = score;
-                if best_score > -MATE_IN_MAX {
-                    let short = (promised - best_score - lapse_from()).max(0);
-                    hold = 256 * doubt / (doubt + short * lapse_share() / 128);
-                }
                 if score > alpha {
                     best_move = mv;
                     alpha = score;

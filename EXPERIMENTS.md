@@ -231,6 +231,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The margin for leaving out quiet moves, bent (`f_fut_bend`), 2026-12-28 |  | rejected |
 | Our constants and seventeen new rules, asked in long games (`bench/tilts`, 2026-12-28) | `rules/known`, `rules/known-pass`, `rules/deep-search`, `f_v_known_near`, `f_dr_new` | rejected |
 | Ten more rules in long games, each less its price: none goes in (`bench/twelve`, 2026-12-28) | `rules/deep-look`, `rules/six-faults`, `speed/e-guess-on`, `f_six`, `f_z_idle` | rejected |
+| Coarse questions: behind a raise on the main line a later move must win by more than 4 cp (`f_coarse`, `exp/coarse-on`, 2026-12-28) |  | rejected |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | `rules/all`, `f_x_qs_hash` | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) |  | measured |
@@ -991,6 +992,7 @@ marked *uncertain*.
 | 0.3.3's search on a ladder of nodes: against 0.3.2's with the same network, at 25,000 and at 1,600,000 nodes a move (`bench/ladder-033`) | **+18.4 +/- 9.0** and **+17.6 +/- 6.7** (2,000 games each); slope -0.15 +/- 1.86 Elo a doubling | measured: its gain does not grow with the nodes |
 | Our constants and seventeen new rules, asked in long games (`bench/tilts`, 2026-12-28): 19 groups of constants to less and to more effort, 17 rules on and off, 102,452 games at 25,000 to 1,600,000 nodes a move | the best values of all groups together promise +1.6 Elo in long games; no rule is better, `f_dr_broken` **-9.5 +/- 1.6**, `f_y6_known_pass` -3.7, `f_dr_surprise` -3.1 are worse | none adopted: no constant moves, no rule goes in |
 | Ten more rules in long games, each less its price: none goes in (`bench/twelve`, 2026-12-28) | 17,577 pairs at 400,000 and 1,600,000 nodes a move, +/- 1.7 for each rule: the best is `f_six`, +1.2 after its price, under the line of +1.5; both deletions read below 0; `f_e_guess` **-3.8 +/- 2.0** | none adopted; the repair `f_y6_draw_floor` stays by its own line |
+| Coarse questions: behind a raise on the main line a later move must win by more than 4 cp (`f_coarse`, `exp/coarse-on`, 2026-12-28) | saves 30.6% [29.1, 32.4] of the nodes behind a raise for 0.04 [-0.02, 0.10] cp a case, and reads **-6.4 +/- 3.4**, real clock 10+0.1 (8,000 games, H0) | rejected |
 | What quiets left out are worth, and where a lone hash move deserves its plies (`f_unseen_*`, `f_alone_*`, `f_deaf`, 2026-12-28) | 100,000 nodes a move, 8,000 games each: an answer drawn towards the evaluation 0.0 +/- 3.8; plies by the distance from the leaves, not by the gap, -2.5 +/- 3.9; histories without a say in leaving moves out **-16.6 +/- 3.9** | both rules rejected; the histories earn their place |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | wrong verdicts on 73 squeezes of our own 298 of 1,314, with today's check 640; +0.6 [-7.0, +8.2] against it at 15,000 nodes a move (300 pairs) | open: waits for its match at 60+0.6, bounds -10 to 0 |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
@@ -2135,6 +2137,23 @@ so that it moves no group's ground.
 - Verdict: none adopted, no package played. The repair stays in 0.3.4 (its range ends at +0.2). None is played again as it stands.
 - Code: `bench/twelve` 94cb30ed holds all ten; `f_dl_*` also on `rules/deep-look`, `f_y6_*` on `rules/six-faults`, the
   deletions on `riders/thrift`, `f_e_guess` on `speed/e-guess-on`.
+
+### Coarse questions: behind a raise on the main line a later move must win by more than 4 cp (`f_coarse`, `exp/coarse-on`, 2026-12-28)
+
+- What and why: once a node of the main line has a best move, every later move is searched to show that it is not better by
+  even a single point. Below the root we asked for more than 4 centipawns instead, so that small differences are not worked out.
+- Counted before, at 400,000 nodes a move on 198 stretches of our own games: 8 to 15 plies from the leaves it saves **30.6%** [29.1, 32.4]
+  of the nodes behind the first raise (221,701 cases, line 15%). Another move comes out in 4.9% of the cases, and that costs
+  0.040 cp a case [-0.019, +0.101] (3,650 pairs judged from empty tables). At equal nodes the search gets 0.47 plies [0.39, 0.55]
+  deeper than a sham, changes the root move as often as the sham, and finds 39 and 40 of 40 mates. By every line it was alive.
+- Match: a82655c8 (bench 1066973) against 4b330414 (1270577), one thread, real clock 10+0.1, Hash 256, book v5, 8,000 games, run
+  52261757682: 1548-1695-4757, Ptnml [3, 846, 2450, 697, 4], **-6.4 +/- 3.4**, LLR -12.85, speed in the games 0.9992 +/- 0.0009.
+  Line, set before: +6.5 for a match at 60+0.6, under +3 dead.
+- What we learned: half a ply more and "no loss" at each node were together a loss of 6 Elo. The count followed one node at a time;
+  many small losses along one line, and nodes outside 8 to 15 plies, where the switch acts too, were not in it. `f_far_raise`, less
+  depth behind a raise, had counted well too and read -1.0 +/- 1.6: nodes saved behind a raise have brought no Elo twice now.
+- Verdict: rejected.
+- Code: `exp/coarse-on` a82655c8 (the switch on, one commit over `exp/coarse`), on `next/0.3.4-exact` 4b330414.
 
 ### Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`)
 

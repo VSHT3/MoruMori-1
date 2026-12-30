@@ -31,6 +31,8 @@
 //! Ideas that Stockfish has too: both views in one pass (`step`), the refresh
 //! by comparing whole boards (`changed`), and a change of bucket without a
 //! rebuild (`rebucket`; Coda as well).
+//! Taking a move and the capture of the piece it moved as one step is an idea
+//! Stockfish introduced in 2025 and has since removed; the code here is our own.
 
 use super::*;
 #[cfg(pawn_pairs)]

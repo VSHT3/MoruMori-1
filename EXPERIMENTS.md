@@ -9248,7 +9248,7 @@ Recipe, loss, schedule.
 | Labels rich in results, played again at the long clock (2026-12-27) | full shape: -7.7 +/- 5.1 at 10+0.1, **-2.4 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 199, 618, 181, 2]); small form, four seeds, +4.4 +/- 4.9 at 5+0.05 and +0.5 +/- 6.7 at 60+0.6 (2,000 games, Ptnml [2, 187, 618, 192, 1]) | rejected |
 | A last stage on results alone (`pp1024g8i`, 2026-12-27) | **-21.4 +/- 6.6**, node clock 10+0.1 (2,000 games, Ptnml [5, 240, 629, 125, 1]); results of unseen games read better, starts nobody chose -120 +/- 8 units | rejected |
 | A finished network goes on for a few minutes with the engine's rounding in the loop ("polish"), 2026-12-27 | 22 men and more -0.96 +/- 0.14% error; the build over all boards: games -0.34 +/- 0.11%, quiet nodes of the search +0.24 +/- 0.20%, starts nobody chose +0.04 +/- 0.05%; no result from games | not adopted: closed by the rule for last steps; a match was stopped unread |
-| The polish of the network for full boards in three forms: what one kind of board wins, the other pays (2026-12-27) | nodes of our own search among the rows: games +0.76 +/- 0.16% error, worse, quiet nodes -0.60 +/- 0.35%; boards of games in their place: -1.23 +/- 0.18% and +0.53 +/- 0.31%; no result from games | rejected offline |
+| The polish of the network for full boards in three forms: what one kind of board wins, the other pays (2026-12-27) | nodes of our own search among the rows: games +0.76 +/- 0.16% error, worse, quiet nodes -0.60 +/- 0.35%; boards of games in their place: -1.23 +/- 0.18% and +0.53 +/- 0.31%; the first form on boards neither network had played: games -0.42 +/- 0.05%, nodes +0.89 +/- 0.27%, starts +0.96 +/- 0.36%; no result from games | rejected offline, closed |
 | Castling rights known from the first step: `pp1024g8i` (2026-12-27) | over 0.3.3's three networks +4.8 +/- 6.8, node clock 10+0.1 (2,192 games, Ptnml [4, 208, 640, 242, 2]); at 60+0.6 **+1.2 +/- 6.4** (2,000 games, Ptnml [0, 175, 643, 182, 0]); -2.90% error where the last stage alone gave -2.81% | rejected: level |
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) | half of the noise's cost is the same in every seed; moves and results together forecast 60 played pairs within 8.6 Elo (always 0: 19.5) and four sealed matches within 3 | a measurement; `exp/student-lab` |
 | A ruler from the order of quiet moves (2026-12-25) | how high a net's static answers rank the quiet move of our own deep search: 17.8 Elo off on 22 pairs held out by family (no change 14.7), 8.2 off on ten recipe pairs forecast with a frozen slope (no change 17.6); a net taught the order itself: +3.5 +/- 7.3 at 5+0.05 (1,908 games), +18 promised | a measurement: on probation as a sieve for recipes, no judge of targets, not to be trained on; `exp/move-ruler` |
@@ -11803,6 +11803,15 @@ Recipe, loss, schedule.
 - Learned: **a last step moves a finished network along a line between two kinds of board, not beyond it.** Nodes pull it away from boards of games, games away
   from nodes. So a gain on games after a few minutes is by itself no sign that the network knows more. Rows of nodes belong into a whole training, if anywhere.
 - Limits: one seed; the nodes are judged by our own search; which of the two kinds decides games is not said here.
+- **Read once more on 28 December on boards neither network had played:** the games above came from 0.3.3's own network, which favours it ("An exam played by one of the
+  networks it compares..."). On games, trees and starts of the network before it, 22 men and more, the shift taken out:
+
+  | Rows of the polish | Games, look-ahead score | Nodes of the search | Starts nobody chose |
+  |---|---|---|---|
+  | games of the training files | -0.42 +/- 0.05% | **+0.89 +/- 0.27%** | **+0.96 +/- 0.36%** |
+  | half of them nodes of our search | **+0.82 +/- 0.08%** | -0.70 +/- 0.42% | -0.43 +/- 0.51% |
+
+  The same picture, sharper: each form pays on the other kind of board. (Some of these starts had been read for the first form before.) Closed for good.
 - Verdict: rejected offline, all three forms, by the rule for last steps; none by games.
 - Code: none in the repository.
 
@@ -17552,7 +17561,8 @@ node count unchanged unless noted.
   | 768 / 192 | +5.77 +/- 0.37 | +5.82 +/- 0.43 | +5.63 +/- 1.84 | +7 | -9.2 +/- 3.6 |
 
 - 768 read later the same day: the network for full boards cut to 768 and trained 2,400 steps on, against the uncut one after the same steps,
-  error +1.29 +/- 0.29% (results +1.32 +/- 0.43%) on boards no network has read; the line was +1.0%. The steps were too coarse (2e-4: the
+  error +1.29 +/- 0.29% (results of the games +1.32 +/- 0.43, in 1e-4 a board) on 700,000 boards, 0.16% of them in a training row; the line was
+  +1.0%. The steps were too coarse (2e-4: the
   uncut network lost 2.1% by them), so a next test of this kind takes a lower rate and first asks that the uncut one keeps its error.
   Those boards were games that 0.3.3's own network had played and scored, and that favours the uncut network, which stays nearer to it. By
   scores of the network before it, 360,000 of the same boards: +1.37 +/- 0.36%. Its choice of the boards remains, so the number may still be

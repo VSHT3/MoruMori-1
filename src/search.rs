@@ -2526,7 +2526,10 @@ impl Worker {
                 odds = history * BIT / odds_noisy() + SEE_VALUE[victim(pos, mv)] * odds_victim() / 100;
                 own_law = law_noisy() + late_noisy() * late / BIT;
             }
-            let against = (own_law - odds + doubts) * hold / 256 + price;
+            // Bits by which it is likelier to stay at or below alpha than to beat it, and
+            // with the price of a mistake here on top.
+            let mut unlikely = (own_law - odds + doubts) * hold / 256;
+            let against = unlikely + price;
 
             // ----- Is it worth a search at all? -----
             if prunable && best_score > -MATE_IN_MAX {
@@ -2600,25 +2603,24 @@ impl Worker {
                     score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, hands_on(-expect));
                 }
             } else {
-                let mut against = against;
                 let mut look = new_depth;
                 if new_depth > look_least() {
                     if !in_check && !next.in_check() && alpha.abs() < MATE_IN_MAX {
                         // The child's own belief speaks about the move. It needs its
                         // evaluation anyway, so that is only asked for early.
                         let (after, child) = self.evaluate_after(&next, ply);
-                        against += law_after() * ruler.doubts(alpha - after).clamp(-after_most(), after_most()) / BIT;
+                        unlikely += law_after() * ruler.doubts(alpha - after).clamp(-after_most(), after_most()) / BIT;
                         if let Some(e) = child {
                             if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
-                                against -= word_good() * trust(e.depth) / 128;
+                                unlikely -= word_good() * trust(e.depth) / 128;
                             } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
-                                against += word_bad() * trust(e.depth) / 128;
+                                unlikely += word_bad() * trust(e.depth) / 128;
                             }
                         }
                     }
-                    look = (new_depth - (against * rate >> 10)).clamp(look_least(), new_depth + law_over());
+                    look = (new_depth - ((unlikely + price) * rate >> 10)).clamp(look_least(), new_depth + law_over());
                 }
-                score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, hands_on(against));
+                score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, hands_on(unlikely));
                 if score > alpha && look < new_depth && !self.stopped {
                     score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, expect_again());
                 }

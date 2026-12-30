@@ -213,8 +213,12 @@ params! {
     rate_log = 105, 0, 400, 9.0;
     // Bits needed to leave a move out: at no depth, and more for each ply that it
     // would get.
-    need_none = 7700, 2000, 20000, 250.0;
-    need_ply = 200, -500, 3000, 50.0;
+    need_none = 3800, 2000, 20000, 250.0;
+    need_ply = 900, -500, 3000, 50.0;
+    // More for each doubt that the best move so far falls short of what the evaluation
+    // promised, up to a limit: a node that ends far below its value deceives by much.
+    need_lapse = 2500, 0, 9000, 170.0;
+    lapse_most = 8192, 1024, 20000, 500.0;
     // The most depth that good odds give a late move beyond the plain one, and
     // the least that its first look has.
     law_over = 300, 0, 1024, 60.0;
@@ -231,15 +235,23 @@ params! {
     expect_again = 1024, -4096, 5120, 250.0;
 
     // ----- Leaving nodes -----
-    // Doubts by which the value must lie above beta: at no depth, for each ply,
-    // for the square of the depth, and less for a rising evaluation.
-    clear_base = -500, -3000, 4000, 140.0;
-    clear_ply = 700, 100, 3000, 60.0;
-    clear_curve = 40, 0, 300, 9.0;
-    clear_trend = 350, 0, 2000, 45.0;
-    trend_most = 2048, 512, 6000, 120.0;
-    // Never less than this for each ply.
-    clear_least = 80, 0, 600, 30.0;
+    // Bits that a node off the main line fails high, by what is known before its first
+    // move (a logistic fit to 1.1 million nodes of our own searches that no rule
+    // left early): any node; share (1/128) of the word of the evaluation for each doubt
+    // that the value lies above beta; share (1/1024) of what the node above expected;
+    // where the network alone reaches beta or the hash table lifts the value; when all
+    // moves at this ply were refuted lately; and the hash table's word above beta, or
+    // below it, by the trust in its depth.
+    node_base = 1950, -2000, 6000, 130.0;
+    node_word = 48, 0, 200, 3.5;
+    node_prior = 530, 0, 1200, 30.0;
+    node_net = 820, 0, 3000, 80.0;
+    node_refuted = 1880, 0, 6000, 130.0;
+    node_high = 1500, 0, 6000, 120.0;
+    node_low = 3300, 0, 9000, 180.0;
+    // Bits at which it is left at once: at no depth, and more for each ply.
+    need_leave = 5600, 2000, 14000, 170.0;
+    need_leave_ply = 60, -400, 1000, 25.0;
     // Null move: depth taken off, for each ply of it, for the first doubt of
     // lead, for each doubt, at most so much for these.
     null_less = 5000, 2048, 8192, 250.0;

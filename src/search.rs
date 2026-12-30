@@ -2271,16 +2271,6 @@ impl Worker {
         }
         self.stack[s].static_eval = own;
         let ruler = Ruler::new(doubt);
-        // How the evaluation has moved since our last turn, in doubts. (Every engine asks
-        // whether it rose; common knowledge.)
-        let trend = if in_check {
-            0
-        } else {
-            let two = self.stack[s - 2].static_eval;
-            let before = if two != NO_SCORE { two } else { self.stack[s - 4].static_eval };
-            if before == NO_SCORE { 0 } else { ruler.doubts(own - before).clamp(-trend_most(), trend_most()) }
-        };
-
         self.stack[s + 1].excluded = Move::NONE;
         self.stack[s].extended = if root { 0 } else { previous.extended };
 
@@ -2297,22 +2287,43 @@ impl Worker {
                     && pos.is_pseudo_legal(e.mv)
             });
 
-        // ----- Leaving early -----
+        // ----- How sure is it that this node fails high? -----
+        // What the node above expected is where it starts from; the evaluation, the hash
+        // table and the luck of the moves at this ply lately speak too. All that follows
+        // asks this one number, in bits: leave the node at once, try the pass or a
+        // capture first, look less at late moves, expect the contrary of the child.
+        let word = word(depth);
+        let mut expect = expect;
         let mut room = MaybeUninit::uninit();
         let mut at = None;
         if !pv_node && !in_check && !testing {
             let lead = ruler.doubts(value - beta);
-            // Reverse futility: the value lies above beta by more doubts than the depth left
-            // can overcome. The line has to go on growing with depth: a wrong cut
-            // below a flat one is repeated in every iteration. (Common knowledge.)
-            // A lead that only the correction makes does not cut: the network itself must
-            // reach beta, or the hash table say so.
-            if !must_move && !former_pv && value < MATE_IN_MAX && beta > -MATE_IN_MAX && (value > own || raw_eval >= beta) {
-                let bits = |rate: i32| (depth as i64 * rate as i64 / PLY as i64) as i32;
-                let line = clear_base() + bits(clear_ply() + bits(clear_curve())) - clear_trend() * trend / BIT;
-                if lead >= line.max(bits(clear_least())) {
-                    return temper(value, beta, depth);
+            let told = entry.map_or(0, |e| {
+                if e.bound & BOUND_LOWER != 0 && e.score >= beta {
+                    node_high() * trust(e.depth) / 128
+                } else if e.bound & BOUND_UPPER != 0 && e.score < beta {
+                    -node_low() * trust(e.depth) / 128
+                } else {
+                    0
                 }
+            });
+            let bits = node_base() + word * node_word() / 128 * lead.clamp(-word_most(), word_most()) / BIT
+                + (expect * node_prior() - self.stack[s].refuted * node_refuted()) / BIT
+                + node_net() * (value > own || raw_eval >= beta) as i32
+                + told;
+            expect = bits.clamp(-expect_least(), expect_most());
+
+            // Sure enough: the value stands for the search. (Like idea: reverse futility,
+            // common knowledge. There a margin grows with the depth; here the odds say
+            // that the same number of bits is enough at any.)
+            if bits >= need_leave() + depth / 16 * need_leave_ply() / (PLY / 16)
+                && value >= beta
+                && !must_move
+                && !former_pv
+                && value < MATE_IN_MAX
+                && beta > -MATE_IN_MAX
+            {
+                return temper(value, beta, depth);
             }
 
             // Null move: if passing still beats beta, the position is too good.
@@ -2475,8 +2486,6 @@ impl Worker {
         // ----- What speaks against every move here -----
         // Bits by which a late move is likelier to stay below alpha than elsewhere.
         let against_all = (law_alone() * alone - law_prior() * expect) / BIT + law_taking() * tt_noisy as i32;
-        // The word of the evaluation, in bits for a doubt: the less the deeper the look.
-        let word = word(depth);
         let hopeless = |alpha: i32| {
             if in_check || alpha.abs() >= MATE_IN_MAX { 0 } else { ruler.doubts(alpha - value).clamp(-word_above(), word_most()) }
         };
@@ -2490,10 +2499,12 @@ impl Worker {
         let spared = |bits: i32| (bits + price) * rate >> 10;
         // Left out, if so much speaks against a move. What a mistake costs grows with the
         // depth that the move would get.
-        let left_out = |bits: i32| {
+        let left_out = |bits: i32, lapse: i32| {
             let reach = (depth - PLY - spared(bits).max(0)).max(0);
-            bits > need_none() + reach / 16 * need_ply() / (PLY / 16)
+            bits > need_none() + reach / 16 * need_ply() / (PLY / 16) + lapse
         };
+        // What the evaluation promised: in check that before the check.
+        let promised = if in_check { -previous.static_eval } else { value };
 
         let mut picker = Picker::new(tt_move, false);
         let mut best_score = -INF;
@@ -2525,6 +2536,8 @@ impl Worker {
             if seen > 1 {
                 // ----- The odds of the move -----
                 let may_go = prunable && best_score > -MATE_IN_MAX;
+                let lapse = if promised.abs() >= MATE_IN_MAX { 0 } else { ruler.doubts(promised - best_score).clamp(0, lapse_most()) };
+                let lapse = lapse * need_lapse() / BIT;
                 let facts = against_all + law_refuted() * self.stack[s].refuted / BIT;
                 let says = word * hopeless(alpha) / BIT * word_before() / 128;
                 if quiet {
@@ -2533,7 +2546,7 @@ impl Worker {
                     // Koivisto.)
                     let late = doublings(seen - n_noisies.min(seen - 1));
                     let known = law_quiet() + late_quiet() * late / BIT + facts + says;
-                    if may_go && left_out(known - picker.points * BIT / odds_quiet()) {
+                    if may_go && left_out(known - picker.points * BIT / odds_quiet(), lapse) {
                         // Those still to come have fewer points and higher numbers.
                         picker.skip_quiets = true;
                         continue;
@@ -2564,10 +2577,10 @@ impl Worker {
                     }
                 }
                 // ----- Is it worth a search at all? -----
-                if may_go && left_out(unlikely - law_gives()) {
+                if may_go && left_out(unlikely - law_gives(), lapse) {
                     continue;
                 }
-                if left_out(unlikely) && may_go && !at.danger.gives_check(pt, mv.to()) {
+                if left_out(unlikely, lapse) && may_go && !at.danger.gives_check(pt, mv.to()) {
                     continue;
                 }
             }

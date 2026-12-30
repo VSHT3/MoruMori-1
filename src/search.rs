@@ -4179,6 +4179,47 @@ mod shared_tests {
         });
     }
 
+    /// The three parts of a lesson come back as they went into its slot.
+    #[test]
+    fn a_lesson_keeps_its_parts() {
+        for error in [-32768, -12288, -1, 0, 1, 777, 12288, 32767] {
+            for number in [0, 1, 14, 15, 40] {
+                for left in [-2048, -640, -1, 0, 1, 1920, 2047, 5000] {
+                    let l = Lesson::of(error, number, left);
+                    assert_eq!((l.error(), l.number(), l.left()), (error, number.min(15), left.min(2047)));
+                }
+            }
+        }
+    }
+
+    /// Where results stay near the evaluation a place is trusted more and more, where
+    /// they lie far from it on both sides less and less; and an unknown place is the
+    /// same for everybody.
+    #[test]
+    fn doubt_follows_the_errors() {
+        deep(|| {
+            let pos = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1").unwrap();
+            let doubts = |error: i32| {
+                let w = Worker::new(0, Shared::new(1, 1));
+                (0..12)
+                    .map(|i| {
+                        let doubt = w.place(&pos, 6).doubt;
+                        w.learn_correction(&pos, 6, if i % 2 == 0 { error } else { -error }, 8);
+                        doubt
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (calm, wild) = (doubts(2), doubts(300));
+            assert_eq!(calm[0], wild[0]);
+            assert!(calm.is_sorted_by(|a, b| a >= b) && calm[11] < calm[0], "{calm:?}");
+            assert!(wild.is_sorted_by(|a, b| a <= b) && wild[11] > wild[0], "{wild:?}");
+            // A distance weighs more where less is doubted, and margins the other way.
+            let at = |doubt: i32| Place { correction: 0, doubt, trust: (1 << 16) / doubt };
+            assert!(at(128).weigh(50) == 100 && at(256).weigh(50) == 50 && at(512).weigh(50) == 25);
+            assert!(at(128).margin(50) == 25 && at(256).margin(50) == 50 && at(512).margin(50) == 100);
+        });
+    }
+
     /// One thread has nobody to ask, to tell or to borrow from.
     #[test]
     fn a_lone_thread_notices_nothing() {

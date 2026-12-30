@@ -71,7 +71,7 @@ params! {
 
     // ----- What a move's history says -----
     // Weight of each table in a quiet move's history, in 1/128ths.
-    hist_w_main = 88, 32, 256, 10.0;
+    hist_w_main = 80, 32, 256, 10.0;
     hist_w_pawn = 70, 0, 256, 10.0;
     hist_w_one = 134, 32, 256, 10.0;
     hist_w_two = 125, 32, 256, 10.0;
@@ -80,16 +80,16 @@ params! {
     hist_w_low = 151, 0, 512, 20.0;
     // Learning from a cutoff: min(mult * depth - sub, max), for the quiet
     // that cut, for the quiets tried before it, and for captures.
-    hist_mult = 368, 100, 900, 25.0;
+    hist_mult = 330, 100, 900, 25.0;
     hist_sub = 180, -200, 700, 30.0;
-    hist_max = 2864, 1000, 5000, 160.0;
-    malus_mult = 433, 100, 900, 25.0;
+    hist_max = 2907, 1000, 5000, 160.0;
+    malus_mult = 439, 100, 900, 25.0;
     malus_sub = 155, -200, 700, 30.0;
-    malus_max = 2033, 800, 5000, 160.0;
+    malus_max = 2040, 800, 5000, 160.0;
     // Share (1/128) of it for a quiet that took more nodes than the move that
     // cut, and for one that took fewer.
-    malus_dear = 212, 32, 512, 14.0;
-    malus_cheap = 124, 0, 256, 7.0;
+    malus_dear = 214, 32, 512, 14.0;
+    malus_cheap = 129, 0, 256, 7.0;
     capt_mult = 342, 100, 900, 25.0;
     capt_sub = 175, -200, 700, 30.0;
     capt_max = 2421, 800, 5000, 160.0;
@@ -105,27 +105,27 @@ params! {
     // Past the caps above each further ply of depth from the eighth adds this.
     learn_deep = 67, 0, 400, 20.0;
     // Percent of the from-to history kept from one search to the next.
-    hist_keep = 86, 40, 100, 3.0;
+    hist_keep = 87, 40, 100, 3.0;
     // The swing of the evaluation at which a quiet move earns by itself.
-    hist_swing = 10, 0, 24, 1.0;
-    swing_most = 1297, 200, 5000, 110.0;
+    hist_swing = 9, 0, 24, 1.0;
+    swing_most = 1345, 200, 5000, 110.0;
     // Middles of what the evaluation loses over a move, in centipawns: from which the
     // lesson above counts; up to which a spared move is taken to have done no harm; above
     // which reverse futility calls it a loss; and the middle of the trend over two plies.
     // (Set when a quiet lost about 20. It loses 110 today: medians 72, 119 and 76 at these
     // three places, and the trend has its middle at 77.)
-    swing_mid = 110, -50, 250, 12.0;
-    back_mid = 60, -50, 300, 15.0;
-    worse_mid = 76, -50, 250, 12.0;
-    trend_mid = 77, -50, 128, 8.0;
+    swing_mid = 102, -50, 250, 12.0;
+    back_mid = 51, -50, 300, 15.0;
+    worse_mid = 71, -50, 250, 12.0;
+    trend_mid = 68, -50, 128, 8.0;
     // Taken off the sum of a quiet's histories wherever its size counts. It moves with
     // swing_mid: 110 there raises the sum by about 6,200.
-    hist_level = 6200, -12000, 16000, 600.0;
+    hist_level = 5878, -12000, 16000, 600.0;
 
     // A quiet move that no reply answers, where one was expected to, earns
     // this much for each place it stood back in its list, from the given
     // place on and up to a limit.
-    upset_step = 101, 0, 400, 15.0;
+    upset_step = 100, 0, 400, 15.0;
     upset_max = 1865, 0, 8000, 200.0;
     upset_from = 4, 1, 20, 1.0;
 
@@ -200,7 +200,7 @@ params! {
     eff_behind = 221, -500, 1500, 80.0;
     // Facts about the move: its history (divisor), a hash move that is a
     // capture, a direct check, danger and its relief.
-    eff_hist_quiet = 11243, 3000, 20000, 600.0;
+    eff_hist_quiet = 11125, 3000, 20000, 600.0;
     eff_hist_noisy = 6478, 2500, 14000, 550.0;
     eff_tt_noisy = 905, 0, 3072, 110.0;
     eff_check = 1020, 0, 3072, 110.0;
@@ -217,7 +217,7 @@ params! {
     // the evaluation after it against alpha (per 128 centipawns), and what
     // the hash table knows of the position it leads to.
     eff_cutoffs = 404, 0, 900, 40.0;
-    eff_after = 748, -300, 1500, 70.0;
+    eff_after = 734, -300, 1500, 70.0;
     eff_child_good = 1040, -500, 3072, 110.0;
     eff_child_bad = 695, -500, 3072, 110.0;
     // A quiet that does nothing about the threat a failed null move showed,
@@ -227,7 +227,7 @@ params! {
     // A quiet that never cut after either of the last two moves; the second
     // step of a plan whose first was spared at least so much; a quiet move
     // straight back.
-    eff_unseen = 459, -500, 2048, 90.0;
+    eff_unseen = 430, -500, 2048, 90.0;
     eff_steps = 661, -500, 2048, 110.0;
     steps_late = 1950, 0, 6000, 180.0;
     eff_back = 988, -500, 3072, 150.0;
@@ -271,8 +271,8 @@ params! {
     again_leaf = 16, 0, 150, 3.5;
     // Effort spared from which a move that did not hurt gets a ply back, and
     // the loss of evaluation from which one loses another.
-    again_back = 2933, 1024, 8000, 300.0;
-    again_drop = 122, 20, 500, 25.0;
+    again_back = 3067, 1024, 8000, 300.0;
+    again_drop = 124, 20, 500, 25.0;
 
     // ----- Leaving moves out -----
     // The pruning rules act up to this many plies of effort from the leaves.
@@ -285,8 +285,8 @@ params! {
     // Percent of the late moves a marked node tries.
     lmp_mark = 100, 40, 150, 5.0;
     // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.
-    fut_base = 84, 0, 250, 12.0;
-    fut_mult = 60, 15, 200, 6.0;
+    fut_base = 83, 0, 250, 12.0;
+    fut_mult = 56, 15, 200, 6.0;
     fut_doubt = 122, 0, 512, 24.0;
     // Captures: the same with the victim added.
     cfut_base = 251, 0, 600, 24.0;
@@ -296,20 +296,20 @@ params! {
     lmp_mul = 136, 40, 250, 8.0;
     lmp_worse = 48, 25, 100, 4.0;
     // Of these again so many (1/128). It does what lmp_mul does: tune one.
-    lmp_few = 96, 32, 256, 5.0;
+    lmp_few = 90, 32, 256, 5.0;
     // Up to this multiple (1/128) of the count a quiet with a good history is
     // tried; and the first moves of a main-line node always are.
-    lmp_praised = 267, 128, 1024, 20.0;
+    lmp_praised = 260, 128, 1024, 20.0;
     lmp_rivals = 4, 1, 12, 0.6;
     // Where the best move so far falls short of the evaluation: as many quiets
     // again for each so many centipawns, at most so many times, and the history
     // a quiet is excused for each centipawn.
     promise_unit = 24, 5, 200, 2.5;
     promise_most = 8, 0, 40, 0.8;
-    promise_spare = 249, 0, 1000, 20.0;
+    promise_spare = 236, 0, 1000, 20.0;
     // History below -(w per ply of effort + spare).
-    hist_prune = 5293, 500, 10000, 350.0;
-    hist_spare = 6480, 0, 20000, 700.0;
+    hist_prune = 5571, 500, 10000, 350.0;
+    hist_spare = 7261, 0, 20000, 700.0;
     // Exchanges: quiets may lose w * effort^2, captures w * depth.
     see_quiet = 18, 3, 60, 2.2;
     // More for a quiet move of a piece that something cheaper attacks.
@@ -349,10 +349,10 @@ params! {
 
     // ----- Leaving nodes early -----
     // Evaluation above beta by mult * depth + curve * depth^2 / 16.
-    rfp_margin = 31, 8, 150, 5.0;
+    rfp_margin = 33, 8, 150, 5.0;
     rfp_curve = 40, 0, 80, 4.0;
     rfp_better = 79, 0, 150, 7.0;
-    rfp_swing = 29, 0, 100, 5.0;
+    rfp_swing = 28, 0, 100, 5.0;
     rfp_doubt = 84, 0, 512, 24.0;
     rfp_quiet = 29, 0, 120, 6.0;
     rfp_keep = 52, 0, 100, 6.0;
@@ -362,7 +362,7 @@ params! {
     nmp_eval_div = 184, 80, 500, 16.0;
     // Most that the lead may add.
     nmp_most = 3072, 512, 8192, 250.0;
-    nmp_margin_base = 106, 0, 400, 20.0;
+    nmp_margin_base = 119, 0, 400, 20.0;
     nmp_margin_depth = 30, 0, 60, 2.5;
     // Share (1/128) of the way from the depth of the test to the node's own at
     // which the hash table hears of a cut by the null move.
@@ -432,12 +432,12 @@ params! {
     see_behind = -7, -128, 256, 20.0;
     // Reverse futility: trend, men on the board, place of the last move, and
     // pieces under attack by cheaper ones.
-    rfp_trend = 7, -200, 200, 20.0;
+    rfp_trend = 46, -200, 200, 20.0;
     rfp_men = -15, -150, 150, 30.0;
     rfp_place = -5, -160, 160, 16.0;
     rfp_hung = 20, -150, 200, 20.0;
     // Null move: trend and doubt for trying it, men for its depth.
-    nmp_trend = -14, -200, 200, 20.0;
+    nmp_trend = -31, -200, 200, 20.0;
     nmp_doubt = 24, -200, 256, 16.0;
     nmp_men = -11, -900, 900, 90.0;
     probcut_doubt = -10, -200, 256, 16.0;

@@ -14,6 +14,8 @@
 //! first look goes, and how deep a second look goes. The hash move is
 //! measured directly against all other moves instead (`singular`).
 
+mod coin;
+
 use crate::attacks::{
     between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks,
 };
@@ -647,6 +649,7 @@ pub struct Worker {
     net: Option<&'static Network>,
     hist: Own<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
+    coin: coin::Coin,
     nnue: Accumulators,
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
@@ -1442,6 +1445,7 @@ impl Worker {
             sh,
             hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
+            coin: coin::Coin::default(),
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
@@ -1479,6 +1483,7 @@ impl Worker {
 
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
+        self.coin.tell();
         self.hist.main.fill(0);
         self.hist.pawn.fill(0);
         self.hist.capt.fill(0);
@@ -2866,6 +2871,7 @@ impl Worker {
 
             // ----- How deep is the first look? -----
             let spared = own + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
+            let mut toss = None;
             if depth >= 2 && seen > 1 + root as usize {
                 // The evaluation after the move, if it was asked for.
                 let mut stands = -INF;
@@ -2937,6 +2943,28 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
+                let look = if depth >= coin::FROM && !root && !testing && alpha.abs() < MATE_IN_MAX {
+                    let facts = coin::Facts {
+                        alpha,
+                        after: stands,
+                        seen,
+                        quiet,
+                        hist,
+                        spared: new_depth * PLY - look,
+                        child: self.probe(&next, ply + 1),
+                        checks: next.in_check(),
+                        pt,
+                        ply,
+                        men: pos.occ().count_ones(),
+                    };
+                    let t = self.coin.toss(depth, if pv_node { 2 } else { !cut_node as usize }, coin::bins(&facts));
+                    let most = new_depth.max(1) * PLY + eff_over() + (eff_pv_after() + eff_pv_first()) * pv_node as i32;
+                    let look = (look + t.change).clamp(PLY, most.max(look));
+                    toss = Some(t);
+                    look
+                } else {
+                    look
+                };
                 let d = plies(look).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
@@ -2979,6 +3007,9 @@ impl Worker {
             if self.stopped {
                 self.keys.pop();
                 return 0;
+            }
+            if let Some(t) = &toss {
+                self.coin.note(t, self.nodes - nodes_before, score - alpha);
             }
             // After more than a small subtree what was asked for before it has
             // been pushed out of the near caches again.

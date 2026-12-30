@@ -195,6 +195,10 @@ fn answers(known: u64, mark: u64, id: usize, bar: i32, beta: i32, look: i32) -> 
 /// Counted on the same nodes with four threads, at 2.5, 12.5 and 37.5 million of
 /// them a move: these tables mend 5.3, 3.6 and 2.7 points more of the network's
 /// squared error than the 29 to 32 that a thread's own mend.
+///
+/// (Stockfish shares its correction tables between threads and grows them with their
+/// number, and names Caissa as the first to share them; Reckless, PlentyChess,
+/// Integral, Igel, Halogen, Stormphrax and Berserk share theirs too.)
 struct Common {
     /// As `Histories::corr`, with more slots.
     corr: Vec<AtomicI16>,

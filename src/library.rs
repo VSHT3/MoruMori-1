@@ -23,7 +23,6 @@ mod attacks;
 mod bench;
 mod board;
 mod eval;
-mod hanging;
 mod journal;
 mod machine;
 mod nnue;

@@ -1490,6 +1490,18 @@ impl Worker {
     fn teach_quiet(&mut self, slots: [usize; 4], outcome: i32, share: i32) {
         let by = (outcome - self.foretold(slots)) * share / 1024;
         let [board, pawns, one, two] = slots;
+        if f_solo() != 0 {
+            let alone = outcome * 128 / (say_board() + say_pawns() + say_one() + say_two());
+            let to = |e: &mut i16| step(e, (alone - *e as i32) * share / 1024);
+            to(&mut self.hist.main[board]);
+            to(&mut self.hist.pawn[pawns]);
+            for slot in [one, two] {
+                if slot < CONT_NONE * 768 {
+                    to(&mut self.hist.cont[slot]);
+                }
+            }
+            return;
+        }
         step(&mut self.hist.main[board], by);
         step(&mut self.hist.pawn[pawns], by);
         for slot in [one, two] {
@@ -2286,6 +2298,21 @@ impl Worker {
         }
         self.stack[s].static_eval = own;
         let ruler = Ruler::new(doubt);
+        if f_swing() > 0 && !root && !testing && !in_check && previous.static_eval != NO_SCORE
+            && !previous.mv.is_none() && !previous.mv.is_noisy()
+        {
+            let good = ruler.doubts(-own - previous.static_eval).clamp(-f_swing_far(), f_swing_far());
+            let outcome = good * (SURE / 64) / f_swing_far() * 64;
+            if f_swing_board() != 0 {
+                let e = &mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)];
+                let alone = outcome * 128 / (say_board() + say_pawns() + say_one() + say_two());
+                step(e, (alone - *e as i32) * f_swing() / 1024);
+            } else {
+                let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
+                let slots = self.quiet_slots(pos.stm ^ 1, pt, previous.mv, previous.threats, previous.pawns, self.cont_rows(ply - 1));
+                self.teach_quiet(slots, outcome, f_swing());
+            }
+        }
         if f_hind() != 0 && !root && !testing && !must_move && !in_check && previous.static_eval != NO_SCORE {
             let swing = own + previous.static_eval;
             if previous.spared >= 3 * PLY && swing <= 0 {

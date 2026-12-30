@@ -252,6 +252,10 @@ params! {
     f_sharp = 0, 0, 1;
     f_near = 0, 0, 1;
     f_leaf = 0, 0, 400;
+    f_swing = 0, 0, 200;
+    f_swing_far = 2048, 256, 10000;
+    f_swing_board = 0, 0, 1;
+    f_solo = 0, 0, 1;
     f_first = 0, 0, 2048;
     f_stake = 0, 0, 200;
     f_attack = 0, 0, 6000;

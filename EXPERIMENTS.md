@@ -1148,7 +1148,10 @@ marked *uncertain*.
   | `f_all_cap`: ease reductions beyond five plies where no cut is expected | +1.10 | -0.02% | +1.08 +/- 5.64 |
   | `f_two_steps`: go two plies deeper at a time after the tenth iteration | -4.99 | -0.76% | -5.71 +/- 5.55 |
 
-- Verdict: only `f_cut_slope` passed +3 after speed. It needs a match of its own. Taking two plies
+- On its own against the same source with all switches off, `f_cut_slope` at 400,000 nodes, v5, Hash 32,
+  60 pairs on openings outside the six-way: 24-21-75, +8.69 +/- 32.64, Ptnml [0, 15, 27, 18, 0].
+  Bench 903,680 on ARM and x86. Another 2,000 openings set aside, disjoint from both tests.
+- Verdict: only `f_cut_slope` passed +3 after speed. It needs a match on the clock. Taking two plies
   at a time missed the separate line of -5 after speed, despite taking 38% fewer nodes to depth 18
   on 240 boards. The version that steps by one again near the time limit was not played.
 - Code: `experiment/relay-search`. The measuring build alone: `count/coin-trial`, `COIN=0` for tests.

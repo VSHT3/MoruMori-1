@@ -3980,10 +3980,27 @@ none is left there under its old name.
 - **The ten offsets** are one question, not ten: chi-square 17.6 with 10 degrees of freedom, where chance passes 15.99 once in ten matches. So
   their best values, drawn towards today's, are one set that plays a match of its own: mainly fewer quiets tried (+3.5 for less effort)
   and more care with reverse futility (-3.9), second plies (-2.6) and the test of the hash move (-1.9), each +/- 3.0. No single one is a find.
+- **The set of offsets**, for helpers only: `lmp_mul` -21, `rfp_margin` +6, `se_second` -5, `se_share` +2, `nmp_base` -144, `hist_spare` +238, `eff_ply` +8, `fut_base` +1,
+  17/1024 of a ply less for late moves; the window at the root as it is.
+- **Common corrections counted on 0.3.4** (its constants, its two networks), in points of the networks' squared error that they mend beyond a thread's own tables:
+
+  | | Nodes a move, games | Points mended more |
+  |---|---|---|
+  | all six tables in common | 2.5M, 12 | +5.04 +/- 0.40 (before 0.3.4: +5.3 +/- 0.3) |
+  | the same | 12.5M, 6 | +3.19 +/- 0.22 |
+  | the four keyed by the board alone, with a quarter of the slots | 2.5M, 12 | +3.45 +/- 0.26 (all six with as few slots: +4.77) |
+  | the two keyed by the last moves, beyond those four | 2.5M, 12 | +1.32 +/- 0.10 |
+  | tables in common, but apart for each network | 2.5M, 10 | 2.39 +/- 0.34 less than one set for both: closed without a game |
+
+  Two networks teach one set without harm that can be seen: +5.00 with both, +5.27 with one, difference -0.27 +/- 0.65 (10 games each).
+- **What they cost as plain code**: with four threads on one computer, 40 boards by turns against 0.3.4, all six -0.3 +/- 1.7% nodes a second, the four alone +0.3 +/- 1.5%.
+  The first form (2b9af48b) also cost a lone thread, which has no use for them, 1.0% more instructions: the compiler had put both ways into every node. With the common
+  way in functions of its own (7244358d) a lone thread is back at 0.3.4 (+0.01 +/- 0.19%), and one of four spends 0.6 +/- 0.3% fewer cycles than in the first form. With one thread all three search the same nodes.
 - What we learned: the count of the network's error that common corrections mend had the right sign this time; forecast +2, read +5.8. The count
   of answers that helpers hand over had it wrong (forecast +1): with one thread the same two rules had read -9.5 and -3.1.
 - Verdict: `corrections` adopted, for 0.3.5; the set of offsets still waits for its games; `careful` rejected; `tuned` stays rejected.
-- Code: `bench/four-deal` e38871d6 (all switches); the reader of such matches on `tools/deal-reader` 071a13f1.
+- Code: `bench/four-deal` e38871d6 (all switches); the reader of such matches on `tools/deal-reader` 071a13f1;
+  common corrections as plain code on 0.3.4 `next/four-common-lone` 7244358d; the set of offsets on top of the first form `next/four-offsets` 7cc7f2b1; the count on 0.3.4 `lab/threads-corrections-034` 8ff47e76.
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 

@@ -153,6 +153,25 @@ params! {
     corr_limit = 48, 12, 127, 4.0;
     // An error counts up to this many centipawns.
     corr_clip = 114, 32, 512, 10.0;
+    // The least share, in 1/256, that the first lesson of an empty slot moves it by; the
+    // n-th after it 2 / (2 + n) of that.
+    corr_first = 56, 0, 128, 6.0;
+    // Doubt: how large an error the corrections leave, kept in the same slots. What is
+    // taken for a place nobody knows, how fast a slot learns (1/256; the first lessons
+    // as above), how loud all together speak (1/128), and the least, in centipawns.
+    doubt_unknown = 40, 5, 120, 4.0;
+    doubt_rate = 48, 4, 160, 6.0;
+    doubt_first = 128, 0, 256, 12.0;
+    doubt_loud = 150, 0, 400, 12.0;
+    doubt_least = 6, 1, 40, 1.0;
+    // An error counts up to this many centipawns.
+    doubt_clip = 140, 32, 160, 8.0;
+    // A part of every margin that no doubt moves: the larger, the more all places are
+    // alike (at the upper end nearly the same centipawns everywhere).
+    doubt_rest = 4, 0, 2000, 2.0;
+    // The mean doubt, by which the margins below are given. (Counted. It is no knob:
+    // all margins together do the same.)
+    doubt_mean = 28, 5, 120;
     // Slots a side of each table, as a power of two.
     corr_bits = 16, 12, 16;
     // What the network's score is worth by the men on the board (search.rs), and

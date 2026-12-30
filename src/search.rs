@@ -27,7 +27,7 @@ use crate::tt::*;
 use crate::types::*;
 use std::mem::MaybeUninit;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicI16, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU32, Ordering::Relaxed};
 #[cfg(not(single))]
 pub use std::time::Instant;
 #[cfg(single)]
@@ -51,6 +51,8 @@ const CORR_SIZE: usize = 65536;
 /// kings, the last two moves, the last move and the one three plies before it.
 const CORR_TABLES: usize = 6;
 const CORR_GRAIN: i32 = 256;
+/// Parts of a centipawn in which the tables keep the size of what a correction left.
+const LEFT_GRAIN: i32 = 16;
 /// By men on the board (2-5, 6-9, .. 30-32), in 1/200: what a score of the
 /// network is worth more or less than its number, by the results of games of
 /// our 1,024 wide networks at 10+0.1 (logistic fit of result to score).
@@ -201,16 +203,16 @@ fn answers(known: u64, mark: u64, id: usize, bar: i32, beta: i32, look: i32) -> 
 /// Integral, Igel, Halogen, Stormphrax and Berserk share theirs too.)
 struct Common {
     /// As `Histories::corr`, with more slots.
-    corr: Vec<AtomicI16>,
+    corr: Vec<AtomicU32>,
     /// So many times those of one thread, as a power of two.
     more: i32,
 }
 
 impl Common {
-    /// The more threads fill the tables, the more slots; at the most 24 MB.
+    /// The more threads fill the tables, the more slots; at the most 48 MB.
     fn new(threads: usize) -> Common {
         let more = threads.next_power_of_two().ilog2().min(4);
-        Common { corr: (0..CORR_TABLES * 2 * CORR_SIZE << more).map(|_| AtomicI16::new(0)).collect(), more: more as i32 }
+        Common { corr: (0..CORR_TABLES * 2 * CORR_SIZE << more).map(|_| AtomicU32::new(0)).collect(), more: more as i32 }
     }
 }
 
@@ -609,15 +611,15 @@ struct Histories {
     pawn: [i16; PAWN_HIST * 768],
     /// [previous move's class and piece-to (+1 empty row)][piece-to]
     cont: [i16; (CONT_NONE + 1) * 768],
-    /// [table][side][hash]; of use to a lone thread only (`Common`).
+    /// [table][side][hash] of `Lesson`; of use to a lone thread only (`Common`).
     corr: Corrections,
 }
 
 #[cfg(not(feature = "console"))]
-type Corrections = [AtomicI16; CORR_TABLES * 2 * CORR_SIZE];
+type Corrections = [AtomicU32; CORR_TABLES * 2 * CORR_SIZE];
 /// Apart from the rest: the first PSP has the room, but not in one piece.
 #[cfg(feature = "console")]
-type Corrections = Box<[AtomicI16]>;
+type Corrections = Box<[AtomicU32]>;
 
 impl Histories {
     fn new() -> Own<Histories> {
@@ -631,7 +633,7 @@ impl Histories {
             }
             // A box is the one field for which zeros are not valid.
             #[cfg(feature = "console")]
-            (&raw mut (*p).corr).write((0..CORR_TABLES * 2 * CORR_SIZE).map(|_| AtomicI16::new(0)).collect());
+            (&raw mut (*p).corr).write((0..CORR_TABLES * 2 * CORR_SIZE).map(|_| AtomicU32::new(0)).collect());
             Own::from_raw(p)
         }
     }
@@ -796,6 +798,69 @@ fn wane(entry: &mut i16, percent: i32) {
 #[inline(always)]
 fn lesson(depth: i32, mult: i32, sub: i32, max: i32) -> i32 {
     (mult * depth - sub).min(max).max(0) + (depth - 8).max(0) * learn_deep()
+}
+
+/// A slot of the correction tables, in one number, so that what is read together
+/// lies together: what the evaluation was wrong by (16 bits), how many lessons it
+/// has had (4 bits, up to 15) and how large an error was left all the same, above
+/// or below that of a place nobody knows (12 bits).
+#[derive(Clone, Copy)]
+struct Lesson(u32);
+
+impl Lesson {
+    #[inline(always)]
+    fn error(self) -> i32 {
+        self.0 as i16 as i32
+    }
+    #[inline(always)]
+    fn number(self) -> i32 {
+        (self.0 >> 16 & 15) as i32
+    }
+    #[inline(always)]
+    fn left(self) -> i32 {
+        self.0 as i32 >> 20
+    }
+    #[inline(always)]
+    fn of(error: i32, number: i32, left: i32) -> Lesson {
+        Lesson(error as i16 as u16 as u32 | (number.min(15) as u32) << 16 | (left.clamp(-2048, 2047) as u32) << 20)
+    }
+}
+
+/// What the correction tables say of a place: what the evaluation was lately wrong
+/// by there, and how large an error was left all the same. The second is what the
+/// search measures all its distances in: a lead of 60 centipawns is safe where
+/// results lie 15 from the evaluation and says little where they lie 50 from it.
+///
+/// Counted at 234,000 nodes of our own games, in searches of 1.5 million nodes: of
+/// nodes that stand 60 to 100 above beta 0.1 to 0.4% miss it in the quarter with
+/// the least doubt and 1.7 to 4.7% in that with the most, at every depth alike; and
+/// a late move whose evaluation lies so many doubts below alpha beats it as often
+/// in a calm place as in a wild one. The size of the correction, which stood for
+/// doubt before, tells 2 to 6% of the size of the next error, this 31 to 38%.
+#[derive(Clone, Copy)]
+struct Place {
+    /// The error to take off the evaluation, in centipawns.
+    correction: i32,
+    /// The doubt against that of a mean place, in 1/256.
+    doubt: i32,
+    /// The inverse of it, in 1/256.
+    trust: i32,
+}
+
+impl Place {
+    /// Nothing is known: in check.
+    const MEAN: Place = Place { correction: 0, doubt: 256, trust: 256 };
+
+    /// What a distance in centipawns would be at a mean place.
+    #[inline(always)]
+    fn weigh(&self, distance: i32) -> i32 {
+        distance * self.trust / 256
+    }
+    /// How many centipawns here are worth so many at a mean place.
+    #[inline(always)]
+    fn margin(&self, mean: i32) -> i32 {
+        mean * self.doubt / 256
+    }
 }
 
 /// Butterfly history slot; `threats` are the squares the opponent attacks.
@@ -1614,30 +1679,44 @@ impl Worker {
         }
     }
 
-    /// How far the static evaluation has lately been wrong in positions that
-    /// share this one's structure, pieces or last moves, in centipawns. Its
-    /// size also says how little the evaluation is to be trusted here.
+    /// What the tables say of the place `pos`, the position at `ply`: how far the
+    /// evaluation has lately been wrong in positions that share its structure, pieces
+    /// or last moves, and how far it still was once corrected.
     #[inline(always)]
-    fn correction(&self, pos: &Position, ply: usize) -> i32 {
+    fn place(&self, pos: &Position, ply: usize) -> Place {
         match &self.sh.common {
-            Some(common) => self.common_correction(common, pos, ply),
-            None => self.weigh_corrections(&self.hist.corr, self.corr_slots(pos, ply, 0)),
+            Some(common) => self.common_place(common, pos, ply),
+            None => Self::hear(&self.hist.corr, self.corr_slots(pos, ply, 0)),
         }
     }
 
     #[inline(never)]
-    fn common_correction(&self, common: &Common, pos: &Position, ply: usize) -> i32 {
-        self.weigh_corrections(&common.corr, self.corr_slots(pos, ply, common.more))
+    fn common_place(&self, common: &Common, pos: &Position, ply: usize) -> Place {
+        Self::hear(&common.corr, self.corr_slots(pos, ply, common.more))
+    }
+
+    /// The first half of `place` alone.
+    #[inline(always)]
+    fn correction(&self, pos: &Position, ply: usize) -> i32 {
+        self.place(pos, ply).correction
     }
 
     #[inline(always)]
-    fn weigh_corrections(&self, corr: &[AtomicI16], slots: [usize; CORR_TABLES]) -> i32 {
-        let [p, w, b, m, l, f] = slots.map(|i| {
+    fn hear(corr: &[AtomicU32], slots: [usize; CORR_TABLES]) -> Place {
+        let said = slots.map(|i| {
             debug_assert!(i < corr.len());
             // SAFETY: a slot is below the tables' number times two sides times their slots a side.
-            unsafe { corr.get_unchecked(i).load(Relaxed) as i32 }
+            Lesson(unsafe { corr.get_unchecked(i).load(Relaxed) })
         });
-        (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
+        let [p, w, b, m, l, f] = said.map(Lesson::error);
+        let correction =
+            (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN;
+        // All tables have the same say in the doubt: with weights of their own they
+        // foretold no more.
+        let left: i32 = said.map(Lesson::left).iter().sum();
+        let still = (doubt_unknown() * LEFT_GRAIN + left * doubt_loud() / (128 * CORR_TABLES as i32)).max(doubt_least() * LEFT_GRAIN);
+        let doubt = ((still + doubt_rest() * LEFT_GRAIN) * 256 / ((doubt_mean() + doubt_rest()) * LEFT_GRAIN)).clamp(32, 2048);
+        Place { correction, doubt, trust: (1 << 16) / doubt }
     }
 
     /// Static evaluation as the search uses it: faded as the fifty-move
@@ -1649,13 +1728,14 @@ impl Worker {
     }
 
     /// Teach every table a share of what was left of the error, `diff`, that
-    /// grows with the depth of the result.
+    /// grows with the depth of the result; and how large it was.
     fn learn_correction(&self, pos: &Position, ply: usize, diff: i32, depth: i32) {
         // Add up what is left of the error until it is gone. An entry only
         // leaks with the size of the step, the more the nearer it is to its
         // limit, so what was learned stays while nothing speaks against it.
         let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
-        let step = diff.clamp(-corr_clip(), corr_clip()) * CORR_GRAIN * share / 256;
+        let error = diff.clamp(-corr_clip(), corr_clip()) * CORR_GRAIN;
+        let left = (diff.abs().min(doubt_clip()) - doubt_unknown()) * LEFT_GRAIN;
         let limit = corr_limit() * CORR_GRAIN;
         let (corr, slots) = match &self.sh.common {
             Some(common) => (&common.corr[..], self.corr_slots(pos, ply, common.more)),
@@ -1663,8 +1743,15 @@ impl Worker {
         };
         for slot in slots {
             // Of two threads that write at once the slower one's step may be lost.
-            let e = corr[slot].load(Relaxed) as i32;
-            corr[slot].store((e + step - e * step.abs() / limit).clamp(-limit, limit) as i16, Relaxed);
+            let e = Lesson(corr[slot].load(Relaxed));
+            // An empty slot believes its first lessons more: replayed, the lessons of
+            // five of our games left 4% less of the squared error at places never
+            // taught before.
+            let young = |first: i32| first * 2 / (2 + e.number());
+            let step = error * share.max(young(corr_first())) / 256;
+            let error = (e.error() + step - e.error() * step.abs() / limit).clamp(-limit, limit);
+            let moved = e.left() + (left - e.left()) * doubt_rate().max(young(doubt_first())) / 256;
+            corr[slot].store(Lesson::of(error, e.number() + 1, moved).0, Relaxed);
         }
     }
 
@@ -4620,7 +4707,7 @@ mod slow_tests {
             w.iterate(&Position::startpos(), &Limits { depth: Some(8), silent: true, ..Limits::default() });
             let taught = |table: &[i16]| [table.iter().any(|&e| e > 0), table.iter().any(|&e| e < 0)];
             assert_eq!(taught(&w.hist.pawn[..]), [true, true]);
-            let corrections = |w: &Worker| w.hist.corr.iter().map(|e| e.load(Relaxed)).collect::<Vec<_>>();
+            let corrections = |w: &Worker| w.hist.corr.iter().map(|e| Lesson(e.load(Relaxed)).error() as i16).collect::<Vec<_>>();
             assert_eq!(taught(&corrections(&w)), [true, true]);
             w.clear();
             for table in [&w.hist.main[..], &w.hist.pawn[..], &w.hist.capt[..], &w.hist.cont[..], &corrections(&w)] {

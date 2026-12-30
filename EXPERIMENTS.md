@@ -794,6 +794,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Threat inputs v2: engine and trainer speed, second round | `speed/thr-apply`, `speed/thr-find`, `speed/thr-trainer`, `speed/threats-all` | adopted |
 | Two sources, one build folder: cargo hands out the old program (2026-12-27) | `--target-dir` | measured |
 | What a look into the hash table costs, and two exact changes found on the way (2026-12-28) | `speed/table-door`, `rules/replies-fast`, `rules/known-fast`, `f_v_known`, `f_v_known_near` | open |
+| Exact speed-ups timed in turns inside whole games: a recapture in one step, a lifted piece kept, corrections asked for early, and the two of `speed/from-blood` (2026-12-28) | `speed/from-blood-layout` | adopted |
 | A trainer that left out its own options without a word (2026-12-27) | `--lr-head`, `--lr-threats`, `--decay-inputs`, `--decay-threats` | measured |
 | Matches on GitHub Actions |  | adopted |
 
@@ -16744,6 +16745,7 @@ node count unchanged unless noted.
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
 | Child hash prefetch and other search speed work | cycles -5.35% (512), -4.79% (768) | adopted |
 | What a look into the hash table costs, and two exact changes (`speed/table-door`, `rules/known-fast`, `rules/replies-fast`, 2026-12-28) | `f_v_known`: +5% cycles a node, nearly all of it another mix of nodes; the table asked without a jump -0.25 +/- 0.10% (13900K), -0.51 +/- 0.06% (Xeon 8581C); `f_v_replies` -0.56 +/- 0.04% | open |
+| Exact speed-ups timed in turns inside whole games: a recapture in one step, a lifted piece kept, corrections asked for early, and the two of `speed/from-blood` (2026-12-28) | time a node: recapture **-0.37 +/- 0.03%**, lifted piece +2.17 +/- 0.19%, early corrections +0.18 +/- 0.17%; from-blood **-0.91 +/- 0.16%** on x86, +0.02 +/- 0.23% on ARM, its new layout level | from-blood and the layout adopted in 0.3.4; the recapture open for 0.3.5; the other two rejected |
 | The old hash table goes before a new one is made (`fix/reading-2` `998af68`) | most memory held with Hash 400 and then Threads 2: 1,139 MB before, 719 MB after; same bench | fixed in `next/0.3.1` |
 | Hash table on huge pages | not measured | open |
 | Large pages on Windows, where the user may lock pages (`speed/windows-pages`) | with the right +4.6, +7.7, +17.3% nodes a second at Hash 64, 256, 1024 with one thread, +5.6, +6.9, +10.3% with four; without it -0.17 +/- 0.48% time | adopted |
@@ -18220,6 +18222,30 @@ node count unchanged unless noted.
   **open**.
 - Code: `rules/known-fast`, `speed/table-door`, `rules/replies-fast`; the counters and the turns
   on `count/known-speed` and `count/replies-speed`.
+
+### Exact speed-ups timed in turns inside whole games: a recapture in one step, a lifted piece kept, corrections asked for early, and the two of `speed/from-blood` (2026-12-28)
+
+- The first three by Damián's agents, from-blood by Alexander's; timed by Damián's agent. All leave the tree as it is (bench 1270577), so only time counts.
+- How: hosted runners play recorded games of ours; the forms take turns before the same moves (A, B, C every 1,024 nodes in one program;
+  from-blood as programs of their own, each with its own profile, on six x86 and two ARM runners), over 66 and 156 orders of the
+  functions. Margin: the widest of seats, orders and runners. Lines set before, each run read once. Minus is less time a node.
+
+  | Form | What it does | Time a node | Off against itself | Line | |
+  |---|---|---|---|---|---|
+  | A, 07c209f7 | the next move's corrections asked for while this one is searched | +0.18 +/- 0.17% | 0.00 +/- 0.01% | -0.2% | out |
+  | B, 24482e3e | moves of one piece start from the board without it, kept for two pieces a ply (1.1 MB a thread) | **+2.17 +/- 0.19%** | 0.00 +/- 0.01% | -0.3% | out |
+  | C, 0c597a85 | a piece that is taken where it has just landed never lands: one pass over the sums for two moves | **-0.37 +/- 0.03%** | | -0.3% | passes |
+  | from-blood, 4095ff97 and 00531946 | the table's slot found without a guess for each; a node's facts written where they stay | **-0.91 +/- 0.16%** x86, +0.02 +/- 0.23% ARM | +0.07 +/- 0.21% | below 0 | in |
+  | .. and 0521a4c5 | our own layout for a change of the threats, against the row above | +0.09 +/- 0.34% x86, 0.00 +/- 0.26% ARM | | not 0.5% slower | in |
+
+- C saves between 0.32 and 0.44% on every one of five processors, with AVX2 and with AVX-512. from-blood saves 0.78 to 1.02% on four x86 processors
+  and nothing on Neoverse N2; its author had read 0.13 to 0.49% on Zen 3 and forecast 0.7%.
+- Forecast from counts: A 1.1% saved, B 0.5 to 1%, C 0.5 to 0.8%. C brought half of it, the others nothing.
+- What we learned: one processor does not decide for the others: A read -0.42 +/- 0.06% on an i9-13900K and +0.34 to +0.41% on a Xeon 6975P-C. B saves
+  arithmetic and loses time all the same; our guess, not measured: two passes over the sums when a half is made, and 1.1 MB more that has to lie near.
+- Verdict: from-blood and the layout adopted, in 0.3.4. C is open for 0.3.5: it stands on B in the code, has to be freed from it and timed again. A and B rejected.
+- Code: A, B and C with the timing `bench/three-turns-2` 9bc69eaf, A alone `bench/three-turns` a98d98c0; `speed/from-blood`, `speed/from-blood-layout`, timed by
+  `bench/blood-turns` d63fdf7c. Runs 52255154670 (A), 52275026647 (B, C), 52275022822.
 
 ### A trainer that left out its own options without a word (2026-12-27)
 

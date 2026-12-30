@@ -153,6 +153,10 @@ params! {
     // stand alone.
     teach_held = 64, 0, 256, 9.0;
     teach_alone = 48, 0, 256, 9.0;
+    // Of the evaluation after a quiet move, which speaks at every node: as much as a verdict
+    // at three plies. It says all it can where the evaluation went so many doubts one way.
+    teach_swing = 30, 0, 200, 4.0;
+    swing_far = 2048, 256, 10000, 200.0;
     // Percent of the from-to memory kept from one search to the next.
     hist_keep = 86, 40, 100, 3.0;
 
@@ -247,21 +251,6 @@ params! {
     node_refuted = 1880, 0, 6000, 130.0;
     node_high = 1500, 0, 6000, 120.0;
     node_low = 3300, 0, 9000, 180.0;
-    f_slack = 512, -1024, 1024;
-    f_whole = 0, 0, 1;
-    f_sharp = 0, 0, 1;
-    f_near = 0, 0, 1;
-    f_leaf = 0, 0, 400;
-    f_swing = 0, 0, 200;
-    f_swing_far = 2048, 256, 10000;
-    f_swing_board = 0, 0, 1;
-    f_solo = 0, 0, 1;
-    f_first = 0, 0, 2048;
-    f_stake = 0, 0, 200;
-    f_attack = 0, 0, 6000;
-    f_deeper = 0, 0, 1;
-    f_hind = 0, 0, 1;
-    f_rivals = 0, 0, 20;
     // Bits at which it is left at once: at no depth, and more for each ply.
     need_leave = 3000, 2000, 14000, 170.0;
     need_leave_ply = 600, -400, 1000, 25.0;

@@ -490,8 +490,6 @@ struct Stack {
     static_eval: i32,
     mv: Move,
     excluded: Move,
-    /// Depth that the first look at the move being tried was spared.
-    spared: i32,
     /// The node may be cut only by a move, not by passing or by its evaluation.
     must_move: bool,
     /// Row of the continuation-history table for the move made at this ply.
@@ -514,7 +512,6 @@ const EMPTY_STACK: Stack = Stack {
     static_eval: NO_SCORE,
     mv: Move::NONE,
     excluded: Move::NONE,
-    spared: 0,
     must_move: false,
     cont: CONT_NONE,
     extended: 0,
@@ -859,8 +856,8 @@ pub struct Danger {
 }
 
 impl Danger {
-    #[inline(always)]
-    pub fn new(pos: &Position) -> Danger {
+    #[cfg(test)]
+    fn new(pos: &Position) -> Danger {
         let mut room = MaybeUninit::uninit();
         Danger::find(pos, &mut room);
         // SAFETY: just written.
@@ -1490,18 +1487,6 @@ impl Worker {
     fn teach_quiet(&mut self, slots: [usize; 4], outcome: i32, share: i32) {
         let by = (outcome - self.foretold(slots)) * share / 1024;
         let [board, pawns, one, two] = slots;
-        if f_solo() != 0 {
-            let alone = outcome * 128 / (say_board() + say_pawns() + say_one() + say_two());
-            let to = |e: &mut i16| step(e, (alone - *e as i32) * share / 1024);
-            to(&mut self.hist.main[board]);
-            to(&mut self.hist.pawn[pawns]);
-            for slot in [one, two] {
-                if slot < CONT_NONE * 768 {
-                    to(&mut self.hist.cont[slot]);
-                }
-            }
-            return;
-        }
         step(&mut self.hist.main[board], by);
         step(&mut self.hist.pawn[pawns], by);
         for slot in [one, two] {
@@ -1518,14 +1503,14 @@ impl Worker {
     }
 
     /// The opponent's quiet move that led to `pos` held: a lesson for it.
-    fn teach_previous(&mut self, pos: &Position, ply: usize, share: i32) {
+    fn teach_previous(&mut self, pos: &Position, ply: usize, outcome: i32, share: i32) {
         let previous = self.stack[ply + SS - 1];
         if previous.mv.is_none() || previous.mv.is_noisy() {
             return;
         }
         let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
         let slots = self.quiet_slots(pos.stm ^ 1, pt, previous.mv, previous.threats, previous.pawns, self.cont_rows(ply - 1));
-        self.teach_quiet(slots, SURE, share);
+        self.teach_quiet(slots, outcome, share);
     }
 
     /// Slots of the correction tables for `pos`, the position at `ply`.
@@ -1640,9 +1625,6 @@ impl Worker {
             return own;
         }
         let sharp = e.sharpen(own);
-        if f_sharp() != 0 && e.depth > 0 {
-            return sharp;
-        }
         if sharp == own || sharp.abs() >= MATE_IN_MAX { sharp } else { own + (sharp - own) * trust(e.depth) / 128 }
     }
 
@@ -1944,14 +1926,6 @@ impl Worker {
             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
                 return self.no_less(pos, ply, e.score);
             }
-            if f_near() != 0 && !pv_node && pos.halfmove < 90 && e.depth >= 3 && e.score.abs() < MATE_IN_MAX {
-                if e.bound == BOUND_LOWER && e.score + 16 >= beta {
-                    return beta;
-                }
-                if e.bound == BOUND_UPPER && e.score - 16 <= alpha {
-                    return alpha;
-                }
-            }
         }
 
         let raw_eval;
@@ -2188,7 +2162,6 @@ impl Worker {
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, expect: i32) -> i32 {
-        let depth = if f_whole() != 0 { plies(depth) * PLY } else { depth };
         if depth < leaf_from() { self.qsearch(pos, alpha, beta, ply) } else { self.search_on(pos, alpha, beta, depth, ply, expect) }
     }
 
@@ -2262,7 +2235,7 @@ impl Worker {
             // whatever it finds with it is told to the table a ply less deep: so
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
-            let asked = (depth + PLY - f_slack()) >> 10;
+            let asked = plies(depth);
             let borrows = self.id == 0 && e.lent && asked >= BORROWS && e.depth == asked - 1 && !must_move;
             if !pv_node && (e.depth >= asked || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
                 self.borrowed += borrows as u64;
@@ -2298,28 +2271,13 @@ impl Worker {
         }
         self.stack[s].static_eval = own;
         let ruler = Ruler::new(doubt);
-        if f_swing() > 0 && !root && !testing && !in_check && previous.static_eval != NO_SCORE
-            && !previous.mv.is_none() && !previous.mv.is_noisy()
-        {
-            let good = ruler.doubts(-own - previous.static_eval).clamp(-f_swing_far(), f_swing_far());
-            let outcome = good * (SURE / 64) / f_swing_far() * 64;
-            if f_swing_board() != 0 {
-                let e = &mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)];
-                let alone = outcome * 128 / (say_board() + say_pawns() + say_one() + say_two());
-                step(e, (alone - *e as i32) * f_swing() / 1024);
-            } else {
-                let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
-                let slots = self.quiet_slots(pos.stm ^ 1, pt, previous.mv, previous.threats, previous.pawns, self.cont_rows(ply - 1));
-                self.teach_quiet(slots, outcome, f_swing());
-            }
-        }
-        if f_hind() != 0 && !root && !testing && !must_move && !in_check && previous.static_eval != NO_SCORE {
-            let swing = own + previous.static_eval;
-            if previous.spared >= 3 * PLY && swing <= 0 {
-                depth += PLY;
-            } else if previous.spared >= PLY && depth >= 2 * PLY && !former_pv && swing > 122 {
-                depth -= PLY;
-            }
+        if !root && !testing && !in_check && previous.static_eval != NO_SCORE {
+            // The evaluation after a quiet move is a first word about it, long before any
+            // verdict: without it the memories learn only where a node ends. A word that was
+            // foretold teaches nothing, so asking again does no harm. (Common knowledge that
+            // it helps; it brought +30 at 30,000 nodes when our search learned it.)
+            let good = ruler.doubts(-own - previous.static_eval).clamp(-swing_far(), swing_far());
+            self.teach_previous(pos, ply, good * (SURE / 64) / swing_far() * 64, teach_swing());
         }
         self.stack[s + 1].excluded = Move::NONE;
         self.stack[s].extended = if root { 0 } else { previous.extended };
@@ -2585,7 +2543,7 @@ impl Worker {
             let mut said = 0;
             if seen > 1 {
                 // ----- The odds of the move -----
-                let may_go = prunable && best_score > -MATE_IN_MAX && !(pv_node && seen as i32 <= f_rivals());
+                let may_go = prunable && best_score > -MATE_IN_MAX;
                 let lapse = if promised.abs() >= MATE_IN_MAX { 0 } else { ruler.doubts(promised - best_score).clamp(0, lapse_most()) };
                 let lapse = lapse * need_lapse() / BIT;
                 let facts = against_all + law_refuted() * self.stack[s].refuted / BIT;
@@ -2615,8 +2573,6 @@ impl Worker {
                         }
                     }
                     said = says;
-                    unlikely -= at.danger.stake(pt, mv.from(), mv.to()) * f_stake() / 32
-                        + f_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
                 } else {
                     let late = doublings(seen);
                     let history = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
@@ -2652,14 +2608,6 @@ impl Worker {
             if test_hash && mv == tt_move {
                 new_depth += extension;
                 self.stack[s].extended += (extension - PLY).max(0);
-            }
-            if f_first() > 0 && seen == 1 && !root && !pv_node && !testing && !test_hash && !in_check
-                && depth >= 3 * PLY / 2 && depth < 9 * PLY / 2
-                && (beta - 50..beta).contains(&value)
-                && self.stack[s].extended < se_most()
-            {
-                new_depth += f_first();
-                self.stack[s].extended += f_first();
             }
             let hands_on = |bits: i32| bits.clamp(-expect_least(), expect_most());
             let mut score = 0;
@@ -2698,19 +2646,10 @@ impl Worker {
                     }
                     look = (new_depth - spared(unlikely)).clamp(look_least(), new_depth + law_over());
                 }
-                self.stack[s].spared = new_depth - look;
                 score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, hands_on(unlikely));
-                self.stack[s].spared = 0;
-                if f_deeper() != 0 && score > alpha && !root && !self.stopped {
-                    new_depth += (score > best_score + 44 + 2 * plies(new_depth)) as i32 * PLY;
-                    new_depth -= (score < best_score + 9) as i32 * PLY;
-                }
                 if score > alpha && look < new_depth && !self.stopped {
                     score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, expect_again());
                 }
-            }
-            if f_leaf() > 0 && new_depth < leaf_from() && quiet && score > alpha && score <= alpha + f_leaf() && !pv_node && !self.stopped {
-                score = -self.search(&next, -alpha - 1, -alpha, PLY, ply + 1, expect_again());
             }
             if pv_node && (seen == 1 || score > alpha) && !self.stopped {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, 0);
@@ -2807,7 +2746,7 @@ impl Worker {
         } else if expect > 0 && !testing && !root && best_score <= alpha_before {
             // A reply was expected to refute the opponent's quiet move, and none did.
             let share = share(depth, teach_ply(), teach_less(), teach_most()) * teach_held() / 128;
-            self.teach_previous(pos, ply, share);
+            self.teach_previous(pos, ply, SURE, share);
         }
 
         if !testing {
@@ -3542,7 +3481,7 @@ mod count_tests {
             w.sh.tt.clear();
             w.sh.tt.store(pos.table_key(), mv, raw + 400, raw, 0, BOUND_LOWER, false, 1);
             w.nodes = 0;
-            w.search(&pos, raw - 1, raw, PLY, 1, expect_most());
+            w.search(&pos, raw - 1, raw, PLY, 1, 0);
             w.nodes
         };
         assert_eq!(nodes(take), 1);
@@ -3568,7 +3507,7 @@ mod count_tests {
             w.sh.tt.clear();
             w.sh.tt.store(pos.table_key(), some, score, raw, 0, bound, false, 1);
             w.nodes = 0;
-            w.search(&pos, beta - 1, beta, PLY, 1, expect_most());
+            w.search(&pos, beta - 1, beta, PLY, 1, 0);
             w.nodes
         };
         assert!(nodes(BOUND_UPPER, own - 2) > 1);

@@ -385,6 +385,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
 | The clock priced in Elo (2026-12-24) | `f_k_late`, `f_k_worth` | rejected |
 | 0.3.1 leaves a fifth of its clock, and two ways to spend it (`time/travel`, `f_k_even`, `f_k_plan`, 2026-12-25) | `time/plan` | superseded |
+| 0.3.4 leaves its clock lying about again, and 890 in place of 740 does not win with it (`tm_travel`, 2026-12-29) | `time/travel-890` | rejected |
 | The clock planned over the moves to come: at 60+0.6, with moves to go and beside other clock rules (`f_k_plan`, 2026-12-25) | `time/plan` | adopted |
 | The time that is left when the game ends, and two rules that spend it in the middle (`f_k_rest`, `f_k_middle`, 2026-12-27) | `rules/clock-middle` | rejected |
 | Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`, 2026-12-26) |  | inconclusive |
@@ -7192,6 +7193,23 @@ in 0.3.3 are rejected.
 - Verdict: superseded by the next record, which has the plan's other matches; it is in 0.3.2.
   `tm_travel` stays 740, and `f_k_even` lost in the clock factorial.
 - To extend: at 10+0.1 the plan's least clock in the replay is 56 ms, so watch losses on time.
+
+### 0.3.4 leaves its clock lying about again, and 890 in place of 740 does not win with it (`tm_travel`, 2026-12-29)
+
+- What and why: seen in games on a public server, then counted in 6,639 games of the
+  released 0.3.4 at 60+0.6 against 18 engines (run 52545848720). For diagnosis only.
+- Measured, left at the end, median, won / drawn / lost: 0.3.4 22.2 / 16.7 / 7.7 s, the
+  others 5.1 / 7.1 / 2.6 s. In drawn games 0.3.4 uses 77% of its clock, they 87%; on its
+  first 20 moves 38 s, they 46 s. 0.3.3 reads the same (22.3 / 16.3 / 7.5 s).
+- Change: `tm_travel` 890 in place of 740, one constant, up to a fifth more time for a move.
+  Line, set before the first game: below 0 it is rejected. Forecast +3 (-2 to +7).
+- Result: **-2.3 +/- 4.4** over 4,000 games at 60+0.6, real clock, one thread, Hash 256,
+  book v5 (757-783-2460, [0, 341, 1344, 315, 0]); -5.3 +/- 5.2 and +4.0 +/- 8.0 on the two
+  machines. No loss on time.
+- Lesson: time left on the clock is not by itself Elo left on the board. It is the second
+  no for this constant (860: -3.6 +/- 8.0).
+- Verdict: rejected, 740 stays.
+- Code: `time/travel-890`.
 
 ### The clock planned over the moves to come: at 60+0.6, with moves to go and beside other clock rules (`f_k_plan`, 2026-12-25)
 

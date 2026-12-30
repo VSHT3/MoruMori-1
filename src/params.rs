@@ -259,6 +259,9 @@ params! {
     again_leaf = 16, 0, 150, 3.5;
     // Effort spared from which a move that did not hurt gets a ply back, and
     // the loss of evaluation from which one loses another.
+    // Within a rounding band give those plies to the more promising
+    // moves first, without changing how many grid points get one.
+    f_order_back = 0, 0, 1;
     again_back = 2933, 1024, 8000, 300.0;
     again_drop = 122, 20, 500, 25.0;
 

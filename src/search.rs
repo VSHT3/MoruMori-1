@@ -120,6 +120,19 @@ fn plies(effort: i32) -> i32 {
     (effort + 512) >> 10
 }
 
+/// Within one band, rounding has already made every first look equally
+/// deep. The old return gives the extra ply to the *least* promising end
+/// of the band. Mirror just that part: it must never pay to ask for less.
+/// `cap` is the largest possible reduction after the one-ply floor and
+/// any PV bonus. `plies` breaks ties towards the deeper look, so the band
+/// around a reduction of 3 plies is 2561..=3584, not 2560..=3583.
+#[inline(always)]
+fn ordered_return(reduction: i32, cap: i32, threshold: i32) -> bool {
+    let last = ((threshold - 1 + PLY / 2) & -PLY) + PLY / 2;
+    let first = last + 1 - PLY;
+    reduction > last || (reduction >= first && reduction - first <= last.min(cap) - threshold)
+}
+
 // Middles of the facts that tilt a decision, near their averages where the
 // decision is taken, counted in searches of 400,000 nodes a move: a weight
 // then moves it one way at some nodes and the other way at the rest.
@@ -464,6 +477,8 @@ struct Stack {
     cutoffs: i32,
     /// Effort the move at this ply was spared, while its reduced search runs.
     spared: i32,
+    /// Only the first look, never its confirmation, can earn a ply back.
+    give_back: bool,
     /// Number of the move at this ply in its node (0 when ProbCut made it).
     number: i32,
     /// The node is or was on a principal variation. (Like idea: Stockfish.)
@@ -482,6 +497,7 @@ const EMPTY_STACK: Stack = Stack {
     threats: 0,
     cutoffs: 0,
     spared: 0,
+    give_back: false,
     number: 0,
     former_pv: false,
     pawns: 0,
@@ -2371,7 +2387,7 @@ impl Worker {
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
-            if previous.spared >= again_back() && swing <= 0 {
+            if previous.give_back && swing <= 0 {
                 depth += 1;
             } else if previous.spared >= PLY && depth >= 2 && !former_pv && swing > again_drop() {
                 depth -= 1;
@@ -2934,13 +2950,19 @@ impl Worker {
                     let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
                     spared -= spared * kept / 128;
                 }
-                let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
-                    + eff_pv_after() * pv_node as i32
-                    + eff_pv_first() * (pv_node && seen <= 5) as i32;
+                let extra = (eff_pv_after() + eff_pv_first() * (seen <= 5) as i32) * pv_node as i32;
+                let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over()) + extra;
                 let d = plies(look).max(1);
-                self.stack[s].spared = new_depth * PLY - look;
+                let reduction = new_depth * PLY - look;
+                self.stack[s].spared = reduction;
+                self.stack[s].give_back = if f_order_back() != 0 {
+                    ordered_return(reduction, (new_depth - 1) * PLY - extra, again_back())
+                } else {
+                    reduction >= again_back()
+                };
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
+                self.stack[s].give_back = false;
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
@@ -3809,6 +3831,40 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     use super::*;
+
+    #[test]
+    fn a_better_move_cannot_lose_a_ply_at_the_return() {
+        let depth = |r: i32| plies(10 * PLY - r) + ordered_return(r, 9 * PLY, 2933) as i32;
+        // The old gate at 2933 made the first two answers 7 and 8.
+        assert_eq!([depth(2932), depth(2933)], [8, 8]);
+        assert_eq!([depth(2560), depth(2561), depth(3212), depth(3213), depth(3584), depth(3585)],
+                   [8, 8, 8, 7, 7, 7]);
+    }
+
+    #[test]
+    fn ordering_preserves_every_reachable_bands_grid_budget() {
+        // Move the gate through a whole band, including both ties and the
+        // extremes of the tuning range. Exercise the partial last bands
+        // made by the floor and the two different PV bonuses as well.
+        for threshold in (2560..=3585).chain([1024, 8000]) {
+            for (full, extra) in [(12, 0), (4, 0), (5, 516), (5, 679), (3, 0)] {
+                let cap = (full - 1) * PLY - extra;
+                let mut last = i32::MAX;
+                let mut diff = 0;
+                for r in -extra..=cap {
+                    let nominal = plies(full * PLY - r);
+                    let give = ordered_return(r, cap, threshold);
+                    let depth = nominal + give as i32;
+                    assert!(depth <= last && depth >= 1);
+                    last = depth;
+                    diff += give as i32 - (r >= threshold) as i32;
+                    if r == cap || plies(full * PLY - r - 1) != nominal {
+                        assert_eq!(diff, 0, "gate {threshold}, cap {cap}, reduction {r}");
+                    }
+                }
+            }
+        }
+    }
 
     /// `own_size` gives the network's own answer; without it the factors by the
     /// men on the board and for a pawn on the seventh are in it.

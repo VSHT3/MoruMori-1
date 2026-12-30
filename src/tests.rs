@@ -419,6 +419,32 @@ fn hash_table_keeps_what_matters() {
     assert!(there().is_empty());
 }
 
+/// The table tells how often running the same move has cut: beside a result, not
+/// as part of its depth, kept by a cut without a move and gone with another one.
+#[test]
+fn hash_table_counts_the_run_of_a_cut() {
+    if !counts_runs() {
+        return;
+    }
+    let tt = TT::new(1);
+    let (mv, other) = (Move::new(12, 28, DOUBLE_PUSH), Move::new(6, 21, QUIET));
+    let put = |key: u64, mv: Move, told: i32| tt.store(key, mv, 10, 20, told, BOUND_LOWER, false, 0);
+    let seen = |key: u64| tt.probe(key, 0).map(|e| (e.depth, e.lent, e.run));
+    // Small keys share a bucket: a run must not make one position pass for another.
+    for (key, run) in [(1, 0), (2, 1), (3, 6), (4, RUN_MOST)] {
+        put(key, mv, 9 | run << RUN_AT | if key == 3 { LENT } else { 0 });
+    }
+    for (key, run) in [(1, 0), (2, 1), (3, 6), (4, RUN_MOST)] {
+        assert!(seen(key) == Some((9, key == 3, run as u8)));
+    }
+    assert!(seen(5).is_none());
+    put(4, Move::NONE, 10);
+    assert!(seen(4) == Some((10, false, RUN_MOST as u8)) && tt.probe(4, 0).unwrap().mv == mv);
+    // Shallower by far: the old result stays, with the newer move and no run.
+    put(4, other, 2);
+    assert!(seen(4) == Some((10, false, 0)) && tt.probe(4, 0).unwrap().mv == other);
+}
+
 /// A new hash size or thread count never needs room for two tables.
 #[test]
 fn old_table_goes_before_the_new_one() {

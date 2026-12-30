@@ -3,6 +3,7 @@
 //! beside `data`, so a torn write simply fails verification.
 
 use crate::machine::Crew;
+use crate::params::*;
 use crate::types::*;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
@@ -19,6 +20,28 @@ const AGE_MASK: u8 = 31;
 /// Added to the depth of a result that the first thread may count a ply deeper
 /// than it is (`Worker::signed`). No search is this deep, so the bit is free.
 pub const LENT: i32 = 128;
+
+/// Above the depth `store` is given: how often running the same move has cut
+/// here, beyond the first time. The table keeps it in the highest bits of the
+/// key, which the place of the bucket tells already (the smallest table has
+/// 2^14 buckets).
+pub const RUN_AT: u32 = 8;
+/// The most it counts.
+pub const RUN_MOST: i32 = (1 << RUN_BITS) - 1;
+const RUN_BITS: u32 = 4;
+
+/// Whether the table counts at all.
+#[inline(always)]
+pub fn counts_runs() -> bool {
+    f_settled() | f_run_late() | f_run_lead() | f_run_skip() != 0
+}
+
+/// What is left when `hash` is taken out of an entry of its position: nothing
+/// but the run.
+#[inline(always)]
+fn same(rest: u64) -> bool {
+    if counts_runs() { rest << RUN_BITS == 0 } else { rest == 0 }
+}
 
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
@@ -330,6 +353,8 @@ pub struct TTEntry {
     pub pv: bool,
     /// The first thread may borrow a ply here.
     pub lent: bool,
+    /// How often running `mv` has cut here, beyond the first time.
+    pub run: u8,
 }
 
 impl TTEntry {
@@ -375,6 +400,7 @@ fn unpack(d: u64) -> TTEntry {
         bound: (d >> 56 & 3) as u8,
         pv: d >> 58 & 1 != 0,
         lent: d >> 55 & 1 != 0,
+        run: 0,
     }
 }
 
@@ -497,10 +523,14 @@ impl TT {
     pub fn probe(&self, hash: u64, ply: usize) -> Option<TTEntry> {
         // Every slot is read, the first last: whether and where the position stands cannot be
         // foretold, and a wrong guess costs more than the four comparisons.
-        let mut found = 0;
+        let (mut found, mut left) = (0, 0);
         for e in self.bucket(hash).0.iter().rev() {
             let data = e[1].load(Relaxed);
-            found = std::hint::select_unpredictable(e[0].load(Relaxed) ^ data == hash, data, found);
+            let rest = e[0].load(Relaxed) ^ data ^ hash;
+            found = std::hint::select_unpredictable(same(rest), data, found);
+            if counts_runs() {
+                left = std::hint::select_unpredictable(same(rest), rest, left);
+            }
         }
         // (An empty slot is all zero.)
         if found == 0 {
@@ -508,6 +538,7 @@ impl TT {
         }
         let mut entry = unpack(found);
         entry.score = score_from_tt(entry.score, ply);
+        entry.run = (left >> (64 - RUN_BITS)) as u8;
         Some(entry)
     }
 
@@ -524,6 +555,7 @@ impl TT {
         ply: usize,
     ) {
         // The mark does not count when results are compared.
+        let mut run = (depth >> RUN_AT & RUN_MOST) as u64;
         let (depth, lent) = (depth & (LENT - 1), depth & LENT);
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
@@ -534,7 +566,7 @@ impl TT {
         // (Read once: another thread may write between two looks.)
         let known = bucket.0.each_ref().map(|e| e[1].load(Relaxed));
         for (i, (e, &data)) in bucket.0.iter().zip(&known).enumerate() {
-            ours |= ((data == 0) as u32 | (e[0].load(Relaxed) ^ data == hash) as u32) << i;
+            ours |= ((data == 0) as u32 | same(e[0].load(Relaxed) ^ data ^ hash) as u32) << i;
             let old_age = (data >> 59) as u8;
             let quality = (data >> 48 & 127) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32;
             // (Of equal ones the first, by the number below the quality.)
@@ -554,6 +586,8 @@ impl TT {
                 let old_age = (data >> 59) as u8;
                 if mv.is_none() {
                     mv = old.mv;
+                    // A cut without a move takes nothing back.
+                    run = (slot[0].load(Relaxed) ^ data ^ hash) >> (64 - RUN_BITS);
                 }
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.
@@ -569,7 +603,7 @@ impl TT {
             }
         }
         let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);
-        slot[0].store(hash ^ data, Relaxed);
+        slot[0].store(hash ^ data ^ run << (64 - RUN_BITS), Relaxed);
         slot[1].store(data, Relaxed);
     }
 

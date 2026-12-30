@@ -9,9 +9,7 @@ use super::*;
 pub(super) enum Plan {
     Principal,
     Front(i32),
-    /// `edge`: key of the position whose claim on this move the answer
-    /// renews (search/proof.rs), 0 for none.
-    Scout { look: i32, stands: i32, edge: u64 },
+    Scout { look: i32, stands: i32 },
 }
 
 /// Cancel unlike witnesses in pairs. A difference of one wasn't enough:
@@ -94,16 +92,11 @@ impl Round {
                     score
                 }
             }
-            Plan::Scout { look, stands, edge } => {
+            Plan::Scout { look, stands } => {
                 let d = plies(look).max(1);
                 w.stack[s].spared = full * PLY - look;
                 let mut score = -w.search(next, -alpha - 1, -alpha, d, child, true);
                 w.stack[s].spared = 0;
-                if edge != 0 && !w.stopped {
-                    let evidence = if score > alpha { proof::Evidence::None } else { w.stack[s + 1].evidence };
-                    let mv = w.stack[s].mv;
-                    w.claims.record(edge, mv, alpha, d, evidence);
-                }
                 if score > alpha && !w.stopped {
                     // Our existing second-look margins. Change the first
                     // question, not the standard needed to confirm it.

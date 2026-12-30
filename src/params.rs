@@ -62,13 +62,33 @@ params! {
     relay_repeat = 256, 0, 2048, 64.0;
     // Keep the draw repairs separate from the test of reply evidence.
     f_relay_draws = 0, 0, 1;
-    // The line behind a failed scout determines the next visit's depth.
-    // At 1.6M nodes the challenged lines took 2.61M nodes, the ordinary
-    // ones with two or more plies to gain 7.29M. With cost doubling per
-    // ply, +1/2 versus -1/4 pays roughly the same for the whole group.
-    f_proof = 0, 0, 1;
-    proof_open = 512, 0, 2048, 96.0;
-    proof_save = 256, 0, 1024, 48.0;
+    // Six forms that trials by coin inside the search asked for (EXPERIMENTS.md,
+    // "Settled refutations"), all from five plies on, in 1/1024 ply.
+    // The table counts how often running the same reply has refuted a position
+    // (`TTEntry::run`); alone, `f_settled` changes nothing. What a ply more buys
+    // falls with that count without an end. For each doubling of it:
+    f_settled = 0, 0, 1;
+    // a late move is spared so much,
+    f_run_late = 0, 0, 1;
+    settled_late = 1024, 0, 3072, 110.0;
+    // the first move of a node expected to fail so much,
+    f_run_lead = 0, 0, 1;
+    settled_lead = 768, 0, 3072, 110.0;
+    // and the word of the table stands for so much more depth.
+    f_run_skip = 0, 0, 1;
+    settled_skip = 768, 0, 2048, 90.0;
+    // Where a cut is expected, the effort spared a late move counts from here,
+    // steeper by so many 128ths.
+    f_cut_slope = 0, 0, 1;
+    cut_middle = 2048, 0, 5120, 120.0;
+    cut_steeper = 64, 0, 192, 8.0;
+    // Where none is, what goes beyond this counts less, by so many 128ths.
+    f_all_cap = 0, 0, 1;
+    all_from = 5120, 2048, 9216, 160.0;
+    all_less = 64, 0, 128, 7.0;
+    // Iterations of two plies from this depth on.
+    f_two_steps = 0, 0, 1;
+    two_from = 10, 4, 40, 2.0;
 
     // ----- The window at the root -----
     // Aspiration half-width at the start of an iteration.

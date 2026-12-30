@@ -14,7 +14,6 @@
 //! first look goes, and how deep a second look goes. The hash move is
 //! measured directly against all other moves instead (`singular`).
 
-mod proof;
 mod relay;
 
 use crate::attacks::{
@@ -110,6 +109,23 @@ pub fn init_tables() {
             }
         }
     }
+}
+
+/// 1024 log2(1 + run), for each count of a settled refutation (`TTEntry::run`).
+const SETTLED: [i32; RUN_MOST as usize + 1] =
+    [0, 1024, 1623, 2048, 2378, 2647, 2875, 3072, 3246, 3402, 3542, 3671, 3789, 3899, 4001, 4096];
+/// What the trials inside the search measured, and so what follows from them,
+/// begins this many plies from the leaves.
+const TRIED_FROM: i32 = 5;
+
+/// The depth of a look at a move that the table calls refuted. After several
+/// refutations by the same reply its word stands for some plies more: then the
+/// look goes no deeper than the entry, which answers it at once. So a settled
+/// move is asked again at its full depth, but not in every iteration.
+#[inline(always)]
+fn asked(d: i32, e: TTEntry) -> i32 {
+    let stands = (SETTLED[e.run as usize] * settled_skip()) >> 20;
+    if f_run_skip() != 0 && e.depth > 0 && d > e.depth && d - e.depth <= stands { e.depth } else { d }
 }
 
 #[inline(always)]
@@ -454,9 +470,6 @@ struct Stack {
     static_eval: i32,
     /// Actual reply that cut in this invocation, not the table's preferred move.
     witness: Move,
-    evidence: proof::Evidence,
-    /// What the table said about this node's question before its moves ran.
-    prior: proof::Prior,
     mv: Move,
     excluded: Move,
     /// The node may be cut only by a move, not by passing or by its evaluation.
@@ -483,8 +496,6 @@ struct Stack {
 const EMPTY_STACK: Stack = Stack {
     static_eval: NO_SCORE,
     witness: Move::NONE,
-    evidence: proof::Evidence::None,
-    prior: proof::Prior::Unknown,
     mv: Move::NONE,
     excluded: Move::NONE,
     must_move: false,
@@ -658,7 +669,6 @@ pub struct Worker {
     net: Option<&'static Network>,
     hist: Own<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
-    claims: proof::Book,
     nnue: Accumulators,
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
@@ -1456,7 +1466,6 @@ impl Worker {
             sh,
             hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
-            claims: proof::Book::default(),
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
@@ -2219,9 +2228,6 @@ impl Worker {
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
-        if f_proof() != 0 {
-            self.stack[ply + SS].evidence = proof::Evidence::None;
-        }
         if f_relay() != 0 {
             self.stack[ply + SS].witness = Move::NONE;
         }
@@ -2289,7 +2295,11 @@ impl Worker {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
-        let mut prior = proof::Prior::Unknown;
+        // What the table is told if the same move cuts again (`TTEntry::run`).
+        let ran = match entry {
+            Some(e) if counts_runs() && e.bound == BOUND_LOWER && e.depth > 0 => (e.run as i32 + 1).min(RUN_MOST) << RUN_AT,
+            _ => 0,
+        };
         if let Some(e) = entry {
             // The first thread borrows the last ply from a helper's result, and
             // whatever it finds with it is told to the table a ply less deep: so
@@ -2315,9 +2325,6 @@ impl Worker {
                     self.learn_cont(pt, &rows, -malus);
                 }
                 return self.no_less(pos, ply, e.score);
-            }
-            if f_proof() != 0 {
-                prior = proof::Prior::read(e, alpha, beta);
             }
         }
 
@@ -2579,7 +2586,8 @@ impl Worker {
                         if f_relay() != 0 {
                             self.stack[s].witness = mv;
                         }
-                        self.sh.tt.store(pos.table_key(), mv, score, raw_eval, self.honest(d + 1, owed), BOUND_LOWER, former_pv, ply);
+                        let run = if mv == tt_move { ran } else { 0 };
+                        self.sh.tt.store(pos.table_key(), mv, score, raw_eval, self.honest(d + 1, owed) | run, BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
                     }
                 }
@@ -2678,14 +2686,6 @@ impl Worker {
         let mut picker = Picker::new(tt_move, false);
         let alpha_before = alpha;
         let mut round = relay::Round::new(ply, depth, cut_node, pv_node, beta, testing);
-        // In the stack, not in locals, which would stay live across every
-        // child of every node. Written here, after the test with a move
-        // barred: that one runs on this very entry.
-        if f_proof() != 0 {
-            let here = &mut self.stack[s];
-            here.prior = prior;
-            here.evidence = proof::Evidence::None;
-        }
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut seen = 0usize;
@@ -2906,6 +2906,9 @@ impl Worker {
 
             // ----- How deep is the first look? -----
             let spared = own + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
+            // Where the trials have a say.
+            let tried_here = depth >= TRIED_FROM && !root && !testing;
+            let mut refuted = None;
             let plan = if depth >= 2 && seen > 1 + root as usize {
                 // The evaluation after the move, if it was asked for.
                 let mut stands = -INF;
@@ -2923,6 +2926,10 @@ impl Worker {
                             spared -= eff_child_good();
                         } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
                             spared += eff_child_bad();
+                            if counts_runs() && tried_here {
+                                refuted = Some(e);
+                                spared += f_run_late() * SETTLED[e.run as usize] * settled_late() / PLY;
+                            }
                         }
                     }
                 }
@@ -2971,6 +2978,15 @@ impl Worker {
                 if quiet && !in_check && !next.in_check() {
                     spared += round.price(&next);
                 }
+                if tried_here && !pv_node {
+                    // Where a cut is expected a likely move is worth much more depth
+                    // than an unlikely one, where none is, less than our sum says.
+                    if cut_node {
+                        spared += f_cut_slope() * (spared - cut_middle()) * cut_steeper() / 128;
+                    } else {
+                        spared -= f_all_cap() * (spared - all_from()).max(0) * all_less() / 128;
+                    }
+                }
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {
@@ -2980,16 +2996,12 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                // The deep group (10+ plies) alone covered a tenth of later
-                // reversals. The count excluded checks, root and partial searches.
-                let reviewed = f_proof() != 0 && depth >= 10 && quiet && !in_check && !next.in_check() && !root && !testing;
-                let (look, edge) = if reviewed && alpha.abs() < MATE_IN_MAX {
-                    let key = pos.table_key();
-                    (self.claims.schedule(key, mv, alpha, look, new_depth), key)
-                } else {
-                    (look, 0)
-                };
-                relay::Plan::Scout { look, stands, edge }
+                let look = refuted.map_or(look, |e| {
+                    let d = plies(look).max(1);
+                    let less = asked(d, e);
+                    if less < d { less * PLY } else { look }
+                });
+                relay::Plan::Scout { look, stands }
             } else if !pv_node || seen > 1 {
                 let mut d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
                 // The more the evaluation lies above beta, the less will show it.
@@ -3000,6 +3012,18 @@ impl Worker {
                     if less != 0 {
                         d = plies(d * PLY - less).max(d.min(1));
                     }
+                }
+                // The first move of a node that is to fail gets nearly the full
+                // depth, also where the same reply has met it many times over.
+                if (f_run_lead() | f_run_skip()) != 0
+                    && tried_here
+                    && !cut_node
+                    && let Some(e) = self.probe(&next, ply + 1)
+                    && e.bound & BOUND_LOWER != 0
+                    && -e.score <= alpha
+                {
+                    d = plies(d * PLY - f_run_lead() * SETTLED[e.run as usize] * settled_lead() / PLY).max(1);
+                    d = asked(d, e);
                 }
                 relay::Plan::Front(d)
             } else {
@@ -3020,9 +3044,6 @@ impl Worker {
             }
 
             if score > best_score {
-                if f_proof() != 0 {
-                    self.stack[s].evidence = self.stack[s + 1].evidence;
-                }
                 best_score = score;
                 if score > alpha {
                     best_move = mv;
@@ -3153,7 +3174,8 @@ impl Worker {
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
             // A cut rests on the move that made it, anything else on all of them.
             let owed = if best_score >= beta { owed_last } else { owed_before };
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, self.signed(depth, owed), bound, keep_pv, ply);
+            let run = if best_score >= beta && best_move == tt_move { ran } else { 0 };
+            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, self.signed(depth, owed) | run, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
@@ -3164,10 +3186,6 @@ impl Worker {
             {
                 self.learn_correction(pos, ply, best_score - own_eval, depth);
             }
-        }
-        if f_proof() != 0 {
-            let here = &mut self.stack[s];
-            here.evidence = here.prior.resolve(here.evidence, best_score >= beta);
         }
         if root || testing { best_score } else { self.no_less(pos, ply, best_score) }
     }
@@ -3278,7 +3296,6 @@ impl Worker {
         self.stopped = false;
         self.level_ms = u64::MAX;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-        self.claims.begin();
         self.hist.low.fill(0);
         self.null_floor = 0;
         if hist_keep() < 100 {
@@ -3349,6 +3366,11 @@ impl Worker {
         let mut printed = Move::NONE;
 
         for depth in 1..=max_depth {
+            // By two plies at a time, once the first iterations have put the moves in order.
+            let double = f_two_steps() != 0 && depth > two_from() && depth != max_depth;
+            if double && (depth - two_from()) % 2 != 0 {
+                continue;
+            }
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
             let score = self.aspire(pos, depth, result.score, result.best);
@@ -3386,7 +3408,7 @@ impl Worker {
             }
             let score = result.score;
             if result.best == prev_best {
-                self.settled += 1;
+                self.settled += 1 + double as i32;
             } else {
                 self.settled = 0;
                 prev_best = result.best;
@@ -3425,6 +3447,9 @@ impl Worker {
                         expected.fill(now);
                     }
                     expected[depth as usize % TRAVEL] = now;
+                    if double {
+                        expected[(depth - 1) as usize % TRAVEL] = now;
+                    }
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
@@ -4526,7 +4551,7 @@ mod slow_tests {
         let mut w = Worker::new(0, Shared::new(1, 1));
         let pos = Position::startpos();
         let mv = pos.parse_move("e2e4").unwrap();
-        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, lent: false };
+        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, lent: false, run: 0 };
         let s = 2 + SS;
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
             (w.stack[slot].cutoffs, w.stack[slot].static_eval) = (70 + n as i32, 20);

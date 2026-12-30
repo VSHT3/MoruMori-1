@@ -723,6 +723,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The game ruler on 36 matches it had not seen (2026-12-26) |  | measured |
 | The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25) |  | measured |
 | Error on nodes of the search beside error on boards of games: which one follows the matches? (offline, 2026-12-27) | `f_e_tempo` | measured |
+| An exam played by one of the networks it compares favours that network by about 2% (offline, 2026-12-28) |  | measured |
 | Can the same games tell more? |  | measured |
 | Generated rules for late moves: 213 pairs of facts (`rules/three-generated`) |  | rejected |
 | Is the factorial's speed column right? | `speed/lead-hung`, `f_s_high_calm`, `f_promise`, `--freed` | measured |
@@ -14065,6 +14066,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | One board is no test: warm tables, several sets of constants, and the last release beside it (2026-12-26) | a win by zugzwang seen 24 of 24 times by 0.3.2, 0 to 13 by the candidate, 24 with its mend | a measurement |
 | What more nodes change in our moves (853 positions, 100,000 to 6,400,000 nodes) | four times the nodes change 31, 28 and 23% of the moves; about a quarter of the changes are for the worse at each step | a measurement |
 | Error on nodes of the search beside error on boards of games: which one follows the matches? (offline, 2026-12-27) | all 115 played pairs: correlation +0.68 for boards of games, +0.59 for quiet nodes, together 10.2 Elo off where "always 0" is 16.5; the 102 within 25 Elo: +0.25 and +0.44, lead of the nodes 0.18 (-0.06 to 0.47), its line of 0.2 missed | a measurement; the rule "better on games and not worse on nodes" would have let 28 of 31 clear winners through and stopped 19 of 25 clear losers, boards of games alone 28 and 16 |
+| An exam played by one of the networks it compares favours that network by about 2% (offline, 2026-12-28) | `pp1024g8i` and `j` against 0.3.3's network: +2.06 and +1.74 +/- 0.22% error on that network's own games and scores, -0.17 and -0.15 +/- 0.18% on games of the network before all three | a measurement and a rule: judge no network on games, scores or results of one of those compared |
 | Can the same games tell more? The factorial's games read in other ways | scores, length, node use, early ends and openings: 1.0 to 1.1 times as many games, or misled by style; two spreads instead of one: right about the size of the promise, no better choice | a measurement: no new witness; a second reading beside the first (`tools/factorial-two`) |
 | Generated rules for late moves: 213 pairs of facts, a third of a ply more against less | random mixes cost 9 +/- 15 Elo; rules that mild give one night 0.6 standard deviations of signal | rejected before a night was spent |
 | Is the factorial's speed column right? The tune build against the plain one, on the same trees | right to 0.2% for most switches, 0.7% at most, 1.8% for the 25 terms; the second night's six rules run 2.4 to 4.0% faster in clean code | a measurement: the column stays, `scripts/plain_speed.py` mends it |
@@ -16502,6 +16504,34 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Of the matches in the table of misses, those of `rl-v03`, `rl-v08`, `res-h7l0`, `res-r2` and `hl-sp0` have no record of their own in this file;
   their results come from the list of played pairs.
 - Verdict: a measurement.
+- Code: none in the repository.
+
+### An exam played by one of the networks it compares favours that network by about 2% (offline, 2026-12-28)
+
+- Damián's agent, on a warning by Alexander's agent. No games were played for it.
+- What and why: `pp1024g8i` and `j` read 2% worse than 0.3.3's network `h` on the games of generation `v035d`, yet `i` had played level with it (+1.2 +/- 6.4 at 60+0.6).
+  `v035d` was played and scored by `h` itself. So the same files were read again with one of the two causes taken away at a time.
+- Error to the score against `h`, the three networks of each weighed by their share of a search, 13 men and more; + is worse than `h`, margins 95% by game:
+
+  | Boards | Played by | Scored by | `i` | `j` |
+  |---|---|---|---|---|
+  | `v035d`, games, 4.6M | `h` | `h` | +2.06 +/- 0.22% | +1.74 +/- 0.22% |
+  | 0.27M of them | `h` | `h` | +2.20 +/- 0.59% | +1.97 +/- 0.59% |
+  | **the same 0.27M** | `h` | the network before `h`, 5,000 nodes | **+1.47 +/- 0.59%** | **+1.02 +/- 0.59%** |
+  | **`v034`, games, 1.7M** | the network before `h` | itself | **-0.17 +/- 0.18%** | **-0.15 +/- 0.18%** |
+  | games of 20,000 nodes a move, up to 21 men, 0.13M | the network before `h` | itself | +0.09 +/- 0.77% | +0.01 +/- 0.73% |
+  | nodes of search trees, 0.1M | the network before `h` | itself | +0.15 +/- 0.83% | +0.52 +/- 0.89% |
+  | results of the games, `v035d` / `v034` | | | +0.90 +/- 0.15 / -0.01 +/- 0.09% | +0.63 +/- 0.15 / -0.01 +/- 0.09% |
+
+- What we learned: about 2% of error is 7 Elo by our exchange, enough to throw a level network away. The scores make 0.7 and 0.9 of it (+/- 0.3), the choice of
+  boards the rest: new scores alone do not mend it, for `h` steered its games to boards it judges well. Depth is not the cause.
+- A second trap: the last stage on results alone, which lost 21.4 +/- 6.6 Elo, reads 4.7% better on `v035d`'s games; on `v034` it is worse on games
+  (+0.76 +/- 0.22%) and much worse on nodes of the search (+23.4 +/- 1.2%).
+- **The rule: judge no network on games, scores or results of one of those compared;** take the generation before both. First read two networks that are level in play: more than
+  1% apart, and the exam is not used. A known loser has to read worse on nodes and starts.
+- Older readings on such boards were read again: the polish and 768 wide stay closed (their records). "Error on nodes of the search beside error on boards of games" read `v035d` too;
+  its pairs with `h` in them were not counted again.
+- Verdict: a measurement and a rule.
 - Code: none in the repository.
 
 ### Can the same games tell more?

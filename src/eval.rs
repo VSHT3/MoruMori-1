@@ -132,6 +132,32 @@ pub fn mating_a_lone_king(pos: &Position) -> Option<i32> {
     lone_king(pos, if lone(WHITE) { BLACK } else { WHITE })
 }
 
+/// Whether a lone king holds the corner against pawns of one edge file and bishops
+/// that never attack the square they promote on: from the corner or beside it nothing
+/// drives it away, whoever is to move. The network took such boards for won by three
+/// pawns. (Common knowledge.)
+#[inline(always)]
+pub fn corner_is_held(pos: &Position) -> bool {
+    pos.pieces[KNIGHT] | pos.pieces[ROOK] | pos.pieces[QUEEN] == 0 && pos.pieces[PAWN] != 0 && holds_corner(pos)
+}
+
+fn holds_corner(pos: &Position) -> bool {
+    const FILE_A: u64 = 0x0101_0101_0101_0101;
+    const DARK: u64 = 0xAA55_AA55_AA55_AA55;
+    let strong = if pos.colors[BLACK] & (pos.colors[BLACK] - 1) == 0 { WHITE } else { BLACK };
+    let weak = pos.colors[strong ^ 1];
+    let pawns = pos.pieces[PAWN];
+    if weak & (weak - 1) != 0 || pawns & !FILE_A != 0 && pawns & !(FILE_A << 7) != 0 {
+        return false;
+    }
+    let corner = (if pawns & FILE_A != 0 { 0 } else { 7 }) + (if strong == WHITE { 56 } else { 0 });
+    let shade = if DARK >> corner & 1 != 0 { DARK } else { !DARK };
+    let king = pos.king_sq(strong ^ 1);
+    pos.pieces[BISHOP] & shade == 0
+        && (file_of(king) as i32 - file_of(corner) as i32).abs() <= 1
+        && (rank_of(king) as i32 - rank_of(corner) as i32).abs() <= 1
+}
+
 #[cold]
 fn lone_king(pos: &Position, strong: usize) -> Option<i32> {
     const DARK: u64 = 0xAA55_AA55_AA55_AA55;
@@ -316,4 +342,34 @@ pub fn evaluate(pos: &Position) -> i32 {
     let phase = phase.min(24);
     let score = (mg_score * phase + eg_score * (24 - phase)) / 24;
     (if pos.stm == WHITE { score } else { -score }) + TEMPO
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_corner_is_a_draw() {
+        crate::attacks::init();
+        for (fen, held) in [
+            // A light bishop, h8 dark: held from the corner and from beside it.
+            ("7k/8/8/7P/6K1/3B4/8/8 w - - 0 1", true),
+            ("8/6k1/8/7P/6K1/3B4/8/8 b - - 0 1", true),
+            ("6k1/8/7P/7P/6K1/3B4/6B1/8 w - - 0 1", true),
+            // The other shade, the king too far, a pawn elsewhere, a pawn of the defender.
+            ("7k/8/8/7P/6K1/4B3/8/8 w - - 0 1", false),
+            ("8/5k2/8/7P/6K1/3B4/8/8 w - - 0 1", false),
+            ("7k/8/8/6PP/6K1/3B4/8/8 w - - 0 1", false),
+            ("7k/p7/8/7P/6K1/3B4/8/8 w - - 0 1", false),
+            // On the other side of the board, and for black.
+            ("k7/8/8/P7/1K6/4B3/8/8 b - - 0 1", true),
+            ("k7/8/8/P7/1K6/3B4/8/8 b - - 0 1", false),
+            ("8/8/3b4/1k6/p7/8/8/1K6 w - - 0 1", false),
+            ("8/8/4b3/1k6/p7/8/8/1K6 w - - 0 1", true),
+            // Bare pawns.
+            ("7k/8/8/7P/6K1/8/8/8 w - - 0 1", true),
+        ] {
+            assert_eq!(corner_is_held(&Position::from_fen(fen).unwrap()), held, "{fen}");
+        }
+    }
 }

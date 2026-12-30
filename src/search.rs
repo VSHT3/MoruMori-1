@@ -1792,7 +1792,12 @@ impl Worker {
     #[inline(always)]
     fn is_draw(&self, pos: &Position, ply: usize) -> bool {
         // Nothing repeats within three moves of a capture or a pawn's move.
-        if pos.halfmove < 4 { pos.is_insufficient_material() } else { self.is_draw_late(pos, ply) }
+        if pos.halfmove < 4 { Self::cannot_be_won(pos) } else { self.is_draw_late(pos, ply) }
+    }
+
+    #[inline(always)]
+    fn cannot_be_won(pos: &Position) -> bool {
+        pos.is_insufficient_material() || eval::corner_is_held(pos)
     }
 
     fn is_draw_late(&self, pos: &Position, ply: usize) -> bool {
@@ -1800,7 +1805,7 @@ impl Worker {
             // Checkmate delivered by the hundredth half-move still counts.
             return !pos.in_check() || pos.legal_moves().len != 0;
         }
-        if pos.is_insufficient_material() {
+        if Self::cannot_be_won(pos) {
             return true;
         }
         let n = self.keys.len();
@@ -3152,6 +3157,7 @@ impl Worker {
         let mut recent = [0i32; 16];
         // Expected score, in thousandths, after each of the last iterations.
         let mut expected = [0f64; TRAVEL];
+        let hard = self.hard_ms;
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
@@ -3238,6 +3244,13 @@ impl Worker {
                         * (hi - lo).max(3.0).sqrt();
                     let target = soft_ms as f64 * scale;
                     self.target_ms = if self.held.is_none() { target } else { f64::MAX };
+                    // Where every one of the last iterations found the draw and nothing
+                    // else, the next may not run on to the hard stop: it would find it again.
+                    if self.held.is_none() && !limits.ponder {
+                        let dead = expected.iter().all(|e| (e - 500.0).abs() <= tm_dead() as f64);
+                        let most = (target * tm_dead_most() as f64 / 100.0) as u64;
+                        self.hard_ms = if dead { hard.min(most.max(1)) } else { hard };
+                    }
                     // (A score that has risen would win more time here.)
                     if self.time_is_up(target) || self.over {
                         break;

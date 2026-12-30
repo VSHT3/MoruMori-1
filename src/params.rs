@@ -383,6 +383,10 @@ params! {
     tm_soft = 82, 30, 120, 4.0;
     tm_share = 110, 101, 160, 3.0;
     tm_travel = 740, 150, 1500, 25.0;
+    // A dead draw: the expected score of the last iterations within so many thousandths
+    // of a half. Then an iteration ends at the latest at this percentage of the target.
+    tm_dead = 3, 0, 50;
+    tm_dead_most = 200, 100, 1000;
     // The clock is planned over the moves that will probably come (`planned` and
     // `portion` in search.rs). These numbers are counts from our own games.
     // A search takes (men + tm_taken_men) / tm_taken_div of its target.

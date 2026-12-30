@@ -490,6 +490,8 @@ struct Stack {
     static_eval: i32,
     mv: Move,
     excluded: Move,
+    /// Depth that the first look at the move being tried was spared.
+    spared: i32,
     /// The node may be cut only by a move, not by passing or by its evaluation.
     must_move: bool,
     /// Row of the continuation-history table for the move made at this ply.
@@ -512,6 +514,7 @@ const EMPTY_STACK: Stack = Stack {
     static_eval: NO_SCORE,
     mv: Move::NONE,
     excluded: Move::NONE,
+    spared: 0,
     must_move: false,
     cont: CONT_NONE,
     extended: 0,
@@ -2283,6 +2286,14 @@ impl Worker {
         }
         self.stack[s].static_eval = own;
         let ruler = Ruler::new(doubt);
+        if f_hind() != 0 && !root && !testing && !must_move && !in_check && previous.static_eval != NO_SCORE {
+            let swing = own + previous.static_eval;
+            if previous.spared >= 3 * PLY && swing <= 0 {
+                depth += PLY;
+            } else if previous.spared >= PLY && depth >= 2 * PLY && !former_pv && swing > 122 {
+                depth -= PLY;
+            }
+        }
         self.stack[s + 1].excluded = Move::NONE;
         self.stack[s].extended = if root { 0 } else { previous.extended };
 
@@ -2305,7 +2316,6 @@ impl Worker {
         // asks this one number, in bits: leave the node at once, try the pass or a
         // capture first, look less at late moves, expect the contrary of the child.
         let word = word(depth);
-        let handed = expect;
         let mut expect = expect;
         let mut room = MaybeUninit::uninit();
         let mut at = None;
@@ -2344,7 +2354,6 @@ impl Worker {
             // 0 to 1.5%: so the first doubt of lead counts most.)
             if depth >= null_from()
                 && expect > 0
-                && (f_pn() == 0 || handed > 0)
                 && !test_hash
                 && !must_move
                 && value >= beta
@@ -2412,7 +2421,6 @@ impl Worker {
             let bar = beta + doubt * probcut_far() / BIT;
             if depth >= probcut_from()
                 && expect > 0
-                && (f_pn() == 0 || handed > 0)
                 && beta.abs() < MATE_IN_MAX
                 && !entry.is_some_and(|e| e.bound != BOUND_NONE && e.score < bar)
                 && (tt_move.is_none() || tt_move.is_noisy())
@@ -2451,7 +2459,7 @@ impl Worker {
 
         // No hash move at a node that matters: a shallower search finds one, and the
         // next iteration comes back with it. (Like idea: Schröder's Rebel.)
-        if depth >= blind_from() && tt_move.is_none() && (pv_node || if f_pb() != 0 { handed } else { expect } > 0) && !testing {
+        if depth >= blind_from() && tt_move.is_none() && (pv_node || expect > 0) && !testing {
             depth -= blind_less();
         }
 
@@ -2500,13 +2508,12 @@ impl Worker {
 
         // ----- What speaks against every move here -----
         // Bits by which a late move is likelier to stay below alpha than elsewhere.
-        let asked = if f_pp() != 0 { handed } else { expect };
-        let against_all = (law_alone() * alone - law_prior() * asked) / BIT + law_taking() * tt_noisy as i32;
+        let against_all = law_alone() * alone / BIT + law_taking() * tt_noisy as i32;
         let hopeless = |alpha: i32| {
             if in_check || alpha.abs() >= MATE_IN_MAX { 0 } else { ruler.doubts(alpha - value).clamp(-word_above(), word_most()) }
         };
         // And bits that say how little a mistake would cost.
-        let price = asked.max(0) * price_expect() / BIT
+        let price = expect.max(0) * price_expect() / BIT
             - price_free()
             - price_pv() * pv_node as i32
             - price_mark() * former_pv as i32;
@@ -2551,7 +2558,7 @@ impl Worker {
             let mut said = 0;
             if seen > 1 {
                 // ----- The odds of the move -----
-                let may_go = prunable && best_score > -MATE_IN_MAX;
+                let may_go = prunable && best_score > -MATE_IN_MAX && !(pv_node && seen as i32 <= f_rivals());
                 let lapse = if promised.abs() >= MATE_IN_MAX { 0 } else { ruler.doubts(promised - best_score).clamp(0, lapse_most()) };
                 let lapse = lapse * need_lapse() / BIT;
                 let facts = against_all + law_refuted() * self.stack[s].refuted / BIT;
@@ -2581,6 +2588,8 @@ impl Worker {
                         }
                     }
                     said = says;
+                    unlikely -= at.danger.stake(pt, mv.from(), mv.to()) * f_stake() / 32
+                        + f_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
                 } else {
                     let late = doublings(seen);
                     let history = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
@@ -2617,6 +2626,14 @@ impl Worker {
                 new_depth += extension;
                 self.stack[s].extended += (extension - PLY).max(0);
             }
+            if f_first() > 0 && seen == 1 && !root && !pv_node && !testing && !test_hash && !in_check
+                && depth >= 3 * PLY / 2 && depth < 9 * PLY / 2
+                && (beta - 50..beta).contains(&value)
+                && self.stack[s].extended < se_most()
+            {
+                new_depth += f_first();
+                self.stack[s].extended += f_first();
+            }
             let hands_on = |bits: i32| bits.clamp(-expect_least(), expect_most());
             let mut score = 0;
 
@@ -2630,7 +2647,7 @@ impl Worker {
                         let lead = ruler.doubts(value - beta).clamp(0, lead_most());
                         look = (look - lead_less() * lead / BIT).max(look.min(look_least()));
                     }
-                    score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, hands_on(if f_pc() != 0 { -handed } else { -expect }));
+                    score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, hands_on(-expect));
                 }
             } else {
                 let mut look = new_depth;
@@ -2654,10 +2671,19 @@ impl Worker {
                     }
                     look = (new_depth - spared(unlikely)).clamp(look_least(), new_depth + law_over());
                 }
+                self.stack[s].spared = new_depth - look;
                 score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, hands_on(unlikely));
+                self.stack[s].spared = 0;
+                if f_deeper() != 0 && score > alpha && !root && !self.stopped {
+                    new_depth += (score > best_score + 44 + 2 * plies(new_depth)) as i32 * PLY;
+                    new_depth -= (score < best_score + 9) as i32 * PLY;
+                }
                 if score > alpha && look < new_depth && !self.stopped {
                     score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, expect_again());
                 }
+            }
+            if f_leaf() > 0 && new_depth < leaf_from() && quiet && score > alpha && score <= alpha + f_leaf() && !pv_node && !self.stopped {
+                score = -self.search(&next, -alpha - 1, -alpha, PLY, ply + 1, expect_again());
             }
             if pv_node && (seen == 1 || score > alpha) && !self.stopped {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, 0);

@@ -170,12 +170,10 @@ params! {
     law_refuted = 1520, 0, 6000, 130.0;
     refuted_rate = 128, 16, 512, 12.0;
     // Beside a hash move that takes; for each doubt by which the hash move beat all
-    // others alone, up to a limit; and for each bit by which the node above expected
-    // this one to fail low.
+    // others alone, up to a limit.
     law_taking = 1150, -500, 4000, 100.0;
     law_alone = 700, -500, 3000, 80.0;
     alone_most = 7168, 1024, 16000, 400.0;
-    law_prior = 270, -256, 1024, 25.0;
     // Off for a check. On for a quiet that loses something in the exchange, and more if
     // that is so many centipawns; on for a capture that loses.
     law_gives = 1480, 0, 5000, 130.0;
@@ -201,9 +199,9 @@ params! {
     // ----- What a mistake costs, in bits -----
     // Bits that a late move has free. On for each bit that this node was expected to
     // fail high, up to a limit; off for the principal variation and a node once on it.
-    price_free = 2500, -2000, 9000, 170.0;
+    price_free = 4000, -2000, 9000, 170.0;
     price_expect = 512, 0, 1536, 30.0;
-    price_pv = 4096, 0, 9000, 220.0;
+    price_pv = 2000, 0, 9000, 220.0;
     price_mark = 1900, 0, 6000, 150.0;
     expect_most = 5120, 1024, 12000, 300.0;
     expect_least = 2560, 0, 12000, 300.0;
@@ -249,17 +247,20 @@ params! {
     node_refuted = 1880, 0, 6000, 130.0;
     node_high = 1500, 0, 6000, 120.0;
     node_low = 3300, 0, 9000, 180.0;
-    f_pn = 0, 0, 1;
-    f_pb = 0, 0, 1;
-    f_pp = 0, 0, 1;
-    f_pc = 0, 0, 1;
     f_slack = 512, -1024, 1024;
     f_whole = 0, 0, 1;
     f_sharp = 0, 0, 1;
     f_near = 0, 0, 1;
+    f_leaf = 0, 0, 400;
+    f_first = 0, 0, 2048;
+    f_stake = 0, 0, 200;
+    f_attack = 0, 0, 6000;
+    f_deeper = 0, 0, 1;
+    f_hind = 0, 0, 1;
+    f_rivals = 0, 0, 20;
     // Bits at which it is left at once: at no depth, and more for each ply.
-    need_leave = 5600, 2000, 14000, 170.0;
-    need_leave_ply = 60, -400, 1000, 25.0;
+    need_leave = 3000, 2000, 14000, 170.0;
+    need_leave_ply = 600, -400, 1000, 25.0;
     // Null move: depth taken off, for each ply of it, for the first doubt of
     // lead, for each doubt, at most so much for these.
     null_less = 5000, 2048, 8192, 250.0;
@@ -271,7 +272,7 @@ params! {
     // each ply below beta, but for this much.
     null_from = 2560, 1024, 6000, 200.0;
     null_ease = 580, 0, 2000, 50.0;
-    null_ask = 2040, -2000, 8000, 300.0;
+    null_ask = 0, -2000, 8000, 300.0;
     // Share (1/128) of the way from the depth of the test to the node's own at
     // which the hash table hears of a cut by the null move.
     null_told = 64, 0, 128, 7.0;

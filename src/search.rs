@@ -1906,6 +1906,7 @@ impl Worker {
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
+        let _frame=crate::slice::enter(pos,0,ply);
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
@@ -2216,6 +2217,7 @@ impl Worker {
     ) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
+        let _frame=crate::slice::enter(pos,depth,ply);
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
@@ -2271,6 +2273,7 @@ impl Worker {
             // (Not where only a move may cut: that look has to be made.)
             let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move;
             if !pv_node && (e.depth >= depth || borrows) && pos.halfmove < 90 && e.settles(alpha, beta) {
+                crate::slice::answered(e,beta,depth);
                 if borrows {
                     self.borrowed += 1;
                 }
@@ -2689,6 +2692,8 @@ impl Worker {
         let mut owed_last = owed_before;
 
         self.keys.push(pos.hash);
+        let before_moves=crate::slice::mark();
+        let mut opener=Move::NONE;
         while let Some(mv) = picker.next(pos, self, Some(at)) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
@@ -2837,6 +2842,8 @@ impl Worker {
             self.stack[s].number = seen as i32;
             owed_last = self.borrowed;
             let nodes_before = self.nodes;
+            let last=crate::slice::mark();
+            if tried==1 {opener=mv;}
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             if first {
@@ -3005,6 +3012,23 @@ impl Worker {
                         self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
                     }
                     if score >= beta {
+                        if !pv_node && !testing && !root {
+                            crate::slice::link(mv,beta);
+                            if tried>1 {
+                                // Tag groups are mutually exclusive. Bit 0:
+                                // expects a cut, 1: check, 2: quiet winner,
+                                // 3: quiet opener, 4..5: origin of the lead,
+                                // 6..7: winning try, 8..9: depth, 10: formerly PV.
+                                let source = if opener!=tt_move {0} else if entry.is_some_and(|e|e.bound==BOUND_LOWER) {
+                                    1
+                                } else if entry.is_some_and(|e|e.bound==BOUND_UPPER) {2} else {3};
+                                let number=if tried==2 {0} else if tried<=4 {1} else if tried<=8 {2} else {3};
+                                let tag = cut_node as u16 | (in_check as u16)<<1 | (quiet as u16)<<2
+                                    | ((!opener.is_noisy()) as u16)<<3 | source<<4 | number<<6
+                                    | (crate::slice::band(depth) as u16)<<8 | (former_pv as u16)<<10;
+                                crate::slice::remember(before_moves,last,1+tag);
+                            }
+                        }
                         cut_cost = self.nodes - nodes_before;
                         break;
                     }
@@ -3236,6 +3260,7 @@ impl Worker {
         self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;
         self.nodes = 0;
+        crate::slice::begin();
         self.stopped = false;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
@@ -3416,6 +3441,7 @@ impl Worker {
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }
+        crate::slice::finish(self.nodes);
         result
     }
 

@@ -34,6 +34,7 @@ mod position;
 mod relabel;
 mod review;
 mod search;
+mod slice;
 #[cfg(single)]
 mod single;
 #[cfg(test)]

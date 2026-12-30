@@ -498,14 +498,19 @@ impl TT {
         // Every slot is read, the first last: whether and where the position stands cannot be
         // foretold, and a wrong guess costs more than the four comparisons.
         let mut found = 0;
-        for e in self.bucket(hash).0.iter().rev() {
+        let mut index = 0;
+        for (i,e) in self.bucket(hash).0.iter().enumerate().rev() {
             let data = e[1].load(Relaxed);
-            found = std::hint::select_unpredictable(e[0].load(Relaxed) ^ data == hash, data, found);
+            if e[0].load(Relaxed) ^ data == hash {
+                found = data;
+                index = i;
+            }
         }
         // (An empty slot is all zero.)
         if found == 0 {
             return None;
         }
+        crate::slice::hit(place(hash,self.buckets.len())*BUCKET_ENTRIES+index);
         let mut entry = unpack(found);
         entry.score = score_from_tt(entry.score, ply);
         Some(entry)
@@ -540,10 +545,15 @@ impl TT {
             // (Of equal ones the first, by the number below the quality.)
             worst = worst.min(quality * BUCKET_ENTRIES as i32 + i as i32);
         }
-        let mut slot = &bucket.0[worst as usize % BUCKET_ENTRIES];
+        let mut index=worst as usize % BUCKET_ENTRIES;
+        let mut slot = &bucket.0[index];
+        let mut inherited=false;
+        let base=place(hash,self.buckets.len())*BUCKET_ENTRIES;
+        let slots=self.buckets.len()*BUCKET_ENTRIES;
         if ours != 0 {
             let i = ours.trailing_zeros() as usize % BUCKET_ENTRIES;
             slot = &bucket.0[i];
+            index=i;
             let data = known[i];
             if data != 0 {
                 // An evaluation is never worth more than what is already known.
@@ -554,6 +564,7 @@ impl TT {
                 let old_age = (data >> 59) as u8;
                 if mv.is_none() {
                     mv = old.mv;
+                    inherited=!mv.is_none();
                 }
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.
@@ -561,6 +572,7 @@ impl TT {
                 {
                     if mv != old.mv {
                         let patched = (data & !0xFFFF) | mv.0 as u64;
+                        crate::slice::write(base+i,slots,hash,mv,0,0,BOUND_NONE,true);
                         slot[0].store(hash ^ patched, Relaxed);
                         slot[1].store(patched, Relaxed);
                     }
@@ -569,6 +581,7 @@ impl TT {
             }
         }
         let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);
+        crate::slice::write(base+index,slots,hash,mv,score,depth,bound,inherited);
         slot[0].store(hash ^ data, Relaxed);
         slot[1].store(data, Relaxed);
     }

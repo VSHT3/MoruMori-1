@@ -1750,6 +1750,29 @@ impl Worker {
         }
     }
 
+    /// Whether the iteration after this one goes two plies deeper. The one between
+    /// costs two fifths of what it leads to and makes that hardly any cheaper. But
+    /// where two would run far beyond what this search may take, it takes one:
+    /// a single step from just before the target ends at up to 1.5 times it.
+    fn takes_two(&self, depth: i32, limits: &Limits) -> bool {
+        if f_two_steps() == 0 || depth < two_from() {
+            return false;
+        }
+        let nodes = self.nodes.max(self.sh.total_nodes()) as f64;
+        let (spent, room) = if self.target_ms != f64::MAX {
+            (self.spent_ms() as f64, self.target_ms * 1.5)
+        } else if self.hard_ms != u64::MAX {
+            (self.spent_ms() as f64, self.hard_ms as f64)
+        } else if let Some(n) = limits.soft_nodes {
+            (nodes, n as f64 * 1.5)
+        } else if self.node_limit != u64::MAX {
+            (nodes, self.node_limit as f64)
+        } else {
+            return true;
+        };
+        spent * two_growth() as f64 / 100.0 <= room
+    }
+
     /// The reply to `best` to expect: from its line, or else the hash table's.
     fn reply(&self, pos: &Position, best: Move, line: &[Move]) -> Move {
         if best.is_none() {
@@ -3365,12 +3388,10 @@ impl Worker {
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
-        for depth in 1..=max_depth {
-            // By two plies at a time, once the first iterations have put the moves in order.
-            let double = f_two_steps() != 0 && depth > two_from() && depth != max_depth;
-            if double && (depth - two_from()) % 2 != 0 {
-                continue;
-            }
+        let mut next = 1;
+        while next <= max_depth {
+            let depth = next;
+            let double = depth > result.depth + 1;
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
             let score = self.aspire(pos, depth, result.score, result.best);
@@ -3487,6 +3508,7 @@ impl Worker {
                     }
                 }
             }
+            next = depth + 1 + (depth + 2 <= max_depth && self.takes_two(depth, limits)) as i32;
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;

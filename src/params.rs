@@ -86,9 +86,11 @@ params! {
     f_all_cap = 0, 0, 1;
     all_from = 5120, 2048, 9216, 160.0;
     all_less = 64, 0, 128, 7.0;
-    // Iterations of two plies from this depth on.
+    // Iterations of two plies from this depth on, where the effort they take, so
+    // many hundredths of what is spent by then, fits the time for the move.
     f_two_steps = 0, 0, 1;
     two_from = 10, 4, 40, 2.0;
+    two_growth = 250, 100, 500, 14.0;
 
     // ----- The window at the root -----
     // Aspiration half-width at the start of an iteration.

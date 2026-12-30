@@ -1576,17 +1576,6 @@ impl Worker {
         self.learn_cont(pt, &at.rows, bonus);
     }
 
-    /// The correction tables this thread teaches and asks: those of all, or its
-    /// own if it is alone; and how many times the slots of one thread they have,
-    /// as a power of two.
-    #[inline(always)]
-    fn corrections(&self) -> (&[AtomicI16], i32) {
-        match &self.sh.common {
-            Some(common) => (&common.corr, common.more),
-            None => (&self.hist.corr, 0),
-        }
-    }
-
     /// Slots of the correction tables for `pos`, the position at `ply`.
     #[inline(always)]
     fn corr_slots(&self, pos: &Position, ply: usize, more: i32) -> [usize; CORR_TABLES] {
@@ -1610,9 +1599,18 @@ impl Worker {
     /// Ask for the correction-history entries `correction` will read at `pos`.
     #[inline(always)]
     fn prefetch_corr(&self, pos: &Position, ply: usize) {
-        let (corr, more) = self.corrections();
-        for slot in self.corr_slots(pos, ply, more) {
-            prefetch(corr.as_ptr().wrapping_add(slot));
+        match &self.sh.common {
+            Some(common) => self.prefetch_common(common, pos, ply),
+            None => self.corr_slots(pos, ply, 0).iter().for_each(|&i| prefetch(self.hist.corr.as_ptr().wrapping_add(i))),
+        }
+    }
+
+    /// The same for several threads. Apart, as `common_correction`: so a lone thread
+    /// reckons its slots with numbers known when the program is built.
+    #[inline(never)]
+    fn prefetch_common(&self, common: &Common, pos: &Position, ply: usize) {
+        for slot in self.corr_slots(pos, ply, common.more) {
+            prefetch(common.corr.as_ptr().wrapping_add(slot));
         }
     }
 
@@ -1621,8 +1619,20 @@ impl Worker {
     /// size also says how little the evaluation is to be trusted here.
     #[inline(always)]
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
-        let (corr, more) = self.corrections();
-        let [p, w, b, m, l, f] = self.corr_slots(pos, ply, more).map(|i| {
+        match &self.sh.common {
+            Some(common) => self.common_correction(common, pos, ply),
+            None => self.weigh_corrections(&self.hist.corr, self.corr_slots(pos, ply, 0)),
+        }
+    }
+
+    #[inline(never)]
+    fn common_correction(&self, common: &Common, pos: &Position, ply: usize) -> i32 {
+        self.weigh_corrections(&common.corr, self.corr_slots(pos, ply, common.more))
+    }
+
+    #[inline(always)]
+    fn weigh_corrections(&self, corr: &[AtomicI16], slots: [usize; CORR_TABLES]) -> i32 {
+        let [p, w, b, m, l, f] = slots.map(|i| {
             debug_assert!(i < corr.len());
             // SAFETY: a slot is below the tables' number times two sides times their slots a side.
             unsafe { corr.get_unchecked(i).load(Relaxed) as i32 }
@@ -1647,8 +1657,11 @@ impl Worker {
         let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
         let step = diff.clamp(-corr_clip(), corr_clip()) * CORR_GRAIN * share / 256;
         let limit = corr_limit() * CORR_GRAIN;
-        let (corr, more) = self.corrections();
-        for slot in self.corr_slots(pos, ply, more) {
+        let (corr, slots) = match &self.sh.common {
+            Some(common) => (&common.corr[..], self.corr_slots(pos, ply, common.more)),
+            None => (&self.hist.corr[..], self.corr_slots(pos, ply, 0)),
+        };
+        for slot in slots {
             // Of two threads that write at once the slower one's step may be lost.
             let e = corr[slot].load(Relaxed) as i32;
             corr[slot].store((e + step - e * step.abs() / limit).clamp(-limit, limit) as i16, Relaxed);
@@ -4299,7 +4312,7 @@ mod shared_tests {
             last.minor_hash = !0;
             let slots = all[0].corr_slots(&last, 6, 2);
             assert_eq!(slots[3], 4 * 2 * CORR_SIZE * 4 - 1);
-            assert!(slots.iter().all(|&i| i < all[0].corrections().0.len()));
+            assert!(slots.iter().all(|&i| i < all[0].sh.common.as_ref().unwrap().corr.len()));
         });
     }
 

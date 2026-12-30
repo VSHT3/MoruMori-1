@@ -24,6 +24,9 @@
 //! - A rook that may still castle has a second piece row (`castling_man`), if
 //!   the network has such rows at all (`Part::castles`). A move takes it away
 //!   with the right (`Position::castling_lost`); no move brings one.
+//! - A piece that lands and is taken at once, on a ply that nobody has evaluated,
+//!   never lands: both moves are one step (`recapture`), and what came with it
+//!   and went with it is not looked up.
 //!
 //! Ideas that Stockfish has too: both views in one pass (`step`), the refresh
 //! by comparing whole boards (`changed`), and a change of bucket without a
@@ -66,6 +69,75 @@ pub(super) struct Ply {
     pawns: Skeletons,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
+}
+
+/// The rows of one view to add or to take away: threats, then pieces.
+type List<const ROOM: usize> = [MaybeUninit<*const i8>; ROOM];
+
+/// The rows of threat changes, for each of the views `persps`, to the front of
+/// `adds` and `subs`; returns how many went to each.
+#[inline(always)]
+fn threat_rows<const N: usize, const ROOM: usize>(
+    net: &Part,
+    deltas: &Deltas,
+    persps: [usize; N],
+    views: [View; N],
+    adds: &mut [List<ROOM>; N],
+    subs: &mut [List<ROOM>; N],
+) -> ([usize; N], [usize; N]) {
+    // (`rows` writes eight at a time.)
+    const { assert!(ROOM >= MAX_DELTAS + 8) };
+    let (mut na, mut ns) = ([0usize; N], [0usize; N]);
+    #[cfg(target_feature = "avx2")]
+    for k in 0..N {
+        // Rows that may be asked for without being there (`ask_first`).
+        adds[k][..sparse::ASKED].fill(MaybeUninit::new(net.threat_weights.as_ptr().cast()));
+        // Room as `rows` asks for: there are at most MAX_DELTAS changes.
+        (na[k], ns[k]) = unsafe {
+            threats::rows::<THREAT_HIDDEN>(
+                deltas,
+                persps[k],
+                views[k].flip,
+                net.threat_weights.as_ptr().cast(),
+                adds[k].as_mut_ptr().cast(),
+                subs[k].as_mut_ptr().cast(),
+            )
+        };
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    for &d in deltas.as_slice() {
+        let plus = d.add() as usize;
+        for k in 0..N {
+            // Without branches: whether a change is an addition is random.
+            let (f, keep) = threats::row(persps[k], views[k].flip, d);
+            let r = threat_row(net, f);
+            sparse::prefetch_narrow(r);
+            // Both lists hold every change (`MAX_DELTAS`).
+            unsafe {
+                adds.get_unchecked_mut(k).get_unchecked_mut(na[k]).write(r);
+                subs.get_unchecked_mut(k).get_unchecked_mut(ns[k]).write(r);
+            }
+            na[k] += plus & keep as usize;
+            ns[k] += (plus ^ 1) & keep as usize;
+        }
+    }
+    (na, ns)
+}
+
+/// Ask for the first rows that `threat_rows` found to add. The threats that come are
+/// seldom near, those that go mostly are. As many each time: how many there are cannot
+/// be foretold.
+#[inline(always)]
+fn ask_first<const N: usize, const ROOM: usize>(adds: &[List<ROOM>; N]) {
+    #[cfg(target_feature = "avx2")]
+    for list in adds {
+        for r in &list[..sparse::ASKED] {
+            // SAFETY: filled by `threat_rows`.
+            sparse::prefetch_lines::<{ THREAT_HIDDEN / 64 }>(unsafe { r.assume_init() });
+        }
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    let _ = adds;
 }
 
 impl Ply {
@@ -570,40 +642,8 @@ impl Accumulators {
         const { assert!(N <= 2) };
         let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
         let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
-        let (mut na, mut ns) = ([0usize; N], [0usize; N]);
-        #[cfg(target_feature = "avx2")]
-        for k in 0..N {
-            // Rows that may be asked for without being there.
-            adds[k][..sparse::ASKED].fill(MaybeUninit::new(net.threat_weights.as_ptr().cast()));
-            // Room as `rows` asks for: a move has at most MAX_DELTAS changes.
-            (na[k], ns[k]) = unsafe {
-                threats::rows::<THREAT_HIDDEN>(
-                    &e.th.deltas,
-                    persps[k],
-                    views[k].flip,
-                    net.threat_weights.as_ptr().cast(),
-                    adds[k].as_mut_ptr().cast(),
-                    subs[k].as_mut_ptr().cast(),
-                )
-            };
-        }
-        #[cfg(not(target_feature = "avx2"))]
-        for &d in e.th.deltas.as_slice() {
-            let plus = d.add() as usize;
-            for k in 0..N {
-                // Without branches: whether a change is an addition is random.
-                let (f, keep) = threats::row(persps[k], views[k].flip, d);
-                let r = threat_row(net, f);
-                sparse::prefetch_narrow(r);
-                // Both lists hold every change of the move (`MAX_DELTAS`).
-                unsafe {
-                    adds.get_unchecked_mut(k).get_unchecked_mut(na[k]).write(r);
-                    subs.get_unchecked_mut(k).get_unchecked_mut(ns[k]).write(r);
-                }
-                na[k] += plus & keep as usize;
-                ns[k] += (plus ^ 1) & keep as usize;
-            }
-        }
+        #[cfg_attr(not(pawn_pairs), allow(unused_mut))]
+        let (mut na, mut ns) = threat_rows(net, &e.th.deltas, persps, views, &mut adds, &mut subs);
         // Pawn-pair rows join the threat rows: same width, same kernels.
         #[cfg(pawn_pairs)]
         e.th.pawns.changes(|c| {
@@ -617,15 +657,7 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
-        // The threats that come are seldom near, those that go mostly are. As many
-        // each time: how many there are cannot be foretold.
-        #[cfg(target_feature = "avx2")]
-        for list in &adds {
-            for r in &list[..sparse::ASKED] {
-                // SAFETY: filled above.
-                sparse::prefetch_lines::<{ THREAT_HIDDEN / 64 }>(unsafe { r.assume_init() });
-            }
-        }
+        ask_first(&adds);
         // The rooks that may no longer castle.
         let lost = if net.castles && e.n_sub > 0 {
             // SAFETY: not a null move, so `push_threats` wrote it.
@@ -682,6 +714,98 @@ impl Accumulators {
             let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
             match &mut fuse {
                 // The side to move's products come first.
+                Some((l1, stm)) => {
+                    sparse::update_transform_rows(out, src, add, sub, threat, l1, (persp ^ *stm) * (HIDDEN / 2))
+                }
+                None => sparse::apply_rows(out, src, add, sub, threat),
+            }
+        }
+    }
+
+    /// Whether the move that led to `ply` took the piece that the move before
+    /// had just put down, and `recapture` can take both together.
+    #[inline(always)]
+    fn takes_back(&self, net: &Part, ply: usize) -> bool {
+        let [first, e] = &self.memory.stack[ply - 1..=ply] else { unreachable!() };
+        let (one, two) = (first.th.mv, e.th.mv);
+        // (A king may recapture if its view stays. No other king is concerned.)
+        let stays = |p: usize| view(&net.maps, p, first.th.ksq[p] as usize) == view(&net.maps, p, e.th.ksq[p] as usize);
+        !first.passed
+            && !e.passed
+            && two.flag() == CAPTURE
+            && one.to() == two.to()
+            && matches!(one.flag(), QUIET | DOUBLE_PUSH | CAPTURE)
+            && stays(WHITE)
+            && stays(BLACK)
+    }
+
+    /// Both views of `ply` from those two moves before it (`takes_back`), as
+    /// `step` with the move before. The ply between stays as it was.
+    /// (Like idea: Stockfish.)
+    #[inline(never)]
+    fn recapture(&mut self, net: &Part, ply: usize, mut fuse: Option<(&mut sparse::Input, usize)>) {
+        let Accumulators { memory, part, .. } = self;
+        let (before, after) = memory.stack.split_at_mut(ply - 1);
+        let before = &before[last_move(before, ply - 2)];
+        let [first, e] = &mut after[..2] else { unreachable!() };
+        let views = [WHITE, BLACK].map(|p| view(&net.maps, p, e.th.ksq[p] as usize));
+        // SAFETY: neither is a null move, so `push_threats` wrote both.
+        let (prev, then) = unsafe { (first.th.prev.assume_init_ref(), e.th.prev.assume_init_ref()) };
+        // The piece that lands and goes again is in no row but the first.
+        let mut gone = [first.sub[0], e.sub[0], first.sub[1]];
+        let gone = &mut gone[..1 + first.n_sub as usize];
+        if sparse::AHEAD > 0 {
+            for persp in [WHITE, BLACK] {
+                for &(piece, sq) in gone.iter().chain(&e.add[..1]) {
+                    let r = row(net, feature(persp, views[persp], piece as usize, sq as usize));
+                    sparse::prefetch_lines::<{ sparse::AHEAD }>(r.as_ptr());
+                }
+            }
+        }
+        // (The move's own changes are still to be found when they are asked for.)
+        e.th.waiting = true;
+        threats::record_recapture(prev, first.th.mv, e.th.mv.from(), &mut e.th.deltas);
+        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + 8]; 2];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + 8]; 2];
+        #[cfg_attr(not(pawn_pairs), allow(unused_mut))]
+        let (mut na, mut ns) = threat_rows(net, &e.th.deltas, [WHITE, BLACK], views, &mut adds, &mut subs);
+        #[cfg(pawn_pairs)]
+        Skeletons::over(prev, then, e.th.mv).changes(|c| {
+            let plus = c.add() as usize;
+            for k in [WHITE, BLACK] {
+                let r = pair_row(net, pawn_pairs::index(k, views[k].flip, c));
+                sparse::prefetch_narrow(r);
+                adds[k][na[k]].write(r);
+                subs[k][ns[k]].write(r);
+                na[k] += plus;
+                ns[k] += plus ^ 1;
+            }
+        });
+        ask_first(&adds);
+        let lost = if net.castles { prev.castling_lost(first.th.mv) | then.castling_lost(e.th.mv) } else { 0 };
+        for persp in [WHITE, BLACK] {
+            count!(PLIES, 1);
+            let own = 2 * *part + persp;
+            e.computed[own] = true;
+            let (add, sub, mut ns) = (&mut adds[persp], &mut subs[persp], ns[persp]);
+            let threat = (na[persp], ns);
+            count!(THREAT_ROWS, threat.0 + threat.1);
+            let w = |piece: u8, sq: usize| row(net, feature(persp, views[persp], piece as usize, sq)).as_ptr();
+            add[threat.0].write(w(e.add[0].0, e.add[0].1 as usize));
+            for &(piece, sq) in gone.iter() {
+                sub[ns].write(w(piece, sq as usize));
+                ns += 1;
+            }
+            let mut lost = lost;
+            while lost != 0 {
+                let sq = pop_lsb(&mut lost);
+                sub[ns].write(w(castling_man(sq), sq));
+                ns += 1;
+            }
+            count!(PIECE_ROWS, 1 + ns - threat.1);
+            let (add, sub) = unsafe { (add[..threat.0 + 1].assume_init_ref(), sub[..ns].assume_init_ref()) };
+            let (out, src) = (&mut e.vals[own], &before.vals[own]);
+            match &mut fuse {
                 Some((l1, stm)) => {
                     sparse::update_transform_rows(out, src, add, sub, threat, l1, (persp ^ *stm) * (HIDDEN / 2))
                 }
@@ -773,12 +897,19 @@ impl Accumulators {
         };
         if from[0] == from[1] && from[0] < ply {
             count!(VIEWS, 2);
-            for i in from[0] + 1..ply {
-                if !self.memory.stack[i].passed {
+            let mut i = from[0] + 1;
+            while i < ply {
+                if self.takes_back(net, i + 1) {
+                    self.recapture(net, i + 1, (i + 1 == ply).then_some((&mut l1, pos.stm)));
+                    i += 1;
+                } else if !self.memory.stack[i].passed {
                     self.step(net, i, [WHITE, BLACK], None);
                 }
+                i += 1;
             }
-            self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
+            if i == ply {
+                self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
+            }
         } else {
             for persp in [WHITE, BLACK] {
                 self.evaluate_view(net, pos, ply, persp, from[persp], &mut l1);
@@ -947,6 +1078,95 @@ mod tests {
         assert!(PARTS == 1 || INPUT_BUCKETS == 1 || apart > 300, "{apart}");
         assert!((PARTS == 1 || hands > 200) && (!QUEENS_ASK || back > 50), "{hands} {back}");
         assert!(cfg!(not(pawn_pairs)) || pairs > 50_000, "{pairs}");
+    }
+
+    /// Captures that take back what has just moved, with and without the ply
+    /// between asked for before or afterwards, alone and in chains, among
+    /// every other kind of move.
+    #[test]
+    fn recaptures_are_exact() {
+        crate::attacks::init();
+        let net = random_network(0x7ECA);
+        let mut rng = Rng(60606);
+        let mut acc = Accumulators::new();
+        // Both moves in one step: quiet first, a capture first, a king's
+        // recapture, with a castling right lost, more than one step on the way;
+        // the ply between asked for afterwards.
+        let (mut checked, mut met) = (0, [0usize; 6]);
+        for game in 0..8000 {
+            let starts = &crate::threats::tests::STARTS;
+            let mut line = vec![Position::from_fen(starts[game % starts.len()]).unwrap()];
+            let mut moves = vec![Move::NONE];
+            acc.reset(&net, &line[0]);
+            let mut asked = 0;
+            for ply in 1..=60 {
+                let pos = *line.last().unwrap();
+                let legal = pos.legal_moves();
+                if legal.len == 0 {
+                    break;
+                }
+                let mut next = pos;
+                let last = moves[ply - 1];
+                let back: Vec<Move> = legal.as_slice().iter().copied().filter(|m| !last.is_none() && m.is_capture() && m.to() == last.to()).collect();
+                let takes: Vec<Move> = legal.as_slice().iter().copied().filter(|m| m.is_capture()).collect();
+                // (A king takes seldom: rather it, where it can.)
+                let king: Vec<Move> = back.iter().copied().filter(|m| type_of(pos.piece_on(m.from())) == KING).collect();
+                let back = if king.is_empty() { back } else { king };
+                let mv = if !pos.in_check() && rng.next() % 16 == 0 {
+                    acc.push_null(ply);
+                    next.make_null();
+                    Move::NONE
+                } else {
+                    let from = match rng.next() % 4 {
+                        0 | 1 if !back.is_empty() => &back[..],
+                        2 if !takes.is_empty() => &takes[..],
+                        _ => legal.as_slice(),
+                    };
+                    let mv = from[rng.next() as usize % from.len()];
+                    acc.push(ply, &pos, mv);
+                    next.make(mv);
+                    mv
+                };
+                line.push(next);
+                moves.push(mv);
+                if rng.next() % 3 != 0 {
+                    continue;
+                }
+                let check = |acc: &mut Accumulators, pos: &Position, ply: usize| {
+                    assert_eq!(acc.evaluate(&net, pos, ply), evaluate_fresh(&net, pos), "{}", pos.fen());
+                    for persp in [WHITE, BLACK] {
+                        let got = acc.vals(ply, persp).unwrap();
+                        assert!(got[..] == scratch(&net.parts[Network::part_of(pos)], pos, persp)[..], "view {persp} at {}", pos.fen());
+                    }
+                };
+                check(&mut acc, &next, ply);
+                checked += 1;
+                // Nothing on the way was rebuilt, and the ply between is still open.
+                let own = 2 * acc.part;
+                let way = &acc.memory.stack[asked + 1..=ply];
+                let both = !mv.is_none() && ply > asked + 1 && acc.takes_back(&net.parts[acc.part], ply)
+                    && acc.memory.stack[ply - 1].computed[own..own + 2] == [false; 2]
+                    && !way.iter().any(|e| e.hand || e.refresh != [false; 2]);
+                if both {
+                    met[last.is_capture() as usize] += 1;
+                    met[2] += (type_of(pos.piece_on(mv.from())) == KING) as usize;
+                    met[3] += (line[ply - 2].castling_lost(last) | pos.castling_lost(mv) != 0) as usize;
+                    met[4] += (ply - asked > 2) as usize;
+                }
+                asked = ply;
+                // The ply between, and this one once more from there.
+                if both && rng.next() % 3 == 0 {
+                    check(&mut acc, &pos, ply - 1);
+                    if rng.next() % 2 == 0 {
+                        acc.push(ply, &pos, mv);
+                    }
+                    check(&mut acc, &next, ply);
+                    met[5] += 1;
+                }
+            }
+        }
+        eprintln!("{checked} checks; in one step after a quiet move, a capture, by a king, a right lost, further up, between: {met:?}");
+        assert!(checked > 50_000 && met.iter().all(|&n| n > 100), "{checked} {met:?}");
     }
 
     /// The rows of the rooks that may still castle, whichever way a right goes:

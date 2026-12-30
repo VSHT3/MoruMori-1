@@ -2382,7 +2382,9 @@ impl Worker {
         // ----- Ends before the first move -----
         let mut room = MaybeUninit::uninit();
         let mut at = None;
-        if !pv_node && !testing && !in_check {
+        // (Not where the fifty-move counter may run out before the depth does: there the
+        // lead has to be shown.)
+        if !pv_node && !testing && !in_check && (pos.halfmove as i32) < 100 - depth {
             // Reverse futility: so many doubts ahead that the remaining depth will not
             // change it. (Counted at 234,000 nodes that were searched in spite of it: at
             // one depth the rule before this one made the same number of wrong cuts for
@@ -2396,7 +2398,8 @@ impl Worker {
                     - rfp_better() * improving as i32
                     + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
                     + rfp_former() * former_pv as i32;
-                if here.weigh(eval - beta) >= margin.max(rfp_least() * depth) {
+                // Standing still is no proof where every move may spoil the position.
+                if here.weigh(eval - beta) >= margin.max(rfp_least() * depth) && !(depth >= rfp_squeeze() && Self::squeezed(pos)) {
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
             }

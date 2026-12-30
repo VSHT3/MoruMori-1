@@ -332,6 +332,8 @@ params! {
     rfp_former = 100, 0, 1000, 15.0;
     rfp_least = 4, 0, 20, 0.7;
     rfp_keep = 52, 0, 100, 6.0;
+    // From this depth on such a cut asks first whether the side may be in a squeeze.
+    rfp_squeeze = 3, 1, 128;
     // Null move: base + depth * slope + lead / div plies, in 1/1024 ply.
     nmp_base = 5600, 2048, 9000, 250.0;
     nmp_slope = 377, 100, 700, 25.0;

@@ -2394,10 +2394,8 @@ impl Worker {
         // lead has to be shown.)
         if !pv_node && !testing && !in_check && (pos.halfmove as i32) < 100 - depth {
             // Reverse futility: so many doubts ahead that the remaining depth will not
-            // change it. (Counted at 234,000 nodes that were searched in spite of it: at
-            // one depth the rule before this one made the same number of wrong cuts for
-            // 0.52 of the nodes at three or four plies, this one for 0.54; at five and six
-            // for 0.18 and 0.30; at ten and more, where neither errs, for 0.04 and 0.14.)
+            // change it. (Counted at 234,000 nodes that were searched in spite of it: 1% of
+            // them miss beta at a lead of three and a half doubts, at every depth.)
             // A lead that only the correction makes does not cut: the network itself must
             // reach beta, or the hash table say so. (An upper bound, which lowers the
             // estimate, does not.)

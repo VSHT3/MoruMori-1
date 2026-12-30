@@ -181,9 +181,9 @@ params! {
     // ----- Effort: how much less than a full ply-by-ply search a move gets -----
     // Everything here is in 1/1024 ply. Base: (base + ln(depth) * ln(moves) / div),
     // in hundredths.
-    eff_quiet_base = 20, -160, 250, 9.0;
+    eff_quiet_base = 39, -120, 250, 9.0;
     eff_quiet_div = 260, 150, 400, 12.0;
-    eff_noisy_base = -22, -190, 120, 9.0;
+    eff_noisy_base = -3, -150, 120, 9.0;
     eff_noisy_div = 317, 200, 550, 16.0;
     // Looks are shortened from this depth on.
     eff_from = 2, 1, 6;
@@ -219,7 +219,7 @@ params! {
     // first); and what the hash table knows of the position it leads to.
     eff_after = 2048, 0, 6000, 130.0;
     after_bend = 250, 40, 2000, 25.0;
-    after_mean = -95, -400, 0;
+    after_mean = -120, -400, 0;
     eff_cutoffs = 404, 0, 900, 40.0;
     eff_cutoffs_most = 4, 1, 20;
     eff_child_good = 1040, -500, 3072, 110.0;
@@ -339,11 +339,13 @@ params! {
     // Estimate above beta by mult * depth + curve * depth^2 / 16, less where the
     // evaluation rises, more where the hash move is quiet or a principal variation once
     // went through; at least so much a ply. And the share of the lead that is kept.
-    rfp_margin = 20, 5, 100, 3.0;
-    rfp_curve = 8, 0, 60, 2.5;
-    rfp_better = 20, 0, 100, 4.0;
-    rfp_quiet = 15, 0, 100, 4.0;
-    rfp_former = 100, 0, 1000, 15.0;
+    // (The margin has to grow faster than depth: a wrong cut under a flat one comes back
+    // in every iteration. With 20 and 8 the draft lost 30 +/- 16 at 200,000 nodes.)
+    rfp_margin = 32, 5, 100, 4.0;
+    rfp_curve = 32, 0, 80, 4.0;
+    rfp_better = 85, 0, 160, 7.0;
+    rfp_quiet = 29, 0, 120, 6.0;
+    rfp_former = 300, 0, 1000, 40.0;
     rfp_least = 4, 0, 20, 0.7;
     rfp_keep = 52, 0, 100, 6.0;
     // From this depth on such a cut asks first whether the side may be in a squeeze.

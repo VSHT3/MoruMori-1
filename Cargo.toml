@@ -13,6 +13,8 @@ default = ["helper"]
 helper = []
 # Expose search constants as UCI options for automatic tuning.
 tune = []
+# Why moves and nodes were given up (src/trace.rs), for measurements only.
+trace = []
 # Threat inputs (docs/threats-v2.md). Not needed for a network that has them:
 # build.rs sees that. For speed tests with a format 3 network without them
 # (MORUMORI_BUNDLE), whose threat rows are then made up.

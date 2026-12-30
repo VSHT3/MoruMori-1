@@ -35,6 +35,7 @@ mod position;
 mod search;
 #[cfg(threats)]
 mod threats;
+mod trace;
 mod tt;
 mod types;
 mod uci;

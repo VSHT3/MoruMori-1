@@ -14,6 +14,7 @@
 //! first look goes, and how deep a second look goes. The hash move is
 //! measured directly against all other moves instead (`singular`).
 
+use crate::trace::{self, Look, Why};
 use crate::attacks::{
     bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks,
 };
@@ -1963,6 +1964,7 @@ impl Worker {
         }
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
+        let trace = trace::enter(pos, ply, alpha, beta, 0, false, self.nodes);
         // Where a repetition is at hand, no score below the draw is true.
         let mut least = -INF;
         if alpha < self.drawn(ply) && self.can_repeat(pos, ply) {
@@ -1979,16 +1981,16 @@ impl Worker {
         if let Some(e) = entry {
             tt_move = e.mv;
             former_pv |= e.pv;
-            if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
+            if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) && trace.gives_up(Move::NONE, Why::QsHash, 0, beta) {
                 return self.no_less(pos, ply, e.score);
             }
             // A real search that came this close to an answer is nearer the
             // truth than quiescence, which is wrong most often near the window.
             if !pv_node && pos.halfmove < 90 && e.depth >= qs_near_depth() && e.score.abs() < MATE_IN_MAX {
-                if e.bound == BOUND_LOWER && e.score + qs_near_beta() >= beta {
+                if e.bound == BOUND_LOWER && e.score + qs_near_beta() >= beta && trace.gives_up(Move::NONE, Why::QsHash, 0, beta) {
                     return beta;
                 }
-                if e.bound == BOUND_UPPER && e.score - qs_near_alpha() <= alpha {
+                if e.bound == BOUND_UPPER && e.score - qs_near_alpha() <= alpha && trace.gives_up(Move::NONE, Why::QsHash, 0, alpha) {
                     return alpha;
                 }
             }
@@ -2011,7 +2013,7 @@ impl Worker {
             static_eval = self.adjusted(pos, raw_eval, here.correction);
             self.stack[ply + SS].static_eval = static_eval;
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
-            if best >= beta {
+            if best >= beta && trace.gives_up(Move::NONE, Why::QsPat, 0, beta) {
                 if best.abs() < MATE_IN_MAX {
                     best = beta + (best - beta) * qs_keep() / 100;
                 }
@@ -2052,7 +2054,7 @@ impl Worker {
                     // evaluation before the check promised.
                     let before = self.stack[ply + SS - 1].static_eval;
                     let open = before != NO_SCORE && best < -before - promise_evade();
-                    if !mv.is_noisy() && tried >= qs_evasions() && !pv_node && !open {
+                    if !mv.is_noisy() && tried >= qs_evasions() && !pv_node && !open && trace.gives_up(mv, Why::QsCount, 0, alpha) {
                         break;
                     }
                 } else {
@@ -2063,15 +2065,15 @@ impl Worker {
                     let free = mv.is_promo() || recapture;
                     if !free {
                         let gain = futility + SEE_VALUE[victim(pos, mv)] * qs_victim() / 100;
-                        if gain <= alpha {
+                        if gain <= alpha && trace.gives_up(mv, Why::QsSmall, 0, alpha) {
                             best = best.max(gain);
                             continue;
                         }
                     }
-                    if tried >= qs_moves() && !pv_node && mv.to() != previous.to() && !mv.is_promo() {
+                    if tried >= qs_moves() && !pv_node && mv.to() != previous.to() && !mv.is_promo() && trace.gives_up(mv, Why::QsCount, 0, alpha) {
                         continue;
                     }
-                    if !pos.see_ge(mv, qs_see()) {
+                    if !pos.see_ge(mv, qs_see()) && trace.gives_up(mv, Why::QsExchange, 0, alpha) {
                         continue;
                     }
                 }
@@ -2112,6 +2114,7 @@ impl Worker {
             best = beta + (best - beta) * qs_keep() / 100;
         }
         let bound = if best >= beta { BOUND_LOWER } else { BOUND_UPPER };
+        trace.ended(best_move, best, 0);
         self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
         self.no_less(pos, ply, best.max(least))
     }
@@ -2292,6 +2295,7 @@ impl Worker {
         let must_move = self.stack[s].must_move;
         let partial = root && !self.barred.is_empty();
         let testing = partial || !excluded.is_none();
+        let trace = trace::enter(pos, ply, alpha, beta, depth * PLY, testing || must_move, self.nodes);
         let entry = if testing { None } else { self.probe(pos, ply) };
         let tt_move = if partial { self.first } else { entry.map_or(Move::NONE, |e| e.mv) };
         let previous = self.stack[s - 1];
@@ -2305,7 +2309,9 @@ impl Worker {
             // no result ever rests on more than was searched, and none on itself.
             // (Not where only a move may cut: that look has to be made.)
             let borrows = self.id == 0 && e.lent && depth >= BORROWS && e.depth == depth - 1 && !must_move;
-            if !pv_node && (e.depth >= depth || borrows) && (pos.halfmove as i32) < tt_counter() && e.settles(alpha, beta) {
+            if !pv_node && (e.depth >= depth || borrows) && (pos.halfmove as i32) < tt_counter() && e.settles(alpha, beta)
+                && trace.gives_up(Move::NONE, if e.score >= beta { Why::HashHigh } else { Why::HashLow }, depth * PLY, if e.score >= beta { beta } else { alpha })
+            {
                 if borrows {
                     self.borrowed += 1;
                 }
@@ -2405,7 +2411,10 @@ impl Worker {
                     + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
                     + rfp_former() * former_pv as i32;
                 // Standing still is no proof where every move may spoil the position.
-                if here.weigh(eval - beta) >= margin.max(rfp_least() * depth) && !(depth >= rfp_squeeze() && Self::squeezed(pos)) {
+                if here.weigh(eval - beta) >= margin.max(rfp_least() * depth)
+                    && !(depth >= rfp_squeeze() && Self::squeezed(pos))
+                    && trace.gives_up(Move::NONE, Why::Reverse, depth * PLY, beta)
+                {
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
             }
@@ -2462,10 +2471,10 @@ impl Worker {
                         // pass none: told as deep as below, it could answer the
                         // next look or a later node that this check refuses.
                         // (So it was with the check before: see EXPERIMENTS.md.)
-                        if real >= beta {
+                        if real >= beta && trace.gives_up(Move::NONE, Why::Null, depth * PLY, beta) {
                             return score;
                         }
-                    } else {
+                    } else if trace.gives_up(Move::NONE, Why::Null, depth * PLY, beta) {
                         // Told to the table as deep as it was tested, the pass counted as a
                         // move: told deeper, as before, it answered later visits with plies
                         // that nobody had searched (2.9 of them on average), and a tenth of
@@ -2477,6 +2486,7 @@ impl Worker {
                         return score;
                     }
                 }
+                trace.note(Why::NullFailed, depth * PLY, self.nodes);
             }
 
             // ProbCut: a capture that beats beta by a margin at reduced depth
@@ -2509,11 +2519,12 @@ impl Worker {
                         self.keys.pop();
                         return 0;
                     }
-                    if score >= bar {
+                    if score >= bar && trace.gives_up(Move::NONE, Why::ProbCut, depth * PLY, beta) {
                         self.keys.pop();
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, self.honest(d + 1, owed), BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
                     }
+                    trace.note(Why::ProbFailed, depth * PLY, self.nodes);
                 }
                 self.keys.pop();
             }
@@ -2521,7 +2532,7 @@ impl Worker {
 
         // No hash move at a node expected to matter: search shallower first.
         if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node) && !testing {
-            depth -= 1;
+            depth = trace.shorter(Move::NONE, depth * PLY, (depth - 1) * PLY) / PLY;
         }
 
         // ----- The hash move against the others -----
@@ -2533,6 +2544,7 @@ impl Worker {
             if self.stopped {
                 return 0;
             }
+            trace.note(if short > 0 { Why::TestAlone } else if score >= beta { Why::TestMany } else { Why::TestLevel }, depth * PLY, self.nodes);
             if short > 0 {
                 // Alone: extend, more the further the others fell short.
                 gap = here.weigh(short);
@@ -2542,7 +2554,7 @@ impl Worker {
                 if self.stack[s].extended < se_most() {
                     extension += ramp(se_second()) + ramp(se_third());
                 }
-            } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
+            } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node && trace.gives_up(Move::NONE, Why::Multi, depth * PLY, beta) {
                 // Even without the hash move something beats beta.
                 return beta + (score - beta) * se_multi() / 100;
             } else if e.score >= beta {
@@ -2646,8 +2658,10 @@ impl Worker {
                 // are tried all the same. (Quanticade and Reckless have this idea too.)
                 let count = seen as i32 - n_noisies as i32;
                 let few = if hist > 0 { few * lmp_praised() / 128 } else { few };
-                if count > few + (few * broken / promise_unit()).min(few * promise_most()) {
-                    picker.skip_quiets = true;
+                if count > few + (few * broken / promise_unit()).min(few * promise_most())
+                    && trace.gives_up(mv, Why::Count, depth * PLY, alpha)
+                {
+                    picker.skip_quiets = trace.gives_up(Move::NONE, Why::Rest, depth * PLY, alpha);
                     continue;
                 }
             }
@@ -2673,16 +2687,20 @@ impl Worker {
                 let hopes = !in_check && !checks && alpha < MATE_IN_MAX;
                 if quiet {
                     // So far below alpha that no quiet move of this depth makes it good.
-                    if hopes && here.weigh(alpha - own_eval) >= fut_base() + fut_mult() * reach / PLY {
+                    if hopes && here.weigh(alpha - own_eval) >= fut_base() + fut_mult() * reach / PLY && trace.gives_up(mv, Why::Futility, depth * PLY, alpha) {
                         // The moves still to come have less history,
                         // unless this one was put before them for
                         // another reason. (Incipit has this idea too.)
                         let lifted = at.danger.attacks_dearer(pt, mv.to())
                             || picker.lifted[0] & bit(mv.from()) != 0 && picker.lifted[1] & bit(mv.to()) != 0;
-                        picker.skip_quiets = !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                        picker.skip_quiets = !lifted
+                            && at.danger.stake(pt, mv.from(), mv.to()) <= 0
+                            && trace.gives_up(Move::NONE, Why::Rest, depth * PLY, alpha);
                         continue;
                     }
-                    if hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * broken {
+                    if hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * broken
+                        && trace.gives_up(mv, Why::History, depth * PLY, alpha)
+                    {
                         continue;
                     }
                     // With few plies to go a quiet that leaves a piece hanging for
@@ -2690,7 +2708,7 @@ impl Worker {
                     // alpha, of the other quiets there 10%. (Like idea: Triumviratus.)
                     if !in_check && reach <= hang_reach() {
                         let hanging = hanging.get_or_insert_with(|| Hanging::new(pos, &at.danger));
-                        if hanging.leaves(pos, &at.danger, pt, mv) {
+                        if hanging.leaves(pos, &at.danger, pt, mv) && trace.gives_up(mv, Why::Hanging, depth * PLY, alpha) {
                             continue;
                         }
                     }
@@ -2702,7 +2720,7 @@ impl Worker {
                     // stands: about what it would lose by staying may go with it.
                     let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024
                         + see_hung() * (at.danger.threatened >> mv.from() & 1) as i32;
-                    if !pos.see_ge(mv, -loss) {
+                    if !pos.see_ge(mv, -loss) && trace.gives_up(mv, Why::Exchange, depth * PLY, alpha) {
                         continue;
                     }
                 } else {
@@ -2710,10 +2728,11 @@ impl Worker {
                     if hopes
                         && !mv.is_promo()
                         && here.weigh(alpha - own_eval - SEE_VALUE[victim(pos, mv)]) >= cfut_base() + cfut_mult() * reach / PLY + hist * cfut_hist() / 1024
+                        && trace.gives_up(mv, Why::Small, depth * PLY, alpha)
                     {
                         continue;
                     }
-                    if !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
+                    if !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) && trace.gives_up(mv, Why::BadCapture, depth * PLY, alpha) {
                         continue;
                     }
                 }
@@ -2797,8 +2816,9 @@ impl Worker {
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY)
                     + (eff_pv_after() + eff_pv_first() * (seen as i32 <= pv_first()) as i32) * pv_node as i32;
-                let d = plies(look).max(1);
+                let d = trace.shorter(mv, new_depth * PLY, plies(look).max(1) * PLY) / PLY;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+                trace.looked(Look::Late, mv, seen, new_depth * PLY, d * PLY, alpha, score, self.nodes);
                 if score > alpha && !self.stopped {
                     // The first look surprised us. The second is as deep as a first move's, and
                     // a ply less where it is only to confirm: where the evaluation after the
@@ -2810,6 +2830,7 @@ impl Worker {
                     }
                     if d < new_depth {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                        trace.looked(Look::Again, mv, seen, (depth - 1) * PLY, new_depth * PLY, alpha, score, self.nodes);
                     }
                 }
             } else if !pv_node || seen > 1 {
@@ -2820,16 +2841,20 @@ impl Worker {
                     let less = lead_high() * here.weigh(own_eval - beta).clamp(0, lead_most()) / 128;
                     d = plies(d * PLY - less).max(d.min(1));
                 }
+                let d = trace.shorter(mv, (depth - 1) * PLY, d * PLY) / PLY;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
+                trace.looked(if seen == 1 { Look::First } else { Look::Late }, mv, seen, (depth - 1) * PLY, d * PLY, alpha, score, self.nodes);
                 // Quiescence alone says that this quiet beats alpha, and by
                 // little: there it errs most, as it sees no quiet answer. (Unbounded, one
                 // such look led to the next: 107 plies deep in an iteration of ten.)
                 if d <= 0 && quiet && deeper_yet && score > alpha && here.weigh(score - alpha) <= again_leaf() && !self.stopped {
                     score = -self.search(&next, -alpha - 1, -alpha, 1, ply + 1, !cut_node);
+                    trace.looked(Look::Again, mv, seen, PLY, PLY, alpha, score, self.nodes);
                 }
             }
             if pv_node && (seen == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
+                trace.looked(if seen == 1 { Look::First } else { Look::Open }, mv, seen, (depth - 1) * PLY, new_depth * PLY, alpha, score, self.nodes);
             }
             if self.stopped {
                 self.keys.pop();
@@ -2898,6 +2923,7 @@ impl Worker {
             };
         }
 
+        trace.ended(best_move, best_score, depth * PLY);
         // Moves were left out for not beating the draw at hand, so that is all
         // the table may be told of them: another path here may have no draw.
         best_score = best_score.max(least);

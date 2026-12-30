@@ -587,7 +587,9 @@ impl TT {
                 if mv.is_none() {
                     mv = old.mv;
                     // A cut without a move takes nothing back.
-                    run = (slot[0].load(Relaxed) ^ data ^ hash) >> (64 - RUN_BITS);
+                    if counts_runs() {
+                        run = (slot[0].load(Relaxed) ^ data ^ hash) >> (64 - RUN_BITS);
+                    }
                 }
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.

@@ -685,7 +685,7 @@ pub struct Worker {
     root_depth: i32,
     /// What a draw is worth to the side to move at the root.
     draw: i32,
-    /// Iterations in a row that ended with the same best move.
+    /// Depth gained since the last change of best move, for root reductions.
     settled: i32,
     root_best: Move,
     /// The score and line of `root_best` when it was found, for reporting a
@@ -1758,15 +1758,16 @@ impl Worker {
         if f_two_steps() == 0 || depth < two_from() {
             return false;
         }
-        let nodes = self.nodes.max(self.sh.total_nodes()) as f64;
+        // A soft node limit is local to this worker (as in `iterate`).
+        // Do not count nodes left over from an earlier training position.
         let (spent, room) = if self.target_ms != f64::MAX {
             (self.spent_ms() as f64, self.target_ms * 1.5)
         } else if self.hard_ms != u64::MAX {
             (self.spent_ms() as f64, self.hard_ms as f64)
         } else if let Some(n) = limits.soft_nodes {
-            (nodes, n as f64 * 1.5)
+            (self.nodes as f64, n as f64 * 1.5)
         } else if self.node_limit != u64::MAX {
-            (nodes, self.node_limit as f64)
+            (self.nodes.max(self.sh.total_nodes()) as f64, self.node_limit as f64)
         } else {
             return true;
         };
@@ -3381,7 +3382,8 @@ impl Worker {
         let max_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 2).min(MAX_PLY as i32 - 2);
         self.settled = 0;
         let mut prev_best = Move::NONE;
-        // Scores of the last iterations, for `limits.settle`.
+        // Settle counts completed answers, not the plies between them.
+        let mut repeats = 0usize;
         let mut recent = [0i32; 16];
         // Expected score, in thousandths, after each of the last iterations.
         let mut expected = [0f64; TRAVEL];
@@ -3498,9 +3500,10 @@ impl Worker {
                 }
                 if let Some(s) = limits.settle {
                     let k = s.iterations.min(15) as usize;
-                    recent[depth as usize & 15] = score;
-                    if self.nodes >= s.min_nodes && self.settled >= k as i32 {
-                        let window = (depth as usize - k..=depth as usize).map(|d| recent[d & 15]);
+                    repeats = if self.settled == 0 { 0 } else { repeats + 1 };
+                    recent[repeats & 15] = score;
+                    if self.nodes >= s.min_nodes && repeats >= k {
+                        let window = (repeats - k..=repeats).map(|i| recent[i & 15]);
                         let (lo, hi) = window.fold((INF, -INF), |(lo, hi), v| (lo.min(v), hi.max(v)));
                         if hi - lo <= s.margin {
                             break;
@@ -4225,6 +4228,25 @@ mod shared_tests {
     fn deep(test: impl FnOnce() + Send + 'static) {
         crate::tests::init();
         std::thread::Builder::new().stack_size(32 << 20).spawn(test).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn settling_needs_real_iterations_even_when_depths_are_skipped() {
+        deep(|| {
+            let pos = Position::from_fen("8/8/8/5k2/8/8/1K6/8 w - - 0 1").unwrap();
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            let limits = Limits {
+                searchmoves: vec![pos.parse_move("b2c2").unwrap()],
+                depth: Some(33),
+                silent: true,
+                settle: Some(Settle { min_nodes: 0, iterations: 15, margin: INF }),
+                ..Limits::default()
+            };
+            // One answer and fifteen repeats. A two-ply step still supplies
+            // only one answer, and none of the intervening depths has a score.
+            let extra = if f_two_steps() != 0 { (16 - two_from()).max(0) } else { 0 };
+            assert_eq!(w.iterate(&pos, &limits).depth, 16 + extra);
+        });
     }
 
     /// A thread of a crew of two, and its table.

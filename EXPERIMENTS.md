@@ -1013,7 +1013,7 @@ marked *uncertain*.
 | A new best move that a later pass takes back: how often a stop plays it, and which move is right (2026-12-27) | played by 1 of 3,357 searches on the clocks 60+0.6 and 12 min + 8 s; the old move is better by +1.0 [-1.1, +3.2] points in 100 games (138 pairs, each move at 64 times the nodes); reckoned +0.1 Elo, no match | a measurement: the repair (`fix/root-retry`) stays |
 | Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30) | second draft -7.7 [-16.2, +0.8], node clock 10+0.1 (1,349 games, stopped by hand); -5.79 +/- 27.83 at 400,000 nodes (120 games) | rejected |
 | What the line behind a refutation rests on decides the next visit's depth (`f_proof`, 2026-12-30) | moves whose refutation rested on an older result further down, or against one, turned 2.55 [2.09, 3.13] times as often (48 games not used to find it); 0.9749 +/- 0.0100 of the speed in whole games, line 0.98 | rejected by its cost, no games |
-| Trials by coin inside the search: what a ply more buys, by kind of move (2026-12-30) | moves the same reply has refuted nine times and more: 0.13 +/- 0.04 of the average at ten plies and more, never refuted 1.26 +/- 0.15; the first two prices made from it -14.5 +/- 27.1 and -17.4 +/- 32.0 at 400,000 nodes (120 games each) | open: do such trials foretell Elo? |
+| Trials by coin inside the search: what a ply more buys, by kind of move (2026-12-30) | At 5+0.05 in 4,000 games, counting refutations gave -0.2, -8.4 and -12.2. Steeper reductions where a cut is expected gave +6.6 +/- 5.6. | open: confirm `f_cut_slope` alone |
 
 ### Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30)
 
@@ -1117,8 +1117,8 @@ marked *uncertain*.
 
   Given that count, how far the move fell short and how deep the entry is say little (trial 2), which may be why
   `f_v_graded` won nothing.
-- The count costs nothing: four of the highest bits of an entry's key, which the place of its bucket tells already
-  (`TTEntry::run`). Counting alone leaves tree and speed as they are.
+- The count takes no extra space: four of the highest bits of an entry's key, which the place of its bucket tells
+  already (`TTEntry::run`). Counting alone left the bench at 968,910.
 - Played, against `972afd20` at 400,000 nodes a move, 60 pairs each, v5, Hash 32. Effort spared after two, three, four
   and more cuts, and given to all other late looks, in 1/1024 ply:
 
@@ -1129,8 +1129,29 @@ marked *uncertain*.
 
 - Blind: a look that only proves an old refutation again also writes a deeper entry, which a later iteration would
   have to pay for; the trial sees its own node to the end and no further. And gain over alpha is not Elo.
-- Verdict: open. Five switches made from the trials play in one factorial.
-- Code: `experiment/relay-search` (`f_run_late`, `f_run_lead`, `f_run_skip`, `f_cut_slope`, `f_all_cap`).
+- Check across iterations: after four or more cuts by the same reply, take half a ply off a late look.
+  96 v5 openings after 0, 8, 16, 24 or 32 more plies of our play at 5,000 nodes, empty tables for each
+  comparison. Geometric mean of nodes to depth 18 against unchanged search: 0.992 [0.928, 1.060].
+  At 400,000 nodes the moves differed 11 times. A fresh search at four million chose the old move
+  four times, the new one four times and another three times. No clear saving over the whole search.
+- Six switches in the same games (`54441f2b`), node clock 5+0.05, 4,000 nodes/ms, Hash 16, one thread,
+  v5, flip 0.75. A worker failed to start in time during a competing build. Kept all 373 finished
+  pairs and played 1,627 with a new seed, no odd endings. Least squares, 95% grouped by the 1,723
+  opening numbers. Speed charged at the price from v4, which is an estimate for v5.
+
+  | Switch | Before speed | Speed | After speed |
+  |---|---:|---:|---:|
+  | `f_run_late`: less for late moves refuted several times | +0.84 | -1.13% | -0.23 +/- 5.60 |
+  | `f_run_lead`: less for the first such move where none should win | -8.24 | -0.17% | -8.40 +/- 5.78 |
+  | `f_run_skip`: let an old answer stand longer | -10.32 | -1.97% | -12.19 +/- 5.59 |
+  | `f_cut_slope`: steeper reductions about two plies where a cut is expected | +6.88 | -0.32% | +6.58 +/- 5.60 |
+  | `f_all_cap`: ease reductions beyond five plies where no cut is expected | +1.10 | -0.02% | +1.08 +/- 5.64 |
+  | `f_two_steps`: go two plies deeper at a time after the tenth iteration | -4.99 | -0.76% | -5.71 +/- 5.55 |
+
+- Verdict: only `f_cut_slope` passed +3 after speed. It needs a match of its own. Taking two plies
+  at a time missed the separate line of -5 after speed, despite taking 38% fewer nodes to depth 18
+  on 240 boards. The version that steps by one again near the time limit was not played.
+- Code: `experiment/relay-search`. The measuring build alone: `count/coin-trial`, `COIN=0` for tests.
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 

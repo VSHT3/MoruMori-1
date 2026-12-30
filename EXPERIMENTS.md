@@ -228,6 +228,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The whole of 0.3.4 against 0.3.3 (`trial/034-candidate`), 2026-12-29 |  | adopted |
 | Guessing the evaluation of clear positions (`f_e_guess`, `speed/e-guess-on`), 2026-12-28 |  | rejected |
 | What a quiet move teaches when the evaluation falls after it (`rules/quiet-lessons`, `bench/swing-kin`), 2026-12-28 | `tune/middles`, `tune/middles-mended` | rejected |
+| The mended quiet lesson with a tune around it, from two starts (`tune/middles-034-mended`, `tune/middles-034`, 2026-12-30) |  | rejected |
 | The margin for leaving out quiet moves, bent (`f_fut_bend`), 2026-12-28 |  | rejected |
 | Our constants and seventeen new rules, asked in long games (`bench/tilts`, 2026-12-28) | `rules/known`, `rules/known-pass`, `rules/deep-search`, `f_v_known_near`, `f_dr_new` | rejected |
 | Ten more rules in long games, each less its price: none goes in (`bench/twelve`, 2026-12-28) | `rules/deep-look`, `rules/six-faults`, `speed/e-guess-on`, `f_six`, `f_z_idle` | rejected |
@@ -2026,6 +2027,25 @@ marked *uncertain*.
 - What we learned: a lowered sum also moved quiets that were never tried over the limit at
   which they are left out. Constants tuned around a fault belong to it.
 - Verdict: rejected alone. Open: the same with a tune (`tune/middles`, `tune/middles-mended`).
+
+### The mended quiet lesson with a tune around it, from two starts (`tune/middles-034-mended`, `tune/middles-034`, 2026-12-30)
+
+- What and why: mending the lesson alone lost or read level (entry above). Guess: eight
+  versions of tunes were fitted around the fault. So the four middles of the lesson and the
+  level of the histories became constants on top of 0.3.4 and were tuned with what hangs on
+  them, 33 constants in all.
+- Tunes: 40 chains at 20+0.2, then 40 of 260 games at 60+0.6 from their mean, real clock.
+  One start had the mend in it, the other was 0.3.4 and had to find it.
+- First matches against 0.3.4, 4,000 games each at 60+0.6, one thread, Hash 256: with the
+  mend +4.2 +/- 4.5, without it +0.1 +/- 4.3.
+- Line, set before the first game: the better one plays 8,000 fresh games and only these
+  count, in if the LLR for [0, 10] is above 0. Forecast +2 (-4 to +7), 30%.
+- Result: **+1.3 +/- 3.1** over the 8,000 (1519-1489-4992, [1, 647, 2673, 679, 0]),
+  LLR -1.20, no loss on time. It runs at 0.992 of the base's speed.
+- Lesson: the fault in the numbers is real, but this search does not play better without
+  it. The first match, chosen as the better of two, read three times what was left.
+- Verdict: rejected.
+- Code: `tune/middles-034-mended` 24a44b1 (bench 1016015), `tune/middles-034` f465d1e (1023734).
 
 ### The margin for leaving out quiet moves, bent (`f_fut_bend`), 2026-12-28
 

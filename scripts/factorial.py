@@ -132,7 +132,9 @@ MOST = 80
 # Elo a bundle must read to go into the package, which then plays a match of its own; below 0 it is closed.
 TAKE = 1.5
 # Leanings are read as one vector, if they scatter more than chance does in nine matches of ten: chi-square by degrees of freedom.
-SCATTER = [2.71, 4.61, 6.25, 7.78, 9.24, 10.64, 12.02, 13.36, 14.68, 15.99, 17.28, 18.55, 19.81, 21.06, 22.31, 23.54]
+SCATTER = [2.71, 4.61, 6.25, 7.78, 9.24, 10.64, 12.02, 13.36, 14.68, 15.99, 17.28, 18.55, 19.81, 21.06, 22.31, 23.54,
+           24.77, 25.99, 27.20, 28.41, 29.62, 30.81, 32.01, 33.20, 34.38, 35.56, 36.74, 37.92, 39.09, 40.26, 41.42, 42.58,
+           43.75, 44.90, 46.06, 47.21, 48.36, 49.51, 50.66, 51.81, 52.95, 54.09, 55.23, 56.37, 57.51, 58.64, 59.77, 60.91]
 # Elo that a step away from today's value costs, as the first look of scripts/leanings.py read it on average.
 STEP_COST = 0.8
 # With fewer pairs than this no reading is held against its line: the errors themselves are not known well enough.

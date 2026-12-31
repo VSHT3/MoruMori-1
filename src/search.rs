@@ -20,6 +20,7 @@ use crate::attacks::{
     between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks,
 };
 use crate::eval;
+use crate::hanging::Hanging;
 use crate::machine::Crew;
 use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
@@ -684,7 +685,7 @@ pub struct Danger {
 }
 
 impl Danger {
-    #[inline(always)]
+    #[cfg(test)]
     pub fn new(pos: &Position) -> Danger {
         let mut room = MaybeUninit::uninit();
         Danger::find(pos, &mut room);
@@ -2035,6 +2036,8 @@ impl Worker {
         let mut tries = [const { MaybeUninit::<(Move, i32)>::uninit() }; TRIES];
         let mut tried = 0;
         let alpha_before = alpha;
+        // What hangs, once a late quiet move asks.
+        let mut hanging: Option<Hanging> = None;
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(at), &threat) {
@@ -2075,11 +2078,22 @@ impl Worker {
                         picker.skip_quiets = true;
                         continue;
                     }
+                    let mut flaw = 0;
                     if !pos.see_ge(mv, 0) {
-                        against += odds_loss() + odds_loss_much() * !pos.see_ge(mv, -200) as i32;
-                        if against + behind > price {
-                            continue;
-                        }
+                        flaw += odds_loss() + odds_loss_much() * !pos.see_ge(mv, -200) as i32;
+                    }
+                    let pt = type_of(pos.piece_on(mv.from()));
+                    if !in_check && hanging.get_or_insert_with(|| Hanging::new(pos, &at.danger)).leaves(pos, &at.danger, pt, mv) {
+                        flaw += odds_hanging();
+                    }
+                    let two = self.stack[s - 2].mv;
+                    if mv.from() == two.to() && mv.to() == two.from() && !two.is_none() && !two.is_noisy() {
+                        flaw += odds_back();
+                    }
+                    said -= flaw;
+                    against += flaw;
+                    if against + behind > price {
+                        continue;
                     }
                     self.sh.tt.prefetch(pos.table_key_after(mv));
                 } else if !mv.is_promo() && against + behind > price + out_noisy() {

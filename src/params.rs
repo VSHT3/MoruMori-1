@@ -108,6 +108,9 @@ params! {
     odds_loss = 600, -500, 4000, 350.0;
     odds_loss_much = 2100, 0, 5000, 600.0;
     odds_loss_noisy = 1500, 0, 6000, 450.0;
+    // Leaving something of ours hanging; and going straight back.
+    odds_hanging = 1700, -300, 6000, 400.0;
+    odds_back = 600, -500, 4000, 250.0;
     // For each unit of odds a capture may lose so much and still go before the quiets.
     order_loss = 60, -60, 300, 25.0;
     // The logarithm of its place in the list, in 1/128.

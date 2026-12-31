@@ -176,7 +176,7 @@ fn main() {
         println!("cargo::rustc-cfg=pawn_pairs");
     }
 
-    let (hidden, inputs, outputs) = shape;
+    let (hidden, inputs, outputs) = (shape.0, 3 * shape.1, shape.2);
     // A file without threat rows in a --features threats build gets made-up
     // rows (speed tests); MORUMORI_THREAT_HIDDEN sets their width.
     let asked = std::env::var("MORUMORI_THREAT_HIDDEN").ok().filter(|s| !s.is_empty()).map(|s| {

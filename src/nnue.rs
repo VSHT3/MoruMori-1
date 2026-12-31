@@ -144,7 +144,7 @@ impl Maps {
     /// The maps of the network at the front of `net`: its header, and what
     /// follows the header if there is a table.
     fn read(net: &[u8]) -> Maps {
-        let set = if u16::from_le_bytes([net[56], net[57]]) & BOTH_KINGS_SET != 0 { (INPUT_BUCKETS / 3) as u8 } else { 0 };
+        let set = FILE_BUCKETS as u8;
         Maps { king: net[20..52].try_into().unwrap(), other: [0, 0, 0, 1, 1, 2, 2, 2].map(|class| class * set), head: answers::heads(net, OUTPUT_BUCKETS) }
     }
 
@@ -231,7 +231,10 @@ impl Divisor {
 const BODY: usize =
     2 * (INPUT_BUCKETS * 768 * HIDDEN + HIDDEN + OUTPUT_BUCKETS * 2 * HIDDEN) + 4 * OUTPUT_BUCKETS;
 #[cfg(sparse_net)]
-const BODY: usize = INPUT_BUCKETS * 768 * HIDDEN + 2 * HIDDEN + OUTPUT_BUCKETS * sparse::HEAD_BYTES;
+const BODY: usize = FILE_BUCKETS * 768 * HIDDEN + 2 * HIDDEN + OUTPUT_BUCKETS * sparse::HEAD_BYTES;
+/// Only for timing, never to be merged: the build has three sets of piece rows for each king bucket, all three filled from
+/// the one that the file has. It says and searches what the plain build does; what it takes longer is the price of the sets.
+const FILE_BUCKETS: usize = INPUT_BUCKETS / 3;
 
 /// Bytes of the threat rows and of the pawn-pair rows behind them, in a file
 /// that has them.
@@ -248,8 +251,8 @@ const PAIR_BYTES: usize = 0;
 /// have these heavy pieces.
 #[cfg(threats)]
 const fn left_out(heavy: Heavy) -> usize {
-    let heavy_rows = (!heavy.queens as usize + !heavy.rooks as usize) * 128 * INPUT_BUCKETS;
-    (heavy_rows + 64 * INPUT_BUCKETS - 32) * HIDDEN + (crate::threats::FEATURES - crate::threats::count_asked(heavy)) * THREAT_HIDDEN
+    let heavy_rows = (!heavy.queens as usize + !heavy.rooks as usize) * 128 * FILE_BUCKETS;
+    (heavy_rows + 64 * FILE_BUCKETS - 32) * HIDDEN + (crate::threats::FEATURES - crate::threats::count_asked(heavy)) * THREAT_HIDDEN
 }
 
 /// The build ends here if its network file is cut off or too long. The program
@@ -299,7 +302,7 @@ fn piece_asked(king: &[u8; 32], heavy: Heavy, row: usize) -> bool {
 }
 
 #[cfg(sparse_net)]
-const PIECE_ROWS: usize = INPUT_BUCKETS * 768;
+const PIECE_ROWS: usize = FILE_BUCKETS * 768;
 
 /// Where the rows of one kind stand in a file, one behind the other.
 #[cfg(sparse_net)]
@@ -383,7 +386,7 @@ fn begins_right(bytes: &[u8]) -> Result<(), String> {
         n => n as usize,
     };
     let shape = (word(1) as usize, word(2) as usize, (word(3) & 0xffff) as usize, l1);
-    if shape != (HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS, L1) {
+    if shape != (HIDDEN, FILE_BUCKETS, OUTPUT_BUCKETS, L1) {
         return Err(format!(
             "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}, {L1})"
         ));
@@ -476,7 +479,7 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
         // Biases and layers, then the threat rows, then the pawn-pair rows.
         #[cfg_attr(not(threats), allow(unused_variables))]
         let (layers, body) = body.split_at(BODY - PIECE_ROWS * HIDDEN);
-        sparse::fill(net, |i| rows.row(pieces, i), layers, word(12))?;
+        sparse::fill(net, |i| rows.row(pieces, i % PIECE_ROWS), layers, word(12))?;
         #[cfg(threats)]
         {
             let rows = heavy.map_or(FileRows::all(crate::threats::FEATURES, THREAT_HIDDEN), |heavy| {

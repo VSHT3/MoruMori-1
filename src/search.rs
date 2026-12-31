@@ -2944,6 +2944,12 @@ impl Worker {
                 {
                     spared += eff_back();
                 }
+                // A cutoff needs one winner. Price the first look, never
+                // the standard for confirming it. Keep the principal line
+                // and the test of the hash move out of the comparison.
+                if f_cut_slope() != 0 && cut_node && depth >= 5 && !root && !testing && !pv_node {
+                    spared += (spared - cut_middle()) * cut_steeper() / 128;
+                }
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {

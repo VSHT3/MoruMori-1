@@ -257,11 +257,17 @@ params! {
     // beats alpha by no more than again_leaf.
     again_expected = 45, -100, 400, 12.0;
     again_leaf = 16, 0, 150, 3.5;
-    // Effort spared from which a move that did not hurt gets a ply back, and
-    // the loss of evaluation from which one loses another.
+    // At expected cuts, for each ply the second and third moves got
+    // about twice the return seen over the whole list; later ones got
+    // less than half. Trial at five plies and up, 2026-12-30.
+    f_cut_slope = 0, 0, 1;
+    cut_middle = 2048, 0, 5120, 120.0;
+    cut_steeper = 64, 0, 192, 8.0;
     // Within a rounding band give those plies to the more promising
     // moves first, without changing how many grid points get one.
     f_order_back = 0, 0, 1;
+    // Effort spared from which a move that did not hurt gets a ply back, and
+    // the loss of evaluation from which one loses another.
     again_back = 2933, 1024, 8000, 300.0;
     again_drop = 122, 20, 500, 25.0;
 

@@ -201,6 +201,15 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A seventh correction table asked only by which pieces are left, kept from move to move (offline, |  | rejected |
 | A constant for the side on move, added where a node holds its evaluation against the window (`on_move`, | `rules/on-move` | open |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, |  | measured |
+| Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30) | `experiment/relay-search` | rejected |
+| What the line behind a refutation rests on decides the next visit's depth (`f_proof`, 2026-12-30) | `experiment/relay-search` | rejected |
+| Trials by coin inside the search: what a ply more buys, by kind of move (2026-12-30) | `experiment/relay-search`, `f_v_graded`, `f_run_late`, `f_run_lead`, `f_run_skip` | rejected |
+| Choosing the move without its score (2026-12-31) | `experiment/root-auction` | rejected |
+| Work before a cutoff and stale replies in the table (2026-12-31) |  | measured |
+| Returning a ply without reversing the order of two moves (`f_order_back`, 2026-12-31) | `experiment/cut-order`, `experiment/depth-order` | open |
+| How much of a proof the search walks twice (2026-12-31) |  | measured |
+| Does paying back a second reduction of the same side buy more? (2026-12-31) |  | rejected |
+| Is a harder reply worth playing a worse move? (2026-12-31) |  | rejected |
 | Moves are left out only while the evaluation holds what it promises (`search/v5b`) | `rules/promise`, `exp/leaf-exam`, `f_promise` | adopted |
 | Care for the opponent's resources (`care_*`, `exp/leaf-exam`) |  | rejected |
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
@@ -374,6 +383,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How much time at which point of a game, clocks with an increment |  | rejected |
 | Six ways back to a late move that was looked at too shallow, and to a fallen favourite |  | rejected |
 | Time constants in the SPSA tune |  | adopted |
+| Is a further iteration worth the time? Rival replies and an independent search (2026-12-31) | `experiment/decision-yield` | rejected |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
 | The score's range since a 200th of the nodes, not over six iterations (2026-12-28) |  | inconclusive |
 | Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `rules/clock-gui`, `rules/clock`, `time/slow-gui`, `f_k_more` | open |
@@ -1008,6 +1018,308 @@ marked *uncertain*.
 | Fifteen ways to spend the end of a search, and what a halving of the nodes is worth on boards (2026-12-28) | the two best of fifteen on 24,279 fresh boards: -6 [-14, +1] and -2 [-13, +10] Elo; the boards see 26% [17, 36] of what games give for a halving | no rule |
 | What a search takes over from the one before it: marks of former main lines only from this search (`f_c6_marks`), the game's moves before the root, the last search's move and score first (2026-12-27) | marks: nodes to a depth x0.91 [0.87, 0.94] at 1,000,000 a move, answers level (+0.05 +/- 0.08% of winning chance); the others save nothing there | marks open, no game played; the others rejected by their counts |
 | A new best move that a later pass takes back: how often a stop plays it, and which move is right (2026-12-27) | played by 1 of 3,357 searches on the clocks 60+0.6 and 12 min + 8 s; the old move is better by +1.0 [-1.1, +3.2] points in 100 games (138 pairs, each move at 64 times the nodes); reckoned +0.1 Elo, no match | a measurement: the repair (`fix/root-retry`) stays |
+| Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30) | second draft -7.7 [-16.2, +0.8], node clock 10+0.1 (1,349 games, stopped by hand); -5.79 +/- 27.83 at 400,000 nodes (120 games) | rejected |
+| What the line behind a refutation rests on decides the next visit's depth (`f_proof`, 2026-12-30) | moves whose refutation rested on an older result further down, or against one, turned 2.55 [2.09, 3.13] times as often (48 games not used to find it); 0.9749 +/- 0.0100 of the speed in whole games, line 0.98 | rejected by its cost, no games |
+| Trials by coin inside the search: what a ply more buys, by kind of move (2026-12-30) | Steeper reductions at expected cuts: +6.6 +/- 5.6 among six, -1.82 +/- 4.95 alone at 10+0.1 in 4,000 fresh games | rejected |
+| Choosing the move without its score (2026-12-31) | Same choice in 64 comparisons, 40% and 85% more nodes at depths 4 and 5 | rejected |
+| Work before a cutoff and stale replies in the table (2026-12-31) | At 1.6M nodes, 27.24% before a cutoff, 11.63% after reuse. Only 12 of 90,406 deep table cuts faced a newer conflicting reply | measured |
+| Returning a ply without reversing the order of two moves (`f_order_back`, 2026-12-31) | +23.2 +/- 31.8 at 400,000 nodes (120 games); only a screen | open |
+| How much of a proof the search walks twice (2026-12-31) | 22.4% of nodes but 11.2% of time in subtrees with no new evaluation. At most about 19% of plain time to resume work at an earlier expansion, before paying for the list | measured |
+| Does paying back a second reduction of the same side buy more? (2026-12-31) | No more return even allowing for the next arrival. At 1.6M nodes the next visit paid back about a tenth of the price of an extra ply from depth 16 on | rejected |
+| Is a harder reply worth playing a worse move? (2026-12-31) | 72 of 3,072 boards left after charging for the rival itself. Even knowing which gives 0.0304 +/- 0.0101 points per hundred capped, below the line of 0.058 | rejected |
+
+### Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30)
+
+- What and why: several moves sometimes lose to the same reply. Does a quiet move that makes
+  that reply illegal or loses material for the opponent deserve more depth? Count only replies
+  that cut in this search. Cancel unlike replies in pairs and start over when alpha rises.
+- First draft: a geometric threat test, a last look at a close loser and new quiet lessons,
+  with changes to pruning and draws. Bench 1,600,243 against 968,910. The two depth prices
+  at zero still gave 1,624,353. At 400,000 nodes the mean depth fell from 20.39 to 18.78.
+  Speed in six seats of whole games 1.0122 +/- 0.0326. Set aside.
+- Count beside the unchanged search, 96 openings from v5 at both 400,000 and 1,600,000 nodes,
+  then 96 others, empty tables per opening. Count late quiets outside check that do not give
+  check, excluding the root and searches with barred moves. Compare how often they beat alpha
+  after confirmation for the nodes of the first narrow look. Match by depth (18 and up together),
+  node type, support for the reply, place in the list, reduction, evaluation gap and sign of history.
+  A single vote missed the line of twice as many rises per node at depth 10 and up.
+- With at least two votes left for one reply, a move that made it illegal or lost material for
+  the opponent in the exchange bought this many times the rises of one that left it sound.
+  Second half only, 95% by leaving out one opening at a time:
+
+  | Plies left | 400,000 nodes | 1,600,000 nodes |
+  |---|---|---|
+  | 5 to 9 | 2.37 [2.21, 2.53] | 2.43 [2.36, 2.51] |
+  | 10 and up | 2.34 [2.07, 2.65] | 2.37 [2.23, 2.52] |
+
+- These are moves the old search found. The count cannot tell whether spending more there
+  will uncover others. The second draft adds a ply to the allowance where the reply breaks.
+  Where it holds, the first looks together cost about eight times as many nodes on the first
+  half. With a ply roughly doubling the cost, start by taking a quarter ply from these.
+  The confirmation rules, pruning, quiet lessons and clock stay the same. Bench 903,573
+  on ARM and x86, 968,910 with both prices at zero. Speed 0.9935 +/- 0.0092 over 16 seats
+  of whole games. Mean depth 20.00 against 20.01 at 400,000 nodes.
+- Games against `972afd20`, same bundled network, one thread, Hash 32, i9-13900K, v5, seed
+  3012, 60 pairs per row. Fixed nodes, no speed charged.
+
+  | Draft | Nodes a move | W-L-D | Elo |
+  |---|---|---|---|
+  | First | 20,000 | 23-29-68 | -17.39 +/- 30.93 |
+  | First | 400,000 | 17-24-79 | -20.29 +/- 26.87 |
+  | Second | 20,000 | 38-32-50 | +17.39 +/- 42.56 |
+  | Second | 400,000 | 22-24-74 | -5.79 +/- 27.83 |
+
+- On the clock: second draft, node clock 10+0.1, each at its own rate (1381 and 1394 nodes/ms from
+  32 seats of whole games), Hash 32, v5: 271 wins, 302 losses, 776 draws, -7.7 [-16.2, +0.8],
+  Ptnml [3, 147, 402, 121, 1]. Stopped by hand after 674 pairs to free the cores, before a bound.
+- Read after the count and not before it, which cost the match: `f_same_reply` had asked much the same
+  on 28 December (-0.2 +/- 1.6 in long games).
+- Verdict: rejected.
+- Code: `experiment/relay-search`. The wrong-bishop draw and the stop inside an iteration
+  after a run of level scores (`f_relay_draws`) are off in the second draft's games.
+
+### What the line behind a refutation rests on decides the next visit's depth (`f_proof`, 2026-12-30)
+
+- What and why: a late look that fails rests on a line below it. Does it matter whether that line was
+  searched afresh, agrees with an older and shallower result at the node itself, agrees with one only
+  further down, or goes against one? The next, deeper visit to the same move says who was right.
+- Counted beside main's tree: 48 games to choose the groups, 48 others to test them, 400,000 and
+  1,600,000 nodes a search, tables emptied before each. At 1,600,000 nodes and ten plies or more the
+  two groups "older agreement only further down" and "against an older result" turned 2.55 [2.09, 3.13]
+  times as often as the rest, matched by depth, place, kind of node and how far the move fell short;
+  they hold 17% of all turns and 13% of the nodes of such returns. At five to nine plies under a tenth
+  of the turns, so nothing was built there.
+- Built: half a ply more for these on their next deeper visit, a quarter less for the others. Bench
+  887,688, the same in three forms of the code.
+- Cost: 0.9729 +/- 0.0088, 0.9653 +/- 0.0095 and, with profiles, 0.9749 +/- 0.0100 of main's speed in whole games
+  (18, 18 and 36 seats). The line was 0.98. The bookkeeping itself took 1.14% [0.73, 1.56] of the cycles, the rest is
+  that the new tree's nodes cost more.
+- Beside it, dropped by the count: a queue of the three closest losers of the last visit. They made 31% of the
+  later raises for 37% of the nodes, matched 0.956 [0.932, 0.982] of the rate of the others.
+- Verdict: rejected at its cost line, no games. The line may have been too strict: a node clock would have
+  charged the same cost and played it.
+- Code: `0818325d` on `experiment/relay-search`, deleted after it.
+
+### Trials by coin inside the search: what a ply more buys, by kind of move (2026-12-30)
+
+- What and why: is depth spent where it pays? Our counts so far asked a deeper search which moves were right, or
+  compared looks that the search itself had chosen to treat differently. Here a coin gives every late look
+  of five plies and more half a ply more or half a ply less, in whole games of our own with the tables kept
+  (v5, 1,600,000 nodes a move, one thread; not at the root and not in the test of the hash move). What a ply costs and what it
+  brings is then cause and effect, for each kind of move, whatever that kind is given today.
+- Read as: gain (how far the move ends above alpha, 100 at most) for cost (its nodes or cycles, second looks
+  with them), over the same for all looks of that depth (5-7, 8-9, 10-12, 13 and more) and kind of node.
+  1 is priced right. Margins by leaving out one game at a time.
+- Checks: without the coin the build searches main's tree (bench 968910). Where all moves should fail, facts our
+  sum already prices ought to lie near 1, and do: by the evaluation after the move 0.93 to 1.30 in the bands with a
+  margin under 0.4, by history 0.71 to 1.23, by the place in the list 0.77 to 1.20 for the first 24 moves (trial 4,
+  ten plies and more). Counting the moves found, without their size, gives 0.45 to 1.4 there: do not use it. At expected cuts the same facts
+  run from 0.3 to 7: our sum has one price for both kinds of node, or the measure fails there. Not known.
+- Four trials on different openings: 38, 38, 29 and 56 games, 3,600, 4,115, 3,350 and 5,829 searches. The first read some thirty facts;
+  the one below was found in it and read again in the three others. Trial 4, by time, against looks at the same
+  distance from the root only:
+
+  | The table says: refuted by the same reply | all should fail, 10+ plies | 5-9 plies | a cut expected, 10+ plies |
+  |---|---|---|---|
+  | no such entry | 1.26 +/- 0.15 | 1.15 +/- 0.04 | 1.98 +/- 0.09 |
+  | once | 1.25 +/- 0.19 | 1.01 +/- 0.06 | 0.41 +/- 0.07 |
+  | twice running | 0.92 +/- 0.18 | 0.53 +/- 0.06 | 0.27 +/- 0.06 |
+  | 3 to 5 | 0.56 +/- 0.10 | 0.35 +/- 0.05 | 0.16 +/- 0.03 |
+  | 6 to 8 | 0.32 +/- 0.09 | 0.12 +/- 0.05 | 0.09 +/- 0.05 |
+  | 9 and more | 0.13 +/- 0.04 | 0.06 +/- 0.04 | 0.03 +/- 0.01 |
+
+  Given that count, how far the move fell short and how deep the entry is say little (trial 2), which may be why
+  `f_v_graded` won nothing.
+- The count takes no extra space: four of the highest bits of an entry's key, which the place of its bucket tells
+  already (`TTEntry::run`). Counting alone left the bench at 968,910.
+- Played, against `972afd20` at 400,000 nodes a move, 60 pairs each, v5, Hash 32. Effort spared after two, three, four
+  and more cuts, and given to all other late looks, in 1/1024 ply:
+
+  | Prices | Speed | W-L-D | Elo |
+  |---|---|---|---|
+  | 512, 1024, 3072; 384 | 0.9832 +/- 0.0108 | 22-27-71 | -14.5 +/- 27.1 |
+  | 1024, 2048, 4096; 640 | 0.9601 +/- 0.0361 | 24-30-66 | -17.4 +/- 32.0 |
+
+- Blind: a look that only proves an old refutation again also writes a deeper entry, which a later iteration would
+  have to pay for; the trial sees its own node to the end and no further. And gain over alpha is not Elo.
+- Check across iterations: after four or more cuts by the same reply, take half a ply off a late look.
+  96 v5 openings after 0, 8, 16, 24 or 32 more plies of our play at 5,000 nodes, empty tables for each
+  comparison. Geometric mean of nodes to depth 18 against unchanged search: 0.992 [0.928, 1.060].
+  At 400,000 nodes the moves differed 11 times. A fresh search at four million chose the old move
+  four times, the new one four times and another three times. No clear saving over the whole search.
+- Six switches in the same games (`54441f2b`), node clock 5+0.05, 4,000 nodes/ms, Hash 16, one thread,
+  v5, flip 0.75. A worker failed to start in time during a competing build. Kept all 373 finished
+  pairs and played 1,627 with a new seed, no odd endings. Least squares, 95% grouped by the 1,723
+  opening numbers. Speed charged at the price from v4, which is an estimate for v5.
+
+  | Switch | Before speed | Speed | After speed |
+  |---|---:|---:|---:|
+  | `f_run_late`: less for late moves refuted several times | +0.84 | -1.13% | -0.23 +/- 5.60 |
+  | `f_run_lead`: less for the first such move where none should win | -8.24 | -0.17% | -8.40 +/- 5.78 |
+  | `f_run_skip`: let an old answer stand longer | -10.32 | -1.97% | -12.19 +/- 5.59 |
+  | `f_cut_slope`: steeper reductions about two plies where a cut is expected | +6.88 | -0.32% | +6.58 +/- 5.60 |
+  | `f_all_cap`: ease reductions beyond five plies where no cut is expected | +1.10 | -0.02% | +1.08 +/- 5.64 |
+  | `f_two_steps`: go two plies deeper at a time after the tenth iteration | -4.99 | -0.76% | -5.71 +/- 5.55 |
+
+- On its own against the same source with all switches off, `f_cut_slope` at 400,000 nodes, v5, Hash 32,
+  60 pairs on openings outside the six-way: 24-21-75, +8.69 +/- 32.64, Ptnml [0, 15, 27, 18, 0].
+  Bench 903,680 on ARM and x86. Another 2,000 openings set aside, disjoint from both tests.
+- Only `f_cut_slope` passed +3 after speed. A first clock match was paused at 482 games.
+  Left them out. Played the confirmation in full on 2,000 different v5 openings outside that
+  whole book, the six-way and the screen. One ARM thread each, Hash 32, node clock 10+0.1,
+  1,324 and 1,329 nodes/ms from the base's bench and 32 seats of whole games (speed
+  0.9959 +/- 0.0063). 796 wins, 817 losses, 2,387 draws, Ptnml [8, 405, 1192, 390, 5],
+  **-1.82 +/- 4.95**, normalized LLR -2.97 for 0 to 10. No bad endings.
+- Verdict: rejected. The apparent gain did not repeat. Taking two plies
+  at a time missed the separate line of -5 after speed, despite taking 38% fewer nodes to depth 18
+  on 240 boards. The version that steps by one again near the time limit was not played.
+- Code: `experiment/relay-search`. The measuring build alone: `count/coin-trial`, `COIN=0` for tests.
+
+### Choosing the move without its score (2026-12-31)
+
+- What and why: one move's floor reaching every other move's ceiling settles the choice.
+  At the final depth, ask the leader for the previous score. On a miss let a rival tie
+  the ceiling. Resolve only the overlapping ranges. Never report a bound as an exact score.
+- Fixed trees, every legal move, bundled evaluation at the leaves, same earlier iterations,
+  order and table as the comparison search. No substitution across depths. First 32 v5
+  positions from index 61 in steps of 149. Against principal variation search including
+  the work already spent, at depths 4 and 5 the moves agreed in all 64 cases. Total nodes
+  x1.402 and x1.845. Geometric means by board 1.46 [1.34, 1.58] and 1.78 [1.59, 2.01].
+- Even with the winning move first in both searches and its score given free as a threshold
+  in the second, the ratios were 0.939 and 0.931. On complete trees of 32 boards at depth 3
+  and eight at depth 4, using the cheapest sufficient refutation instead of the strongest
+  saved 4.8% and 3.5% of the leaves needed for a proof, without transpositions.
+- Verdict: rejected. Required 10% fewer nodes at both depths without being given the answer.
+  No games. Code: `experiment/root-auction` (`b9c5f685`).
+
+### Work before a cutoff and stale replies in the table (2026-12-31)
+
+- What and why: which searches of earlier moves could a better order have spared? Take the
+  union of the tries before a cutoff outside the main line, excluding quiescence roots
+  and tests of the hash move. Where an entry was read outside the union, charge back
+  the entire search that wrote it, including earlier results that search read in turn.
+  This does not account for history, corrections or what a different order would search.
+- One thread, Hash 32, 48 of the 96 boards in the check across iterations above. At 400,000
+  and 1,600,000 nodes, 24.12 +/- 0.87% and 27.24 +/- 0.67% before charging back, then
+  10.54 +/- 0.48% and 11.63 +/- 0.43%. Of the latter 11.63 points, 9.40 came at nodes
+  expecting a cut and 9.77 ended with a quiet move. The groups overlap.
+- Also checked: a table cutoff rests on one move. Has another route to its child since
+  produced a lower bound against that move at least as deep, at the same halfmove clock,
+  contradicting both the old and current cutoffs? At depths 10 and up, 3 of 18,014 and
+  12 of 90,406. Also requiring the reversible paths to match left zero and one.
+- Verdict: a measurement. Reopening on a direct contradiction missed the line of one per
+  thousand. The ordering count concerns work, not a saving in games. Code: `count/cut-dependencies`
+  (`f1c85a17`). All 24 bench positions and the 48 original choices at 400,000 nodes reproduced.
+
+### Returning a ply without reversing the order of two moves (`f_order_back`, 2026-12-31)
+
+- What and why: of ten plies, a reduction of 2,932 units leaves seven. A reduction of 2,933
+  also leaves seven but earns one back if the evaluation did not move against the mover.
+  Asking for slightly more search can therefore get less.
+- The whole band 2,561 to 3,584 rounds to the same depth. Move the 652 returns from its
+  high end to its low end. Shorten the band first where the one-ply floor and main-line
+  bonus limit it. No fitted numbers. This preserves the number of returns on a uniform
+  grid, not necessarily their frequency in a game.
+- Checked both ties and a whole band of thresholds, the ends of the tuning range and
+  truncated bands. Bench 968,910 off, 962,544 on. Same moves, scores and nodes on
+  ARM and emulated x86-64-v3.
+- Screen on ARM, 400,000 nodes a move, one thread, Hash 32, v5, 60 different openings,
+  both colours. 38 wins, 30 losses, 52 draws, Ptnml [0, 10, 34, 14, 2], +23.20 +/- 31.79.
+- Beside steeper reductions at expected cuts, equal nodes on 2,048 other self-play
+  positions. Warm up with 40,000 nodes at the previous board, then 400,000 on the
+  actual one. Judge after each different move with empty tables and the helper
+  network at 1.6 million nodes. Points of 100 against both off, by position:
+  both +0.0003 +/- 0.0683, this rule -0.0163 +/- 0.0837, steeper reductions alone
+  -0.0185 +/- 0.0698. Giving both off 40% more nodes gave +0.0225 +/- 0.0433.
+  The combination missed the line of a gain outside the margin and at least the
+  last point estimate. The count was too small to establish even the control's
+  gain. The two switches together are on `experiment/cut-order` (`f9d33f4b`).
+- Verdict: open. This cleared the screen for large losses. It does not show a gain.
+  Code: `experiment/depth-order` (`996a2409`).
+
+### How much of a proof the search walks twice (2026-12-31)
+
+- What and why: could keeping an unfinished proof instead of searching it again save
+  15% of time at no loss? At 65 Elo a doubling that would be worth about 15 Elo. The
+  line before the count was 20% to leave something for keeping and reading the lists.
+- Two different sets of 96 positions from our training games, an earlier position of the
+  same side first to warm the tables, 400,000 and 1,600,000 nodes, one ARM thread, Hash 32.
+  At every completed depth both readers gave the ordinary search's scores, nodes and lines,
+  and played its move when stopped. Times are estimates from inside a counting build.
+- First, charge the whole of a finished subtree of at least two nodes that started in main
+  search and needed no new static evaluation. Count nested costs once. At 1,600,000 nodes:
+  **22.41 +/- 2.85% of nodes, 11.15 +/- 2.09% of time**. Where a shallower table answer
+  would have settled a narrow window and the search agreed, 6.23 +/- 1.27% of time.
+  Without the condition on evaluations the latter covers 79.55% of time but also 81.75%
+  of new evaluations. Returning the old answer gives up nearly all of that work.
+- Second, suppose the earlier visit left a list of exactly the moves to try now. Allow
+  everything after the probe up to the end of the move loop to be free except making moves,
+  evaluations and child calls. The lessons and store after the loop are still paid. Require
+  an actual earlier visit to the main move loop. On the other 96, **19.32 +/- 1.09% and
+  19.11 +/- 1.39%** of plain time, respectively. Just requiring some bound in the table
+  gives 25.34% at 1,600,000. The second meter itself adds 25% to the time, the first 18%.
+- Verdict: a measurement. Neither point estimate cleared the line. No change to the player.
+  Code: `count/leaf-credit`, `08959441` then `4177602b`. Bench 968910 for both.
+
+### Does paying back a second reduction of the same side buy more? (2026-12-31)
+
+- What and why: a first reduction might hide a plan and a second one its continuation.
+  At a late move where no cut was expected, count the plies taken from each side in
+  first looks still underway in the last four plies. Does a side that has lost at
+  least two plies more than its opponent get more out of an extra ply here?
+- Our coin trial, half a ply either way, from five plies on. Charge the whole look
+  with its confirmation, then the next ordinary call on the child, if any, even
+  through another path. Gain: how far the move ended above alpha, at most 100 cp.
+  No principal line or tests excluding a move. One thread, Hash 32, one root per
+  game from 768 of our training games, warmed with 40,000 nodes two plies before.
+- At 400,000 and 1,600,000 nodes a move: 63.8 and 272.2 million trials. The paths in
+  question covered 21.45% and 31.92% of the tree, nested costs counted once.
+- Suppose a ply's gain for its nodes at one depth could be traded against another
+  ply there. Shift the smaller of the two groups' marginal bills from ordinary paths
+  to the ones in question. Value the difference at the joint return per node, in
+  shares of a whole search. No credit at a nonpositive price or joint return.
+  The line was +0.1735, the work of 15 Elo at 65 a doubling, at both sizes.
+- Before adding the next visit: -0.061 and -0.144. With it: -0.051 [-0.536, +0.147]
+  and -0.130 [-1.350, +0.015]. The deepest group has a divisor near zero. Counting
+  only outermost trials and at most the nodes actually spent in each group gives
+  -0.011 [-0.066, +0.131] and -0.013 [-0.232, +0.137], omitting the unpriced
+  depths 5, 15, 16+ and 7, 16+ respectively. Margins by drawing games anew.
+- Seen afterwards: from 16 plies on, the price including the next visit was 0.872
+  [0.790, 0.951] and 0.898 [0.850, 0.947] of the immediate price. At 1,600,000
+  across all depths, 0.998 [0.947, 1.048]. It does not see later uses of the same
+  work or tell whether the move played is any better.
+- Verdict: rejected. Not evidence for moving the ply the other way. No match.
+  Code: `count/depth-ledgers` (`6eae297c`), `MORUMORI_LEDGER=1`, bench 968910 with `COIN=0`.
+
+### Is a harder reply worth playing a worse move? (2026-12-31)
+
+- What and why: does the rival the root has spent most work on set the opponent a
+  harder problem than the best move? Require the benefit to survive two defences.
+  One position per game in 3,072 of our training games, at the first finished
+  iteration at or beyond 100,000 nodes. Keep the leader if the rival's upper bound
+  falls more than 20 cp short. That left a choice on 2,540 boards.
+- After either move: our two networks separately at the last completed depth within
+  100,000 nodes, and the main one at 640,000. Value the position after each of those
+  replies with our helper at 400,000 nodes, fresh tables. 7,199 such searches.
+  All use the same search. A later reply is not necessarily better.
+- Suppose we knew where the shorter defences would go wrong. Take the smaller of
+  the two gains from their mistakes over the leader's, never below zero and capped
+  at five points per hundred. On all boards including those with no choice:
+  **0.1509 +/- 0.0248** points per hundred before charging for the move itself.
+  Pay the full deficit against the longer defence but give no credit for being
+  better against it: **0.0304 +/- 0.0101**, only 72 boards. Count positive mistakes
+  only: 0.0250 +/- 0.0093. The line before paying was 0.058 to try a forecast.
+- A different use: can the rival win against all three? Knowing which move to play
+  in advance, capped at five: 0.2150 +/- 0.0283. To verify both moves after their
+  expected replies, require both replies to have been searched in this pass and
+  seen before. Only 1,107 boards, 157 favouring the rival, 0.0809 +/- 0.0175
+  across all boards. Under the 0.09 required to try the extra searches.
+- With no extra work, can the two moves' previous bounds and work predict the
+  gain against the later reply alone? Small trees fitted outside each fifth of
+  the games made ten changes, worth -0.0012 +/- 0.0071 and -0.0007 +/- 0.0094
+  against the short defences and -0.0050 +/- 0.0061 against the longer one,
+  before any cap. Required +0.029 each. No separate test.
+- Verdict: rejected. No match. Code: `count/reply-cost` (`3d2cead8`).
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 
@@ -6689,6 +7001,60 @@ in 0.3.3 are rejected.
 | The hash move's child answers before anything is searched (`f_v_known`, `f_v_known_near`) | near: nodes to depth 18 x0.80 [0.75, 0.85], speed -2.6%, +9.2 +/- 5.9 at 100,000 nodes a move (3,326 games); a bolder form -11.7 +/- 9.6; at 400,000 and 1,600,000 nodes +1.7 +/- 1.6 before its price of 2.4, at 60+0.6 -8.3 +/- 6.2 | rejected |
 | Six ways back to a late move that was looked at too shallow, and to a fallen favourite | none lives past its count | rejected (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
+| Is a further iteration worth the time? Rival replies and an independent search (2026-12-31) | More facts about the rivals gained 0.0040 +/- 0.0182 points of 100 where 40% more nodes gained 0.0667 +/- 0.0301 | rejected |
+
+### Is a further iteration worth the time? Rival replies and an independent search (2026-12-31)
+
+- What and why: we can follow the best move's score and its share of the work. What
+  do its rivals say about when to go on? The target is a better decision, not a
+  score nearer the final score. No games. All positions are from training records
+  of our own play. Different games and positions in development and in the test.
+- Replay: prices at completed iterations from 15,000 nodes. No buying an iteration
+  without all the ones before. The same average work for each policy in each of
+  three bands of the first eligible score. At four times the average, pay for
+  work in progress but take only the last completed move. The replay misses
+  changes inside that iteration and the cost of the new clock rule itself.
+  Margins are 95% by position, averaging the two budgets before taking the margin.
+- On the old stopping logs, 4,917 roots to choose and 5,868 others to test:
+  knowing whether the current move would still lead at 1.6 million gained 0.1744
+  +/- 0.0342 points of 100 at mean budgets of 100,000 and 200,000. Fitting the
+  value of more work or the chance of a change to the work and score so far
+  gave -0.0023 +/- 0.0104 for the best development rule on the other positions.
+- On the first change of lead after 15,000, we also tried two searches of 8,192
+  nodes with the helper network, one after each move, empty tables. Their only
+  say was in whether to go on. Charged 24,576 nodes including overhead. Against
+  ordinary stopping -0.0133 +/- 0.0099; against paying for the probes but
+  ignoring them 0.0000 +/- 0.0081.
+- New searches, `972afd20`, one thread, Hash 32. Warm up at the previous board
+  for 40,000 nodes, make the two recorded moves, then search to 640,000 nodes.
+  Of 3,072 development positions, 3,071 usable. Record how close the rivals
+  came, the depth and cost of their replies, changes of those replies and the
+  competition one ply down. Fit four ways of pricing a further round of work
+  at three shares of the price, with and without these facts. Select on four
+  folds of the development set alone.
+- On 3,072 separate roots, 276 with a disagreement, the helper network judged
+  573 choices by searching after the move with empty tables at 800,000 nodes.
+  The resulting gains over today's rule, expected points of 100 per decision:
+
+  | Mean budget | Ordinary facts | With the rivals | 40% more nodes, ordinary rule |
+  |---|---|---|---|
+  | 80,000 | -0.0018 +/- 0.0163 | +0.0055 +/- 0.0231 | +0.0652 +/- 0.0383 |
+  | 100,000 | +0.0030 +/- 0.0186 | +0.0024 +/- 0.0230 | +0.0681 +/- 0.0399 |
+  | Both | +0.0006 +/- 0.0123 | +0.0040 +/- 0.0182 | +0.0667 +/- 0.0301 |
+
+- If the move changes, which rival wins? At the first completed depth past
+  80,000 or 100,000 nodes, predicting the next winner at 640,000 from the rival's
+  last four looks lost 0.19 +/- 2.00 percentage points against taking the one
+  with the most nodes so far (578 roots with a change). The line was a gain of ten.
+- Also tried ending the first pass when its first move is still best from the previous
+  round, inside the window, no worse than before and the previous target spent. Logged
+  passes and changes within the round; the interrupted move agreed with ordinary searches
+  in 96 checks. Same 3,072 roots, 459 fresh searches of 800,000 nodes, same prices.
+  At 80,000 and 100,000, 314 and 372 early stops. Pooled gain +0.0036 +/- 0.0047,
+  against +0.0610 +/- 0.0274 for 40% more work. No rule from this.
+- Verdict: rejected. The line asked for a gain above zero outside the margin,
+  aiming at the value of 40% more work. No strength result from these replays.
+  Code: `experiment/decision-yield` (`4625e5b5`), observation only.
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
 

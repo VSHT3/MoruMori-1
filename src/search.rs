@@ -14,6 +14,8 @@
 //! first look goes, and how deep a second look goes. The hash move is
 //! measured directly against all other moves instead (`singular`).
 
+mod contest;
+
 use crate::attacks::{
     between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks,
 };
@@ -658,6 +660,7 @@ pub struct Worker {
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
     root_nodes: Vec<u64>,
+    contest: contest::Contest,
     pub nodes: u64,
     seldepth: usize,
     root_depth: i32,
@@ -1449,6 +1452,7 @@ impl Worker {
             plan: [[0; 64]; 2],
             null_floor: 0,
             root_nodes: vec![0; 4096],
+            contest: contest::Contest::new(),
             nodes: 0,
             seldepth: 0,
             root_depth: 0,
@@ -2224,6 +2228,9 @@ impl Worker {
         }
         self.seldepth = self.seldepth.max(ply);
         let root = ply == 0;
+        if ply <= 1 && self.contest.active && self.stack[ply + SS].excluded.is_none() {
+            self.contest.pass(ply);
+        }
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
         let s = ply + SS;
@@ -2837,6 +2844,9 @@ impl Worker {
             self.stack[s].number = seen as i32;
             owed_last = self.borrowed;
             let nodes_before = self.nodes;
+            if root && self.contest.active {
+                self.contest.pass(1);
+            }
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             if first {
@@ -2987,6 +2997,12 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
+                if self.contest.active {
+                    let saved = self.probe(&next, 1);
+                    self.contest.candidate(mv, score, self.nodes - nodes_before, alpha, hist, saved);
+                }
+            } else if ply == 1 && !testing && self.contest.active {
+                self.contest.answer(mv, score, self.nodes - nodes_before);
             }
 
             if score > best_score {
@@ -3310,6 +3326,9 @@ impl Worker {
         for depth in 1..=max_depth {
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
+            if self.contest.active {
+                self.contest.begin(self.nodes, result.best, &self.root_nodes);
+            }
             let score = self.aspire(pos, depth, result.score, result.best);
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
@@ -3352,6 +3371,9 @@ impl Worker {
             }
 
             if main {
+                if self.contest.active && !limits.silent && wanted == 1 {
+                    self.contest.report(self.nodes, depth, score, result.best, &self.root_nodes, &self.root_pv);
+                }
                 if !limits.silent {
                     if wanted > 1 {
                         self.print_lines(&lines);

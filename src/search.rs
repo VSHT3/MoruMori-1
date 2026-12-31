@@ -666,6 +666,9 @@ pub struct Worker {
     /// Iterations in a row that ended with the same best move.
     settled: i32,
     root_best: Move,
+    /// Observation only, for the single-thread checkpoint replay. Never
+    /// used by the search to choose a move, a depth, or a time.
+    record_stops: bool,
     /// The score and line of `root_best` when it was found, for reporting a
     /// best move that an unfinished iteration found.
     root_score: i32,
@@ -1455,6 +1458,7 @@ impl Worker {
             draw: 0,
             settled: 0,
             root_best: Move::NONE,
+            record_stops: id == 0 && std::env::var_os("MORUMORI_CHECKPOINTS").is_some(),
             root_score: 0,
             root_pv: Vec::with_capacity(PV_W),
             barred: Vec::new(),
@@ -2987,6 +2991,9 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
+                if self.record_stops && seen == 1 {
+                    println!("info string first {} {} {} {} {}", self.nodes, mv.to_uci(), score, alpha, beta);
+                }
             }
 
             if score > best_score {
@@ -3003,6 +3010,9 @@ impl Worker {
                         self.root_score = score;
                         self.root_pv.clear();
                         self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
+                        if self.record_stops {
+                            println!("info string lead {} {}", self.nodes, mv.to_uci());
+                        }
                     }
                     if score >= beta {
                         cut_cost = self.nodes - nodes_before;
@@ -3165,6 +3175,10 @@ impl Worker {
             if self.stopped {
                 return v;
             }
+            if self.record_stops {
+                let kind = if v <= alpha { "low" } else if v >= beta { "high" } else { "done" };
+                println!("info string pass {} {kind} {} {v}", self.nodes, self.root_best.to_uci());
+            }
             if v <= alpha {
                 // No move is worth as much, so neither is one that an earlier
                 // pass found better than `first`: a stop may not play it.
@@ -3310,6 +3324,9 @@ impl Worker {
         for depth in 1..=max_depth {
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
+            if self.record_stops {
+                println!("info string start {} {depth} {} {}", self.nodes, result.best.to_uci(), result.score);
+            }
             let score = self.aspire(pos, depth, result.score, result.best);
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
@@ -3332,6 +3349,9 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            if self.record_stops {
+                println!("info string complete {} {depth} {} {score} {}", self.nodes, result.best.to_uci(), self.root_nodes[result.best.from_to()]);
+            }
             // The first iterations know less than the search before did.
             if depth >= plan_from() {
                 self.plan = [[0; 64]; 2];

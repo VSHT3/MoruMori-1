@@ -276,7 +276,7 @@ jobs:
             equal) echo "NEW_RATE=$BASE_RATE" >> "$GITHUB_ENV" ;;
             games)
               nps=$(python3 lane/scripts/gha_match.py speed-ratio new/target/release/MoruMori-1 base/target/release/MoruMori-1 \
-                --new-nps "$NEW_NPS" --base-nps "$BASE_NPS" --tc "$TC" --hash "$HASH_MB" --threads "$THREADS" --boards "$GAMES_AT_ONCE" --shard "$SHARD")
+                --new-nps "$NEW_NPS" --base-nps "$BASE_NPS" --tc "$TC" --hash "$HASH_MB" --threads "$THREADS" --boards "$GAMES_AT_ONCE" --shard "$SHARD" --seats 9)
               echo "new: bench $NEW_NPS, in games $nps; base: $BASE_NPS"
               echo "NEW_RATE=$(( (nps + 500) / 1000 ))" >> "$GITHUB_ENV" ;;
           esac

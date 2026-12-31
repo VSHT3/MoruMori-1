@@ -53,9 +53,11 @@ const THREAT_SET: u32 = 2;
 /// 9-11: their rank distance (1-5; 0 means 5, any two ranks of 2-7).
 #[cfg_attr(not(pawn_pairs), allow(dead_code))]
 const PAWN_PAIRS: u32 = 1 << 8;
+/// Bit 14 of header word 13: three sets of piece rows for each king bucket, chosen by the place of the other king.
+const BOTH_KINGS_SET: u16 = 1 << 14;
 /// Header word 13 with this build's pawn pairs.
 #[cfg(all(pawn_pairs, test))]
-const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 };
+const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if BOTH_KINGS { BOTH_KINGS_SET as u32 } else { 0 } | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 };
 
 /// One input weight: 16 bits in format 2, 8 in format 3.
 #[cfg(not(sparse_net))]
@@ -131,6 +133,9 @@ impl Network {
 struct Maps {
     /// King bucket for each square of the queenside half (a1, b1, c1, d1, a2, ...).
     king: [u8; 32],
+    /// What the place of the other king adds to the bucket, by its file as the view sees it (zeros in a file
+    /// without bit 14 of header word 13): it stands on the wing of the own king, in the middle or on the other wing.
+    other: [u8; 8],
     /// Output layers by men, without a queen on the board and with one.
     head: answers::ByBoard,
 }
@@ -139,12 +144,13 @@ impl Maps {
     /// The maps of the network at the front of `net`: its header, and what
     /// follows the header if there is a table.
     fn read(net: &[u8]) -> Maps {
-        Maps { king: net[20..52].try_into().unwrap(), head: answers::heads(net, OUTPUT_BUCKETS) }
+        let set = if u16::from_le_bytes([net[56], net[57]]) & BOTH_KINGS_SET != 0 { (INPUT_BUCKETS / 3) as u8 } else { 0 };
+        Maps { king: net[20..52].try_into().unwrap(), other: [0, 0, 0, 1, 1, 2, 2, 2].map(|class| class * set), head: answers::heads(net, OUTPUT_BUCKETS) }
     }
 
     /// Whether the build has every bucket and every layer the maps name.
     fn fit(&self) -> bool {
-        self.king.iter().all(|&b| (b as usize) < INPUT_BUCKETS) && self.head.iter().flatten().all(|&b| (b as usize) < OUTPUT_BUCKETS)
+        self.king.iter().all(|&b| b as usize + (self.other[7] as usize) < INPUT_BUCKETS) && self.head.iter().flatten().all(|&b| (b as usize) < OUTPUT_BUCKETS)
     }
 
     /// The output layers that answer for `pos`.
@@ -402,7 +408,7 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
     // distance; bit 12 and the upper half are for `answers`. Bit 13: the lean form.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
     let lean = answers::is_lean(bytes);
-    if word(13) >> 14 & 3 != 0 || ((pairs || lean) && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    if word(13) >> 15 & 1 != 0 || (word(13) & BOTH_KINGS_SET as u32 != 0 && (threat_set != THREAT_SET || INPUT_BUCKETS % 3 != 0 || lean)) || ((pairs || lean) && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -836,13 +842,20 @@ impl View {
     }
 }
 
-/// The view of `persp` with its king on `ksq`, in the buckets of `maps`.
+/// The view of `persp` with the kings on `kings` (White's, Black's), in the buckets of `maps`.
 #[inline(always)]
-fn view(maps: &Maps, persp: usize, ksq: usize) -> View {
-    let k = ksq ^ (persp * 56);
+fn view(maps: &Maps, persp: usize, kings: [u8; 2]) -> View {
+    let k = kings[persp] as usize ^ (persp * 56);
     let mirror = if k & 7 >= 4 { 7 } else { 0 };
     let k = k ^ mirror;
-    View { flip: (persp * 56) ^ mirror, bucket: maps.king[(k >> 3) * 4 + (k & 7)] as usize }
+    let other = maps.other[(kings[persp ^ 1] as usize ^ mirror) & 7] as usize;
+    View { flip: (persp * 56) ^ mirror, bucket: maps.king[(k >> 3) * 4 + (k & 7)] as usize + other }
+}
+
+/// Where the kings of `pos` stand.
+#[inline(always)]
+fn kings(pos: &Position) -> [u8; 2] {
+    [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8]
 }
 
 /// Feature offset of each piece code as seen by each side: own pieces
@@ -1007,7 +1020,7 @@ fn add2_sub2(
 /// `pos` and copy it out.
 #[cfg(not(threats))]
 fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let v = view(&net.maps, persp, pos.king_sq(persp));
+    let v = view(&net.maps, persp, kings(pos));
     let c = &mut cache[v.slot(persp)];
     // A board has at most 32 pieces, so at most 32 are added and 32 removed.
     let (mut added, mut removed) = ([0usize; 32], [0usize; 32]);
@@ -1351,7 +1364,9 @@ impl Accumulators {
         }
         #[cfg(not(threats))]
         if type_of(piece) == KING {
-            e.refresh[us] = view(&self.maps, us, from) != view(&self.maps, us, to);
+            let (was, mut now) = (kings(prev), kings(prev));
+            now[us] = to as u8;
+            e.refresh[us] = view(&self.maps, us, was) != view(&self.maps, us, now);
         }
         #[cfg(threats)]
         self.push_threats(ply, prev, mv);
@@ -1447,7 +1462,7 @@ impl Accumulators {
                 }
             };
             if incremental {
-                let v = view(&net.maps, persp, pos.king_sq(persp));
+                let v = view(&net.maps, persp, kings(pos));
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
@@ -1492,7 +1507,7 @@ impl Accumulators {
                 }
             };
             if incremental {
-                let v = view(&net.maps, persp, pos.king_sq(persp));
+                let v = view(&net.maps, persp, kings(pos));
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
@@ -1562,7 +1577,7 @@ fn with_random_maps(mut net: Vec<u8>, mut seed: u64, part: Option<usize>) -> Vec
         seed ^= seed << 17;
         ((seed >> 20) % n as u64) as u8
     };
-    net[20..52].iter_mut().for_each(|b| *b = below(INPUT_BUCKETS));
+    net[20..52].iter_mut().for_each(|b| *b = below(if BOTH_KINGS { INPUT_BUCKETS / 3 } else { INPUT_BUCKETS }));
     net[57] |= (answers::HAS_TABLE >> 8) as u8;
     let mut table = [0; answers::TABLE];
     table[..4].copy_from_slice(&[2, 1, 2, 32]);
@@ -1611,8 +1626,9 @@ mod maps_tests {
         assert_eq!(queens, 30);
         for sq in 0..64 {
             let mirrored = if sq & 7 > 3 { sq ^ 7 } else { sq };
-            assert_eq!(view(&new, WHITE, sq).bucket, king[20 + (mirrored >> 3) * 4 + (mirrored & 7)] as usize);
-            assert!(view(&new, WHITE, sq) == view(&old, WHITE, sq) && view(&new, WHITE, sq).bucket == view(&new, BLACK, sq ^ 56).bucket);
+            let own = |maps, persp: usize, sq| view(maps, persp, if persp == WHITE { [sq as u8, 63] } else { [7, sq as u8] });
+            assert_eq!(own(&new, WHITE, sq).bucket, king[20 + (mirrored >> 3) * 4 + (mirrored & 7)] as usize);
+            assert!(own(&new, WHITE, sq) == own(&old, WHITE, sq) && own(&new, WHITE, sq).bucket == own(&new, BLACK, sq ^ 56).bucket);
         }
         assert!(old.fit() && new.fit());
         for (at, missing) in [(20, INPUT_BUCKETS as u8), (HEADER + 40, OUTPUT_BUCKETS as u8), (HEADER + 8, (OUTPUT_BUCKETS as u8) << 4)] {

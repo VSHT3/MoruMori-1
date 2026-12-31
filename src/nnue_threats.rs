@@ -497,7 +497,7 @@ fn sync(net: &Part, c: &mut Cached, men: Men, persp: usize, v: View) {
 
 /// Rebuild one view of `pos`: the cached piece part plus every threat.
 pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let v = view(&net.maps, persp, pos.king_sq(persp));
+    let v = view(&net.maps, persp, kings(pos));
     let c = &mut cache[v.slot(persp)];
     sync(net, c, (&pos.board, castling_rooks(net, pos)), persp, v);
     let mut active = [0u32; MAX_ACTIVE];
@@ -623,7 +623,7 @@ impl Accumulators {
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
         let (before, e) = (&before[last_move(before, ply - 1)], &mut after[0]);
-        let views = persps.map(|p| view(&net.maps, p, e.th.ksq[p] as usize));
+        let views = persps.map(|p| view(&net.maps, p, e.th.ksq));
         if sparse::AHEAD > 0 {
             for k in 0..N {
                 let ask = |(piece, sq): (u8, u8)| {
@@ -673,10 +673,10 @@ impl Accumulators {
             let own = 2 * *part + persp;
             e.computed[own] = true;
             let out = &mut e.vals[own];
-            let was = view(&net.maps, persp, before.th.ksq[persp] as usize);
+            let was = view(&net.maps, persp, before.th.ksq);
             if was != v {
                 count!(THREAT_ROWS, na[k] + ns[k]);
-                // SAFETY: the king of `persp` moved, so `push_threats` wrote it.
+                // SAFETY: a king moved, so `push_threats` wrote it.
                 let prev = unsafe { e.th.prev.assume_init_ref() };
                 let rooks = castling_rooks(net, prev);
                 let mut now = prev.board;
@@ -730,8 +730,8 @@ impl Accumulators {
     fn takes_back(&self, net: &Part, ply: usize) -> bool {
         let [first, e] = &self.memory.stack[ply - 1..=ply] else { unreachable!() };
         let (one, two) = (first.th.mv, e.th.mv);
-        // (A king may recapture if its view stays. No other king is concerned.)
-        let stays = |p: usize| view(&net.maps, p, first.th.ksq[p] as usize) == view(&net.maps, p, e.th.ksq[p] as usize);
+        // (A king may recapture if both views stay.)
+        let stays = |p: usize| view(&net.maps, p, first.th.ksq) == view(&net.maps, p, e.th.ksq);
         !first.passed
             && !e.passed
             && two.flag() == CAPTURE
@@ -750,7 +750,7 @@ impl Accumulators {
         let (before, after) = memory.stack.split_at_mut(ply - 1);
         let before = &before[last_move(before, ply - 2)];
         let [first, e] = &mut after[..2] else { unreachable!() };
-        let views = [WHITE, BLACK].map(|p| view(&net.maps, p, e.th.ksq[p] as usize));
+        let views = [WHITE, BLACK].map(|p| view(&net.maps, p, e.th.ksq));
         // SAFETY: neither is a null move, so `push_threats` wrote both.
         let (prev, then) = unsafe { (first.th.prev.assume_init_ref(), e.th.prev.assume_init_ref()) };
         // The piece that lands and goes again is in no row but the first.
@@ -956,7 +956,7 @@ mod tests {
     /// bucket and every threat row (into the first THREAT_HIDDEN values),
     /// with no cache or bookkeeping.
     fn scratch(net: &Part, pos: &Position, persp: usize) -> Vec<i16> {
-        let v = view(&net.maps, persp, pos.king_sq(persp));
+        let v = view(&net.maps, persp, kings(pos));
         let mut acc = net.ft_bias.to_vec();
         let mut occ = pos.occ();
         while occ != 0 {
@@ -1046,7 +1046,9 @@ mod tests {
                     };
                     if pos.piece_on(mv.from()) % 6 == KING {
                         let mirror = (mv.from() ^ mv.to()) & 4 != 0;
-                        let changed = net.parts.each_ref().map(|p| view(&p.maps, pos.stm, mv.from()) != view(&p.maps, pos.stm, mv.to()));
+                        let (was, mut now) = (kings(&pos), kings(&pos));
+                        now[pos.stm] = mv.to() as u8;
+                        let changed = net.parts.each_ref().map(|p| view(&p.maps, pos.stm, was) != view(&p.maps, pos.stm, now));
                         mirrors += mirror as usize;
                         buckets += (!mirror && changed[0]) as usize;
                         apart += (!mirror && changed[0] != changed[PARTS - 1]) as usize;
@@ -1260,7 +1262,9 @@ mod tests {
                         if next.castling_rooks() != 0 {
                             if kind == KING {
                                 let mirror = (mv.from() ^ mv.to()) & 4 != 0;
-                                let changed = view(&net.parts[0].maps, pos.stm, mv.from()) != view(&net.parts[0].maps, pos.stm, mv.to());
+                                let (was, mut now) = (kings(&pos), kings(&pos));
+                                now[pos.stm] = mv.to() as u8;
+                                let changed = view(&net.parts[0].maps, pos.stm, was) != view(&net.parts[0].maps, pos.stm, now);
                                 met[7] += mirror as usize;
                                 met[8] += (!mirror && changed) as usize;
                             }

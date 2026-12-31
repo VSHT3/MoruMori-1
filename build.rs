@@ -88,6 +88,8 @@ fn main() {
     // numbers of each side's accumulator; 0 means all of them (HIDDEN), as in
     // every file written before the word existed.
     let mut threat_hidden = 0;
+    // Bit 14: the piece rows are chosen by both kings (docs/netformat.md, "Both kings").
+    let mut both_kings = false;
     let mut l1 = 16;
     // How many networks of one shape stand in the file one behind the other,
     // and which of them each board asks.
@@ -112,9 +114,10 @@ fn main() {
         threat_set = word(13) & 0xFF;
         pawn_pairs = word(13) >> 8 & 1 == 1;
         pair_ranks = word(13) >> 9 & 7;
+        both_kings = word(13) >> 14 & 1 == 1;
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
         assert!(
-            word(13) >> 14 & 3 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
+            word(13) >> 15 & 1 == 0 && (!both_kings || threat_set == 2 && word(2) % 3 == 0) && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
             "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11",
             path.display(),
             word(13)
@@ -127,7 +130,7 @@ fn main() {
         assert!(!lean || threat_set == 2, "{} leaves out rows, which only a network with threat rows can", path.display());
         let net = |i: usize| each[i];
         // Magic, format, shape, and what follows the layers with its width.
-        let alike = |a: &[u8], b: &[u8]| a[..20] == b[..20] && a[56..58] == b[56..58] && a[60..64] == b[60..64];
+        let alike = |a: &[u8], b: &[u8]| a[..20] == b[..20] && a[56] == b[56] && a[57] & 0xBF == b[57] & 0xBF && a[60..64] == b[60..64];
         assert!(
             nets == 1 || threat_set == 2 && (1..nets).all(|i| alike(net(0), net(i))),
             "{} promises {nets} networks of one shape, which are not there",
@@ -225,6 +228,9 @@ fn main() {
          pub const HIDDEN: usize = {hidden};\n\
          /// Number of king buckets, each with its own set of input weights.\n\
          pub const INPUT_BUCKETS: usize = {inputs};\n\
+         /// Whether they are chosen by the place of the other king too (bit 14 of header word 13).\n\
+         #[cfg_attr(not(test), allow(dead_code))]\n\
+         pub const BOTH_KINGS: bool = {both_kings};\n\
          /// Number of output layers, chosen between by the men on the board.\n\
          pub const OUTPUT_BUCKETS: usize = {outputs};\n\
          /// How many networks the file holds.\n\

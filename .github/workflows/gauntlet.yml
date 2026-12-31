@@ -37,7 +37,7 @@ on:
         required: true
         default: "--low 40 --high 75 --most 95"
       books:
-        description: Public books by name
+        description: Public books by name, or - for our own lines alone
         required: true
         default: UHO_4060_v4 UHO_Lichess_4852_v1
       own:
@@ -153,6 +153,7 @@ jobs:
             [popularpos_lichess_v3]=542db5bc35b2f51ebbfb2e091683e3d714fc56b9c6c8c07cb7eaab4a1bce9375
             [noob_4moves]=4d836bffa2bf698bd8f38584ed865288f7a27e3c28cbe7767d1d45a8af7564ae)
           mkdir human; files=()
+          [[ $NAMES != - ]] || NAMES=
           for b in $NAMES; do
             curl -fsSL --retry 3 -o b.zip "$BOOKS/$b.epd.zip"
             unzip -q -o b.zip -d human

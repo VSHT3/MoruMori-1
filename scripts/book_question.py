@@ -224,7 +224,7 @@ def main():
     f = sub.add_parser("filter")
     f.add_argument("--engine", required=True)
     f.add_argument("--own", help="none: human lines alone")
-    f.add_argument("--human", nargs="+", required=True)
+    f.add_argument("--human", nargs="*", default=[], help="public books; none: our own lines alone")
     f.add_argument("--count", type=int, required=True)
     f.add_argument("--calibrate", type=int, required=True)
     f.add_argument("--seed", type=int, default=31)

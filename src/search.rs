@@ -1,23 +1,24 @@
 //! Alpha-beta search: iterative deepening in a narrow window, one `Worker` for
 //! each thread, a table of results shared by all.
 //!
-//! One question is asked everywhere: what are the odds that a look here changes
-//! the answer? And one law turns odds into depth: a move whose odds are smaller
-//! by some factor is looked at some part of a ply less deep, always the same
-//! for the same factor. (If the nodes grow with depth by a factor and what a
-//! look misses falls by one, the best share of the nodes follows this straight
-//! line.) All that is known of a move is added up as the logarithm of its odds:
-//! what the tables remember of it, whether it checks or loses something, its
-//! place in the list, the evaluation after it. The sum orders the quiet moves,
-//! says how deep the first look goes, and whether there is one. Every price
-//! grows with the depth left, so nothing is left out for good.
+//! One question is asked everywhere: what is it worth to look here? That is the
+//! chance that the look changes the answer, times what the change wins, for the
+//! nodes it takes. Its logarithm is a sum of what is known of the move: what the
+//! tables remember, whether it checks, loses or saves something, answers the
+//! threat that earlier moves have shown, its place in the list, the evaluation
+//! after it. And one law turns the sum into depth: every unit less takes the
+//! same part of a ply off. (If nodes grow with depth by a factor and what a look
+//! misses falls by one, the best share of the nodes follows such a straight
+//! line.) The sum orders the quiet moves, says how deep the first look goes, and
+//! whether there is one: the first quiet move that is not worth the price ends the
+//! list. The price grows with the depth left, so nothing is left out for good.
 //!
-//! The tables of moves hold odds too, and are taught by what they had not
-//! foretold (`Worker::teach`). Depth is counted in 1/1024 of a ply and carried
-//! exactly; only the shared table rounds it.
+//! The tables of moves hold the logarithm of odds, too, and are taught together by
+//! what they had not foretold (`Worker::teach`). Depth is counted in 1/1024 of a
+//! ply and carried exactly; only the shared table rounds it.
 
 use crate::attacks::{
-    between, piece_attacks, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks,
+    between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks,
 };
 use crate::eval;
 use crate::hanging::Hanging;
@@ -368,17 +369,6 @@ struct Stack {
     extended: i32,
     /// The node is or was on a principal variation.
     marked: bool,
-    /// What the search of the move at this ply is for its node.
-    look: Look,
-}
-
-/// A look at a move: the only one it gets, one that is repeated deeper if the move
-/// proves good, or that repetition.
-#[derive(Clone, Copy, PartialEq)]
-enum Look {
-    Only,
-    First,
-    Second,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -389,7 +379,6 @@ const EMPTY_STACK: Stack = Stack {
     cont: CONT_NONE,
     extended: 0,
     marked: false,
-    look: Look::Only,
 };
 
 pub struct SearchResult {
@@ -594,9 +583,6 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
-    /// Quiescence has already tried a quiet check on the path to this node:
-    /// one is all it gets.
-    check_spent: bool,
     pub lot: LeafLot,
     /// Scores in the network's own size: the evaluation leaves out what makes
     /// its answer fit the results (`men_share`, `worth_seventh`). For searches
@@ -667,17 +653,6 @@ fn capt_index(pos: &Position, threats: u64, mv: Move) -> usize {
 #[inline(always)]
 fn cont_row(pos: &Position, mv: Move) -> usize {
     mv.is_noisy() as usize * 768 + pos.piece_on(mv.from()) * 64 + mv.to()
-}
-
-/// The squares that the pawns of side `by` attack.
-#[inline(always)]
-fn pawn_hits(pos: &Position, by: usize) -> u64 {
-    let pawns = pos.piece_bb(by, PAWN);
-    if by == WHITE {
-        ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9)
-    } else {
-        ((pawns & !FILE_A) >> 9) | ((pawns & !FILE_H) >> 7)
-    }
 }
 
 /// What the opponent attacks, by the price of the attacker: squares hit by
@@ -879,6 +854,12 @@ struct Picker {
     said: i32,
     /// The quiet moves have been ordered by what they do about the threat.
     heard: bool,
+    /// Key of the best move left, once `upcoming` has looked for it (the lowest
+    /// value says that it has not); its entry in the table was asked for and is
+    /// probably still near; and the same of the move handed out last.
+    top: i32,
+    top_asked: bool,
+    asked: bool,
 }
 
 impl Picker {
@@ -895,6 +876,9 @@ impl Picker {
             skip_quiets: false,
             said: UNSAID,
             heard: false,
+            top: i32::MIN,
+            top_asked: false,
+            asked: false,
         }
     }
 
@@ -947,7 +931,10 @@ impl Picker {
     /// with its score. Requires `cur < end`.
     #[inline(always)]
     fn pick_best(&mut self) -> (Move, i32) {
-        let key = self.best_key();
+        let key = if self.top != i32::MIN { self.top } else { self.best_key() };
+        self.top = i32::MIN;
+        self.asked = std::mem::replace(&mut self.top_asked, false);
+        debug_assert_eq!(key, self.best_key());
         let best = MAX_MOVES - 1 - (key & 255) as usize;
         debug_assert!(self.cur <= best && best < self.end);
         self.list.swap(self.cur, best);
@@ -958,6 +945,18 @@ impl Picker {
         }
         self.cur += 1;
         (self.list.get(self.cur - 1), key >> 8)
+    }
+
+    /// The move that comes after the one just handed out, if it is known. The
+    /// caller asks for its entry in the table.
+    #[inline(always)]
+    fn upcoming(&mut self) -> Option<Move> {
+        let ordered = matches!(self.stage, ST_GOOD_NOISY | ST_QUIET) && self.cur < self.end;
+        ordered.then(|| {
+            self.top = self.best_key();
+            self.top_asked = true;
+            self.list.get(MAX_MOVES - 1 - (self.top & 255) as usize)
+        })
     }
 
     /// Order the quiet moves from `start` on by what the histories say of
@@ -1170,7 +1169,9 @@ impl Picker {
                         continue;
                     }
                     // Likely to be searched: ask for its entry in the table.
-                    w.sh.tt.prefetch(pos.table_key_after(m));
+                    if !self.asked {
+                        w.sh.tt.prefetch(pos.table_key_after(m));
+                    }
                     self.said = score;
                     // Captures that lose material wait until after the quiets.
                     let least = -score * order_loss() / 1024;
@@ -1248,7 +1249,6 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
-            check_spent: false,
             lot: LeafLot::default(),
             own_size: false,
         }
@@ -1627,54 +1627,6 @@ impl Worker {
         self.prefetch_corr(next, ply + 1);
     }
 
-    /// A quiet check for quiescence once its captures are used up: after a
-    /// quiet move, once in a node (`asked`) and once on a path. Checks are what
-    /// quiescence misses most, and what costs most. It passes the same tests as
-    /// the captures afterwards; `near` says that a quiet move could.
-    #[inline(always)]
-    fn late_check(&self, pos: &Position, ply: usize, near: bool, asked: &mut bool) -> Option<Move> {
-        if qs_check() == 0 || !near || pos.in_check() || std::mem::replace(asked, true) {
-            return None;
-        }
-        if self.check_spent || self.stack[ply + SS - 1].mv.is_noisy() {
-            return None;
-        }
-        self.quiet_check(pos, ply)
-    }
-
-    /// The direct check by a piece, not onto a square a pawn attacks, that has
-    /// done best after the last two moves.
-    fn quiet_check(&self, pos: &Position, ply: usize) -> Option<Move> {
-        let (us, occ) = (pos.stm, pos.occ());
-        let ksq = pos.king_sq(us ^ 1);
-        let open = !occ & !pawn_hits(pos, us ^ 1);
-        let [one, two, _] = self.cont_rows(ply);
-        let mut best = None;
-        let mut most = i32::MIN;
-        for pt in KNIGHT..=QUEEN {
-            let mut men = pos.piece_bb(us, pt);
-            if men == 0 {
-                continue;
-            }
-            let spots = piece_attacks(pt, ksq, occ) & open;
-            while men != 0 {
-                let from = pop_lsb(&mut men);
-                let mut goals = piece_attacks(pt, from, occ) & spots;
-                while goals != 0 {
-                    let to = pop_lsb(&mut goals);
-                    let i = pos.piece_on(from) * 64 + to;
-                    let sum = |i: usize| hist_entry(&self.hist.cont, i);
-                    let said = sum(one + i) + sum(two + i);
-                    if said > most {
-                        most = said;
-                        best = Some(Move::new(from, to, QUIET));
-                    }
-                }
-            }
-        }
-        best
-    }
-
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -1752,10 +1704,7 @@ impl Worker {
         let mut best_move = Move::NONE;
         let mut tried = 0;
         self.keys.push(pos.hash);
-        let mut asked = false;
-        while let Some(mv) =
-            picker.next(pos, self, at, &Threat::NONE).or_else(|| self.late_check(pos, ply, hope > alpha, &mut asked))
-        {
+        while let Some(mv) = picker.next(pos, self, at, &Threat::NONE) {
             if !pos.is_legal(mv) {
                 continue;
             }
@@ -1785,10 +1734,7 @@ impl Worker {
             let mut next = *pos;
             self.play(pos, &mut next, mv, ply);
             tried += 1;
-            let spent = self.check_spent;
-            self.check_spent |= !in_check && !mv.is_noisy();
             let score = -self.qsearch(&next, -beta, -alpha, ply + 1);
-            self.check_spent = spent;
             if self.stopped {
                 self.keys.pop();
                 return 0;
@@ -2089,12 +2035,8 @@ impl Worker {
         if marked {
             node -= node_mark();
         }
-        match previous.look {
-            Look::Only => (),
-            Look::First => node += node_first(),
-            Look::Second => node -= node_second(),
-        }
-        let price = out_base() + out_ply() * depth / PLY - out_worse() * !improving as i32 + out_doubt() * doubt / 32 + out_pv() * pv_node as i32;
+        let plies = depth.min(16 * PLY) / 64;
+        let price = out_base() + out_ply() * plies / 16 + out_square() * (plies * plies / 256) - out_worse() * !improving as i32 + out_doubt() * doubt / 32;
 
         let mut room = MaybeUninit::uninit();
         let at = self.lookup(pos, ply, &mut room);
@@ -2128,8 +2070,8 @@ impl Worker {
                 said += threat.odds(type_of(pos.piece_on(mv.from())), mv.from(), mv.to());
             }
             // What a look is worth is not only how likely the move is good but how much it
-            // then wins: a check wins ten times as much as a plain quiet move, and the moves
-            // that the tables like win little.
+            // then wins. Moves that the tables like win little where a cut is expected, and
+            // a check wins much.
             let pt = type_of(pos.piece_on(mv.from()));
             let checks = quiet && at.danger.gives_check(pt, mv.to());
             let mut against = (ln(seen) * place - said * if quiet { loud } else { 128 }) / 128 - worth_check() * checks as i32;
@@ -2169,12 +2111,19 @@ impl Worker {
                     if against + behind > price {
                         continue;
                     }
-                    self.sh.tt.prefetch(pos.table_key_after(mv));
+                    if !picker.asked {
+                        self.sh.tt.prefetch(pos.table_key_after(mv));
+                    }
                 } else if !mv.is_promo() && against + behind > price + out_noisy() {
                     continue;
                 }
             }
 
+            // The entry of the next move arrives while this one is searched. (Not at the
+            // first: most nodes end there or need no other.)
+            if seen > 1 && let Some(m) = picker.upcoming() {
+                self.sh.tt.prefetch(pos.table_key_after(m));
+            }
             let mut next = *pos;
             self.play(pos, &mut next, mv, ply);
             if tried < TRIES {
@@ -2215,9 +2164,7 @@ impl Worker {
                     spared -= node_pv();
                 }
                 let look = (new_depth - spared).clamp(PLY.min(new_depth), new_depth + law_more());
-                self.stack[s].look = if look < new_depth { Look::First } else { Look::Only };
                 score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, true);
-                self.stack[s].look = Look::Only;
                 if score > alpha && !self.stopped {
                     // It surprised us; the second look is a real one.
                     if !root {
@@ -2225,9 +2172,7 @@ impl Worker {
                             - PLY * (score < best_score + again_less()) as i32;
                     }
                     if look < new_depth {
-                        self.stack[s].look = Look::Second;
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
-                        self.stack[s].look = Look::Only;
                     }
                 }
             } else if !pv_node || seen > 1 {
@@ -2243,6 +2188,11 @@ impl Worker {
             if self.stopped {
                 self.keys.pop();
                 return 0;
+            }
+            // After more than a small subtree what was asked for before it has
+            // been pushed out of the near caches again.
+            if self.nodes - nodes_before > 64 {
+                picker.top_asked = false;
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
@@ -2380,7 +2330,8 @@ impl Worker {
         let start = if hoped { learn_cut() } else { learn_all() };
         for &(mv, said) in tries {
             let chance = chance(start + said);
-            let step = rate * if mv == won { (1024 - chance) * (128 + won_by * learn_gain() / 100) / 128 } else { -chance } / 1024;
+            let surprise = if mv == won { (1024 - chance) * (128 + won_by * learn_gain() / 100) / 128 } else { -chance };
+            let step = (rate * surprise / 1024).clamp(-HIST_MAX, HIST_MAX);
             if step.abs() < 4 {
                 continue;
             }
@@ -3150,10 +3101,10 @@ mod count_tests {
                 let mut next = before;
                 w.play(&before, &mut next, mv, 0);
                 let score = w.search(&next, beta - 1, beta, depth * PLY, 1, true);
-                assert!(depth < 6 || score < beta, "{fen} depth {depth}: {score}");
+                assert!(depth < 7 || score < beta, "{fen} depth {depth}: {score}");
                 let left = w.probe(&next, 1);
                 assert!(
-                    depth < 6 || left.is_none_or(|e| e.bound != BOUND_LOWER || e.score < beta),
+                    depth < 7 || left.is_none_or(|e| e.bound != BOUND_LOWER || e.score < beta),
                     "{fen} depth {depth}: the table says beta is beaten"
                 );
             }
@@ -3243,7 +3194,7 @@ mod count_tests {
     /// by leaving the other nothing but bad moves. (All three were found in
     /// this engine's own games and endings; without a second look the cut
     /// stands at every depth. How deep the second look must be to see it hangs on
-    /// the tuned constants: 5 plies in 0.3.3, 6 since 0.3.4.)
+    /// the tuned constants: 5 plies in 0.3.3, 6 in 0.3.4, 7 here.)
     #[test]
     fn passing_does_not_save_a_squeezed_side() {
         crate::tests::init();
@@ -3254,7 +3205,7 @@ mod count_tests {
         ] {
             let before = Position::from_fen(fen).unwrap();
             let mv = before.parse_move(mv).unwrap();
-            for depth in 6..=12 {
+            for depth in 7..=12 {
                 let mut w = Worker::new(0, Shared::new(1, 1));
                 w.root_depth = depth;
                 let mut next = before;

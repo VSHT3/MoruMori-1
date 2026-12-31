@@ -1,64 +1,21 @@
-# This branch only: do we play worse from openings that people play than from
-# our own random ones? Fixed nodes against outside engines, both books through
-# the same sieve (scripts/book_question.py). Measurement only (CONTRIBUTING.md,
-# project rules): the public book is fetched while the run lasts, and its lines
-# and the games stay in the run's artifacts.
+# This branch only: two controls for what is carried over from move to move
+# (scripts/carry_controls.py). Fixed nodes, our own books, measurement only
+# (CONTRIBUTING.md, project rules): the games stay in the run's artifacts.
+# Read with: scripts/carry_controls.py read --dir DIR, once all shards are there.
 name: Gauntlet
-run-name: "book question ${{ inputs.name }}: ${{ inputs.parts }}, ${{ inputs.count }} openings a book, ${{ inputs.opponents }}"
+run-name: "carrying, two controls ${{ inputs.name }}: ${{ inputs.shards }} shards${{ inputs.few != '0' && ', a try' || '' }}"
 on:
   workflow_dispatch:
     inputs:
       name:
         required: true
-      opponents:
-        description: name:nodes,name:nodes
-        required: true
-      parts:
-        description: own,human or calibrate
-        required: true
-        default: own,human
-      count:
-        description: Openings of each book
-        required: true
-        default: "1000"
-      calibrate:
-        description: Further openings of our own, for the nodes of the opponents
-        required: true
-        default: "160"
-      nodes:
-        description: Our nodes a move
-        required: true
-        default: "50000"
       shards:
         required: true
-        default: "39"
-      sieve:
-        description: Lead after 30,000 nodes from..to, and at most after 200,000
+        default: "40"
+      few:
+        description: This many lines a match and shard only, for a try; 0 - all
         required: true
-        default: "--low 40 --high 75 --most 95"
-      books:
-        description: Public books by name, or - for our own lines alone
-        required: true
-        default: UHO_4060_v4 UHO_Lichess_4852_v1
-      own:
-        description: Our book, or - for human lines alone
-        required: true
-        default: books/MoruMori-v5.epd
-      ours:
-        description: Git ref of our engine, or - for the released 0.3.4
-        required: true
-        default: "-"
-      bench:
-        required: true
-        default: "968910"
-      tc:
-        description: A real clock in place of the nodes, as 60+0.6, or -
-        required: true
-        default: "-"
-      variants:
-        description: Our options side by side, as plain,KeepPieces=30,AvoidDraws=10+KeepPieces=30
-        required: true
-        default: plain
+        default: "0"
 permissions:
   contents: read
 defaults:
@@ -67,171 +24,75 @@ defaults:
 env:
   FASTCHESS_TAG: v1.8.3-alpha
   FASTCHESS_SHA256: 7ab4879eda78de88f210d87c04c65f9ea274d20e18d4f1745c6a3ddd8ef35d7e
-  BOOKS: https://github.com/official-stockfish/books/raw/221d01bda37e5378544665be046ba9bfe78ff30a
 jobs:
-  plan:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
-      engines: ${{ steps.plan.outputs.engines }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - id: plan
         env:
           SHARDS: ${{ inputs.shards }}
-          OPPONENTS: ${{ inputs.opponents }}
         run: |
           [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 40 ]] || { echo "shards must be 1..40"; exit 1; }
           echo "shards=$(seq -s, 0 $((SHARDS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
-          echo "engines=$(tr , '\n' <<<"$OPPONENTS" | sed 's/:.*//' | { grep -v ^self || true; } | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
-  engines:
-    needs: plan
-    if: needs.plan.outputs.engines != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      matrix:
-        engine: ${{ fromJSON(needs.plan.outputs.engines) }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts/gha_gauntlet.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - id: cache
-        uses: actions/cache@v5
-        with:
-          path: ~/opp
-          key: book-question-${{ matrix.engine }}-${{ hashFiles('scripts/gha_gauntlet.py') }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 scripts/gha_gauntlet.py fetch "${{ matrix.engine }}" ~/opp
-      - run: python3 scripts/gha_gauntlet.py check "${{ matrix.engine }}" ~/opp
-      - uses: actions/upload-artifact@v7
-        with:
-          name: engine-${{ matrix.engine }}
-          path: ~/opp/
-          retention-days: 3
-  book:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        if: inputs.ours != '-'
-        with:
-          ref: ${{ inputs.ours }}
-          path: src
-          persist-credentials: false
-      - name: Our engine
-        env:
-          REF: ${{ inputs.ours }}
-          BENCH: ${{ inputs.bench }}
+      - name: Both engines, their benches, the lines and the doors
         run: |
-          mkdir ours
-          if [[ $REF != - ]]; then
-            (cd src && RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release --locked)
-            cp src/target/release/MoruMori-1 ours/engine
-          else
+          mkdir kit
+          python3 scripts/gha_gauntlet.py fetch Stockfish-19 opp
+          python3 scripts/gha_gauntlet.py check Stockfish-19 opp
+          mv opp/engine kit/sf19
           curl -fsSL --retry 3 -o o.zip https://github.com/VSHT3/MoruMori-1/releases/download/v0.3.4/MoruMori-1-0.3.4-linux-x64.zip
           echo "7a2684a8ac5c4ed2112c52efde5bda2c15727cc4e768de8452fda03d73b28928  o.zip" | sha256sum -c -
-          unzip -q o.zip -d o
-          mv "$(find o -type f -size +20M)" ours/engine
-          chmod +x ours/engine
-          fi
-          out=$(ours/engine bench 2>&1 | tail -1); echo "$out"
-          [[ ${out%% *} == "$BENCH" ]]
-      - name: One sieve for all
-        env:
-          NAMES: ${{ inputs.books }}
-          OWN: ${{ inputs.own }}
-        run: |
-          declare -A SUM=(
-            [UHO_4060_v4]=3f499996ff0b674a04f85f2634811d102dd53b5115841e8f11d18e1f550ba2ca
-            [UHO_Lichess_4852_v1]=7a7f6470615a69c6cf23d565417701d38732876f480af90d67b42abade35644a
-            [popularpos_lichess_v3]=542db5bc35b2f51ebbfb2e091683e3d714fc56b9c6c8c07cb7eaab4a1bce9375
-            [noob_4moves]=4d836bffa2bf698bd8f38584ed865288f7a27e3c28cbe7767d1d45a8af7564ae)
-          mkdir human; files=()
-          [[ $NAMES != - ]] || NAMES=
-          for b in $NAMES; do
-            curl -fsSL --retry 3 -o b.zip "$BOOKS/$b.epd.zip"
-            unzip -q -o b.zip -d human
-            echo "${SUM[$b]}  human/$b.epd" | sha256sum -c -
-            files+=("human/$b.epd")
-          done
-          own=(); [[ $OWN == - ]] || own=(--own "$OWN")
-          python3 scripts/book_question.py filter --engine ours/engine "${own[@]}" --human "${files[@]}" \
-            --count "${{ inputs.count }}" --calibrate "${{ inputs.calibrate }}" ${{ inputs.sieve }} --threads "$(nproc)" --out ours/book.json
+          unzip -q o.zip -d o; mv "$(find o -type f -size +20M)" kit/ours; chmod +x kit/ours kit/sf19
+          out=$(kit/ours bench 2>&1 | tail -1); echo "$out"
+          [[ ${out%% *} == 968910 ]]
+          curl -fsSL --retry 3 -o f.tar "https://github.com/Disservin/fastchess/releases/download/$FASTCHESS_TAG/fastchess-linux-x86-64.tar"
+          echo "$FASTCHESS_SHA256  f.tar" | sha256sum -c -
+          tar -xf f.tar --strip-components=1 fastchess-linux-x86-64/fastchess; mv fastchess kit/
+          python3 scripts/carry_controls.py lines --books books --out kit
+          python3 scripts/carry_controls.py check --sf kit/sf19 --out .
+          python3 scripts/carry_controls.py play --sf kit/sf19 --ours kit/ours --fastchess kit/fastchess --lines kit \
+            --shard 0 --shards 1 --few 2 --concurrency "$(nproc)" --out try
+          for m in sf19 half; do for b in v5 v7; do
+            n=$(grep -c '^\[Result "[01]' "try/$m~$b.pgn"); echo "$m $b: $n of 4 games"; [[ $n == 4 ]]
+          done; done
       - uses: actions/upload-artifact@v7
         with:
-          name: ours
-          path: ours/
-          retention-days: 30
+          name: kit
+          path: kit/
+          retention-days: 7
   shard:
-    needs: [plan, engines, book]
-    if: ${{ !failure() && !cancelled() }}
+    needs: prepare
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 175
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+        shard: ${{ fromJSON(needs.prepare.outputs.shards) }}
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/book_question.py
+          sparse-checkout: scripts/carry_controls.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          pattern: engine-*
-          path: opp
-      - uses: actions/download-artifact@v8
-        with:
-          name: ours
-          path: ours
-      - name: Games
-        run: |
-          curl -fsSL --retry 3 -o f.tar "https://github.com/Disservin/fastchess/releases/download/$FASTCHESS_TAG/fastchess-linux-x86-64.tar"
-          echo "$FASTCHESS_SHA256  f.tar" | sha256sum -c -
-          tar -xf f.tar --strip-components=1 fastchess-linux-x86-64/fastchess
-          if [[ -e opp/engine ]]; then
-            mv opp one; mkdir opp; mv one "opp/engine-$(jq -r .name one/engine.json)"
-          fi
-          chmod +x ours/engine fastchess
-          [[ ! -d opp ]] || chmod +x opp/*/engine
-          TC=${{ inputs.tc }}; CONC=$(nproc)
-          # On the clock one processor stays free, as in our other matches.
-          if [[ $TC == - ]]; then TC=; else CONC=$((CONC - 1)); fi
-          python3 scripts/book_question.py play --tc "$TC" --engine ours/engine --engines opp --fastchess ./fastchess \
-            --book ours/book.json --parts "${{ inputs.parts }}" --variants "${{ inputs.variants }}" --opponents "${{ inputs.opponents }}" --nodes "${{ inputs.nodes }}" \
-            --shard "${{ matrix.shard }}" --shards "${{ inputs.shards }}" --concurrency "$CONC" --out out
-          tail -n 3 out/*.log
+          name: kit
+          path: kit
+      - run: |
+          chmod +x kit/ours kit/sf19 kit/fastchess
+          python3 scripts/carry_controls.py play --sf kit/sf19 --ours kit/ours --fastchess kit/fastchess --lines kit \
+            --shard "${{ matrix.shard }}" --shards "${{ inputs.shards }}" --few "${{ inputs.few }}" --concurrency "$(nproc)" --out out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: shard-${{ matrix.shard }}
-          path: out/
-  read:
-    needs: shard
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts/book_question.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: shard-*
-          path: all
-      - uses: actions/download-artifact@v8
-        with:
-          name: ours
-          path: ours
-      - run: |
-          OPP=$(tr , '\n' <<<"${{ inputs.opponents }}" | sed 's/:.*//' | paste -sd,)
-          python3 scripts/book_question.py read --dir all --book ours/book.json --opponents "$OPP"
+          path: |
+            out/*.pgn
+            out/*.log
+          retention-days: 30

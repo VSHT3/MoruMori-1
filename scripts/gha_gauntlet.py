@@ -83,6 +83,13 @@ def source(repo, tag, commit):
 # commit ("Bench: 5273886"), not the 8774718 noted for our build, and
 # the set `peers`, which is recorded here. None: that version is not on the list.
 ENGINES = {
+    "Stockfish-19": (3793, None, 2497913, "official release binary, linux x86-64-universal", GET + """
+get https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz 9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f s.tgz
+tar -xzf s.tgz
+mv "$(find . -type f -size +40M -name 'stockfish*')" engine
+rm -rf s.tgz stockfish
+chmod +x engine
+"""),
     "RubiChess-20240817": (3693, 3567, 5273886, "official release zip, linux x86-64-avx2 binary and its net", GET + """
 get https://github.com/Matthies/RubiChess/releases/download/20240817/RubiChess-20240817.zip 03f613173cdd34998d8a01e972d8348791d11369c1506e96cc33467a1666bf86 r.zip
 unzip -q r.zip

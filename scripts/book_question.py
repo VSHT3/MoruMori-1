@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Do we play worse from opening lines that people play than from our own random ones?
+
+Measurement only (CONTRIBUTING.md, project rules). The workflow
+.github/workflows/gauntlet.yml of this branch fetches a public book while it
+runs; its lines and all games stay in the run's artifacts and never reach
+training, tuning, the engine or our own books.
+
+  filter   both books through the same sieve, our own search: one side leads by
+           40 to 75 after 30,000 nodes and by less than 95 after 200,000
+  play     one shard: every opponent, both books, fixed nodes, colours reversed
+  read     all shards: Elo by opponent and book, margins by opening
+"""
+import argparse
+import collections
+import concurrent.futures
+import glob
+import json
+import math
+import os
+import random
+import re
+import subprocess
+import threading
+
+
+class Engine:
+    def __init__(self, path):
+        self.p = subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        self.say("uci")
+        self.until("uciok")
+        self.say("setoption name Hash value 16")
+
+    def say(self, line):
+        self.p.stdin.write(line + "\n")
+
+    def until(self, word):
+        score = None
+        for line in self.p.stdout:
+            m = re.search(r" score (cp|mate) (-?\d+)(?! (?:upper|lower)bound)", line)
+            if m:
+                score = int(m[2]) if m[1] == "cp" else 32000
+            if line.startswith(word):
+                return score
+        raise SystemExit("the engine ended")
+
+    def score(self, fen, nodes):
+        self.say("ucinewgame")
+        self.say(f"position fen {fen}")
+        self.say(f"go nodes {nodes}")
+        return self.until("bestmove")
+
+
+def full(line):
+    fields = line.split()
+    return " ".join(fields[:6] if len(fields) >= 6 else fields[:4] + ["0", "1"])
+
+
+def filter_books(a):
+    local = threading.local()
+
+    def judge(line):
+        if not hasattr(local, "engine"):
+            local.engine = Engine(a.engine)
+        fen = full(line)
+        short = local.engine.score(fen, 30_000)
+        if short is None or not 40 <= abs(short) <= 75:
+            return fen, short, None
+        return fen, short, local.engine.score(fen, 200_000)
+
+    rng = random.Random(a.seed)
+    want = {"own": a.count + a.calibrate}
+    sources = {"own": a.own}
+    for path in a.human:
+        name = os.path.basename(path).removesuffix(".epd")
+        sources[name], want[name] = path, a.count // len(a.human)
+    out, facts = {}, {}
+    with concurrent.futures.ThreadPoolExecutor(a.threads) as pool:
+        for name, path in sources.items():
+            lines = [l.strip() for l in open(path) if l.strip()]
+            rng.shuffle(lines)
+            kept, shorts, longs, at = [], [], [], 0
+            while len(kept) < want[name]:
+                batch = lines[at: at + 256]
+                if not batch:
+                    raise SystemExit(f"{name}: too few lines pass")
+                at += len(batch)
+                for fen, short, long in pool.map(judge, batch):
+                    shorts.append(min(abs(short or 0), 1000))
+                    if long is not None:
+                        longs.append(abs(long))
+                        if abs(long) < 95:
+                            kept.append({"fen": fen, "short": short, "long": long, "from": name})
+            out[name] = kept[:want[name]]
+            facts[name] = {"asked": len(shorts), "in the band": len(longs), "kept": len(kept),
+                           "mean lead kept, 30k": sum(abs(k["short"]) for k in out[name]) / want[name],
+                           "mean lead kept, 200k": sum(abs(k["long"]) for k in out[name]) / want[name],
+                           "mean men": sum(sum(c.isalpha() for c in k["fen"].split()[0]) for k in out[name]) / want[name]}
+            print(name, json.dumps(facts[name]), flush=True)
+    own = out.pop("own")
+    human = [k for group in zip(*out.values()) for k in group]
+    rng.shuffle(human)
+    json.dump({"calibrate": own[a.count:], "own": own[:a.count], "human": human, "facts": facts}, open(a.out, "w"), indent=0)
+
+
+def play(a):
+    book = json.load(open(a.book))
+    os.makedirs(a.out, exist_ok=True)
+    for spec in a.opponents.split(","):
+        name, nodes = spec.split(":")
+        for part in a.parts.split(","):
+            mine = book[part][a.shard::a.shards]
+            if not mine:
+                continue
+            epd = os.path.join(a.out, f"{part}.epd")
+            open(epd, "w").writelines(k["fen"] + "\n" for k in mine)
+            opp = os.path.abspath(os.path.join(a.engines, f"engine-{name}"))
+            cmd = [a.fastchess, "-engine", f"cmd={os.path.abspath(a.engine)}", "name=ours", f"nodes={a.nodes}",
+                   "-engine", f"cmd={opp}/engine", f"dir={opp}", f"name={name}", f"nodes={nodes}",
+                   "-each", "option.Hash=32", "option.Threads=1",
+                   "-openings", f"file={epd}", "format=epd", "order=sequential",
+                   "-games", "2", "-rounds", str(len(mine)), "-repeat", "-concurrency", str(a.concurrency), "-recover",
+                   "-resign", "movecount=3", "score=600", "-draw", "movenumber=34", "movecount=8", "score=20",
+                   "-pgnout", f"file={os.path.join(a.out, f'{part}~{name}.pgn')}", "nodes=true", "-ratinginterval", "0"]
+            with open(os.path.join(a.out, f"{part}~{name}.log"), "w") as log:
+                subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
+
+
+def games(path):
+    for game in re.split(r"\n(?=\[Event )", open(path, encoding="utf-8", errors="replace").read()):
+        tag = dict(re.findall(r'^\[(\w+) "([^"]*)"\]', game, re.M))
+        if tag.get("Result") in ("1-0", "0-1", "1/2-1/2"):
+            yield tag
+
+
+def elo(s):
+    return -400 * math.log10(1 / s - 1)
+
+
+def slope(s):
+    return 400 / math.log(10) / (s * (1 - s))
+
+
+def read(a):
+    book = json.load(open(a.book))
+    print(json.dumps(book["facts"], indent=1))
+    source = {" ".join(k["fen"].split()[:4]): k["from"] for part in ("calibrate", "own", "human") for k in book[part]}
+    pairs = collections.defaultdict(dict)  # (part, opponent) -> opening -> points of our two games
+    tally, odd = collections.Counter(), collections.Counter()
+    for path in glob.glob(os.path.join(a.dir, "**", "*.pgn"), recursive=True):
+        part, name = os.path.basename(path)[:-4].split("~")
+        seen = collections.defaultdict(list)
+        for tag in games(path):
+            white = tag["White"] == "ours"
+            r = tag["Result"]
+            p = 0.5 if r == "1/2-1/2" else float((r == "1-0") == white)
+            seen[" ".join(tag["FEN"].split()[:4])].append(p)
+            tally[part, name, p] += 1
+            if tag.get("Termination") not in ("normal", "adjudication", None):
+                odd[name, tag["Termination"]] += 1
+        for fen, points in seen.items():
+            if len(points) == 2:
+                pairs[part, name][fen] = sum(points)
+            else:
+                odd[name, "half a pair"] += 1
+    if odd:
+        print("odd endings:", dict(odd))
+    names = sorted({n for _, n in pairs})
+    parts = sorted({p for p, _ in pairs})
+
+    def line(groups):
+        """Mean Elo over groups of (weight, {opening: points}); an opening is one observation, over all of them."""
+        value, move = 0.0, collections.defaultdict(float)
+        for weight, points in groups:
+            s = sum(points.values()) / len(points) / 2
+            value += weight * elo(s)
+            for fen, x in points.items():
+                move[fen] += weight * slope(s) * (x / 2 - s) / len(points)
+        return value, 1.96 * math.sqrt(sum(x * x for x in move.values()))
+
+    print(f"\n{'':10s} {'opponent':20s} {'pairs':>6s} {'won':>5s} {'lost':>5s} {'drawn':>6s} {'Elo':>8s}")
+    for part in parts:
+        for n in names:
+            w, l, d = (tally[part, n, p] for p in (1.0, 0.0, 0.5))
+            v, m = line([(1, pairs[part, n])])
+            print(f"{part:10s} {n:20s} {len(pairs[part, n]):6d} {w:5d} {l:5d} {d:6d} {v:+8.1f} +/- {m:.1f}")
+        v, m = line([(1 / len(names), pairs[part, n]) for n in names])
+        print(f"{part:10s} {'mean':20s} {'':25s} {v:+8.1f} +/- {m:.1f}")
+    if {"own", "human"} <= set(parts):
+        print("\nhuman less own:")
+        for n in names:
+            v, m = line([(1, pairs["human", n]), (-1, pairs["own", n])])
+            print(f"  {n:20s} {v:+.1f} +/- {m:.1f}")
+        v, m = line([(s / len(names), pairs[p, n]) for n in names for p, s in (("human", 1), ("own", -1))])
+        print(f"  {'mean of all':20s} {v:+.1f} +/- {m:.1f}   <- the line is read on this")
+        for kind in sorted({source[f] for f in pairs["human", names[0]]}):
+            some = [(1 / len(names), {f: x for f, x in pairs["human", n].items() if source[f] == kind}) for n in names]
+            v, m = line(some + [(-1 / len(names), pairs["own", n]) for n in names])
+            print(f"  only {kind}: {v:+.1f} +/- {m:.1f}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(required=True)
+    f = sub.add_parser("filter")
+    f.add_argument("--engine", required=True)
+    f.add_argument("--own", required=True)
+    f.add_argument("--human", nargs="+", required=True)
+    f.add_argument("--count", type=int, required=True)
+    f.add_argument("--calibrate", type=int, required=True)
+    f.add_argument("--seed", type=int, default=31)
+    f.add_argument("--threads", type=int, default=4)
+    f.add_argument("--out", required=True)
+    f.set_defaults(func=filter_books)
+    g = sub.add_parser("play")
+    for name in ("engine", "engines", "fastchess", "book", "parts", "opponents", "out"):
+        g.add_argument(f"--{name}", required=True)
+    for name in ("nodes", "shard", "shards", "concurrency"):
+        g.add_argument(f"--{name}", type=int, required=True)
+    g.set_defaults(func=play)
+    r = sub.add_parser("read")
+    r.add_argument("--dir", required=True)
+    r.add_argument("--book", required=True)
+    r.set_defaults(func=read)
+    a = p.parse_args()
+    a.func(a)
+
+
+if __name__ == "__main__":
+    main()

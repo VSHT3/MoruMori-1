@@ -2003,6 +2003,8 @@ impl Worker {
             let mut against = ln(seen) * odds_place() / 128 - said;
             if picker.stage == ST_BAD_NOISY {
                 against += odds_loss_noisy();
+            } else if !quiet && previous.mv.is_noisy() && previous.mv.to() == mv.to() {
+                against -= odds_retake();
             }
 
             // ----- Is it worth a look? -----

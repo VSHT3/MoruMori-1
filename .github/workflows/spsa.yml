@@ -181,30 +181,38 @@ jobs:
           echo "book $BOOK, $(wc -l < "$OPENINGS") lines, SHA-256 $(sha256sum < "$OPENINGS" | cut -d' ' -f1)" | tee "$OUT/book.txt"
           cd src
           SEED=$(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 ))
+          # GNU timeout reports 124 when it ends a chain. A failed worker,
+          # a forced kill or a failed tee must still fail the job.
+          play() {
+            timeout -k 2m -s TERM "${MINUTES}m" python3 "$@" || {
+              status=$?
+              [[ $status == 124 ]] || return "$status"
+            }
+          }
           if [[ -n $FLIP ]]; then
-            timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/factorial.py run --engine target/tune/release/MoruMori-1 \
+            play scripts/factorial.py run --engine target/tune/release/MoruMori-1 \
               --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --flip "$FLIP" --seed "$SEED" --cpus "0-$((NPROC - 1))" \
-              --nice 0 --out "$OUT/factorial.jsonl" $SWITCHES 2>&1 | tee "$OUT/factorial.log" || true
+              --nice 0 --out "$OUT/factorial.jsonl" $SWITCHES 2>&1 | tee "$OUT/factorial.log"
             # The time limit ends a chain and is no fault, but one that played no pair is:
             # its file is missing or has the header alone.
-            lines=$(cat "$OUT/factorial.jsonl" 2>/dev/null | wc -l || true)
+            lines=$(wc -l < "$OUT/factorial.jsonl")
             ((lines > 1)) || { echo "::error::chain $CHAIN played no pair: $(tail -1 "$OUT/factorial.log")"; exit 1; }
             echo "$((lines - 1)) pairs"
             exit
           fi
           # --real-clock: the wall clock for both sides, so that a side pays for
           # its own dearer nodes. A game needs a core of its own then (match.yml).
-          CLOCK=$RATE CPUS=0-$((NPROC - 1))
+          CLOCK=$RATE MARGIN=120000 CPUS=0-$((NPROC - 1))
           if [[ $SWITCHES == --real-clock ]]; then
-            CLOCK=0 CPUS=$(lscpu -p=CPU,CORE,SOCKET | awk -F, '!/^#/ && !seen[$2 "," $3]++ { print $1 }' | paste -sd, -)
+            CLOCK=0 MARGIN=100 CPUS=$(lscpu -p=CPU,CORE,SOCKET | awk -F, '!/^#/ && !seen[$2 "," $3]++ { print $1 }' | paste -sd, -)
           fi
           # spsa.py saves after every point and stops cleanly on TERM, so the
           # time limit only ends the chain; its state is the result.
-          timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/spsa.py --engine target/tune/release/MoruMori-1 \
+          play scripts/spsa.py --engine target/tune/release/MoruMori-1 --timemargin "$MARGIN" \
             --games "$GAMES" --tc "$TC" --node-time "$CLOCK" --hash "$HASH_MB" --r-end "$R_END" --c-scale "$C_SCALE" \
             --seed "$SEED" --cpus "$CPUS" --nice 0 \
             --state "$OUT/spsa.json" --pgn none --print-every 100 ${EXCLUDE:+--exclude $EXCLUDE} \
-            2>&1 | tee "$OUT/spsa.log" || true
+            2>&1 | tee "$OUT/spsa.log"
           python3 scripts/spsa.py --state "$OUT/spsa.json" --report | tee "$OUT/report.txt"
           python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["points"] == 0)' "$OUT/spsa.json" ||
             { echo "::error::chain $CHAIN played no game: $(tail -1 "$OUT/spsa.log")"; exit 1; }

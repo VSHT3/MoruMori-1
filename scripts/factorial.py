@@ -221,6 +221,7 @@ class Belief:
         # expansion in U^2 (`overlap`), its trace from random vectors.
         # (Everything beside `z` is brought to its precision: numpy is very slow at mixing two.)
         size, cross, right_z = (np.float64(v) for v in ((z ** 2).sum(0), np.float32(x.T) @ z, z.T @ np.float32(y)))
+        self.observed = size > 0
         alone = z.T @ np.float32(y - x @ np.linalg.lstsq(x, y, rcond=None)[0])
         probes = np.random.default_rng(1).choice(np.array([-1, 1], z.dtype), (len(y), 32))
         square = ((z @ (z.T @ probes)) ** 2).sum() / probes.shape[1]
@@ -230,7 +231,9 @@ class Belief:
         for between in self.BETWEEN:
             var = between ** 2 / (1 + between ** 2 * size)
             left, h = gram - cross * var @ cross.T, right_x - cross @ (var * right_z)
-            base = right_z @ (var * right_z) - np.log1p(between ** 2 * size).sum() + 2 * var.mean() ** 2 * overlap
+            base = right_z @ (var * right_z) - np.log1p(between ** 2 * size).sum()
+            if self.observed.any():
+                base += 2 * var[self.observed].mean() ** 2 * overlap
             base -= 2 * between / self.BETWEEN_SCALE
             for spread, drift in itertools.product(self.SPREADS, self.DRIFTS if width > k + 1 else self.DRIFTS[:1]):
                 prior = np.diag([spread ** 2] * k + [self.FADE_SD ** 2] + [drift ** 2] * (width - k - 1))
@@ -353,6 +356,8 @@ def read(sources):
                 wheres.append(source)
         texts = [path.read_text().splitlines() for path in files]
     heads = [json.loads(text[0]) for text in texts]
+    if len({str(head["seed"]) for head in heads}) != len(heads):
+        sys.exit("two chains have one seed: the same draws twice")
     books = {}
     for head, where in zip(heads, wheres):
         books.setdefault(head["book"], where)
@@ -385,7 +390,9 @@ def analyse(a):
     # A switch that was out of play in every pair has nothing to tell.
     played = (plus != minus).any(0)
     names, plus, minus = [n for n, p in zip(names, played) if p], plus[:, played], minus[:, played]
-    silent = [(names.index(one), [names.index(n) for n in others]) for one, others in silent]
+    if not names:
+        sys.exit("no switch differed in any pair")
+    silent = [(names.index(one), [names.index(n) for n in others if n in names]) for one, others in silent if one in names]
     k, n = len(names), len(rows)
     result = np.array([r[5] - r[6] for r in rows], float)
     y = PAIR_ELO * result
@@ -414,7 +421,8 @@ def analyse(a):
     print(f"{n} pairs of {chains} chains, {k} switches; pairs by wins - losses {counts}, "
           f"variance {result.var():.3f}; first side {y.mean():+.2f} +/- {1.96 * y.std() / math.sqrt(n):.2f} Elo (should be 0)")
     halves = [least_squares(found["x"][h::2], found["y"][h::2])[0] for h in (0, 1)]
-    print(f"every second pair against the others: correlation of the effects {np.corrcoef(*halves)[0, 1]:+.2f}")
+    if k > 1:
+        print(f"every second pair against the others: correlation of the effects {np.corrcoef(*halves)[0, 1]:+.2f}")
     if a.exam:
         for text, part in (("all", known), ("those it rates above its mean", known & (exam > 0)), ("below", known & (exam < 0))):
             slope, slope_se, _ = least_squares(np.column_stack([np.ones(part.sum()), exam[part]]) / se[part, None], b[part] / se[part])
@@ -425,8 +433,10 @@ def analyse(a):
     texts = ["true effects spread by", "two switches together, beyond their sum, spread by", "effects in the earlier runs differ by"]
     for which, text in enumerate(texts[:3 if earlier.any() else 2]):
         print("{} {:.2f} Elo ({} to {})".format(text, *belief.spreads(which)))
-    m, sd = belief.of(np.append(np.zeros(k), np.full(k * (k - 1) // 2, 2 / (k * (k - 1)))))
-    print(f"any two together, on average {m:+.3f} +/- {1.96 * sd:.3f} Elo beyond their sum")
+    observed = np.flatnonzero(belief.observed)
+    if len(observed):
+        m, sd = belief.of(np.append(np.zeros(k), belief.observed / len(observed)))
+        print(f"any two together, on average {m:+.3f} +/- {1.96 * sd:.3f} Elo beyond their sum")
 
     print(f"\nWorth of each switch, Elo at the match conditions, in the company of {share.sum():.0f} of {k}.\n"
           "measured: least squares, +/- 95%. likely: after shrinking, +/- 95%; P: chance to be above zero.\n"
@@ -453,9 +463,12 @@ def analyse(a):
 
     # Two switches together: one at a time on what the single effects leave.
     z, left = found["z"], found["left"]
-    size, left = np.float64((z ** 2).sum(0)), np.float32(left)
-    g = z.T @ left / size
-    g_se = np.sqrt((z ** 2).T @ left ** 2) / size
+    # With opposite settings a pair of switches has an empty column.
+    # It says nothing and must not enter the ranking or its correction.
+    left = np.float32(left)
+    size = np.float64((z ** 2).sum(0))[observed]
+    g = (z.T @ left)[observed] / size
+    g_se = np.sqrt(((z ** 2).T @ left ** 2)[observed]) / size
     score = np.abs(g / g_se)
     first, second = np.triu_indices(k, 1)
     order = np.argsort(-score)
@@ -466,7 +479,8 @@ def analyse(a):
           "makes any of them so strong. False: share of false finds among this one and the stronger ones.")
     print(f"{'':<50}{'measured':>16}{'likely':>8}{'corrected':>11}{'false':>7}")
     for rank, at in enumerate(order[:10]):
-        print(f"{names[first[at]] + ' x ' + names[second[at]]:<50}{g[at]:>+8.2f} +/-{1.96 * g_se[at]:>4.1f}{belief.mean[k + at]:>+8.2f}"
+        i = observed[at]
+        print(f"{names[first[i]] + ' x ' + names[second[i]]:<50}{g[at]:>+8.2f} +/-{1.96 * g_se[at]:>4.1f}{belief.mean[k + i]:>+8.2f}"
               f"{min(1, p[rank] * len(p)):>11.2f}{q[rank]:>7.2f}")
 
     def show(text, chosen):

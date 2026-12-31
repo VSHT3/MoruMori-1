@@ -137,11 +137,10 @@ jobs:
           for net in "$NEW_NET" "$BASE_NET"; do
             [[ $net == - || $net == https://* ]] || { echo "nets must be - or an https URL: $net"; exit 1; }
           done
-          LINES_IN_BOOK=$(wc -l < "books/$BOOK.epd")
+          LINES_IN_BOOK=$(awk 'NF { n++ } END { print n+0 }' "books/$BOOK.epd")
           if (( SHARDS * PAIRS > LINES_IN_BOOK )); then
-            OVER="$((SHARDS * PAIRS)) pairs > $LINES_IN_BOOK lines of $BOOK: openings repeat"
-            [[ $BOOK == MoruMori-v4 || $BOOK == MoruMori-frc-v1 ]] || { echo "$OVER"; exit 1; }
-            echo "::warning::$OVER"
+            echo "$((SHARDS * PAIRS)) pairs > $LINES_IN_BOOK lines of $BOOK: openings would repeat"
+            exit 1
           fi
           echo "shards=$(seq -s, 0 $((SHARDS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 

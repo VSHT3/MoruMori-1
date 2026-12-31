@@ -5,11 +5,10 @@
   scripts/put_params.py a.txt            check, and show what would change
   scripts/put_params.py a.txt --write    and write it
 
-Reads the table `gha_spsa.py combine` prints (the mean column, rounded), or
-any text holding `name=value`. The branch may differ from the one that was
-tuned: names it no longer has, and values outside its ranges, are reported.
-Then the rules that single ranges cannot express are checked over all
-constants, and a value that breaks one is moved to the nearest that does not.
+Reads the rounded assignments at the end of `gha_spsa.py combine`, or any
+text holding `name=value`. Names the branch no longer has and values outside
+its ranges are reported. A set of correction weights that would overshoot
+is refused, not fixed by changing a rate that may have been held constant.
 """
 
 import re
@@ -21,10 +20,25 @@ DEFINITION = re.compile(r"\n    (\w+) = (-?\d+), (-?\d+), (-?\d+)")
 
 
 def read(text):
-    table = re.findall(r"^(\w+)\s+-?\d+\s+(-?\d+\.\d+)\s+[+-]\d+\.\d+\s", text, re.M)
-    if table:
-        return {k: round(float(v)) for k, v in table}
-    return {k: int(v) for k, v in re.findall(r"\b([a-z]\w*)=(-?\d+)\b", text)}
+    # The mean column has only one decimal. The assignments below it are
+    # rounded from the full mean; the rest stayed at their starting values.
+    table, marker, tail = text.partition(" constants change when rounded:")
+    values = {k: int(v) for k, v in re.findall(r"\b([a-z]\w*)=(-?\d+)\b", tail if marker else text)}
+    if marker:
+        starts = re.findall(r"^(\w+)\s+(-?\d+)\s+-?\d+\.\d+\s+[+-]\d+\.\d+\s", table, re.M)
+        if len(values) != int(table.splitlines()[-1].split()[0]):
+            sys.exit("incomplete list of rounded constants")
+        return {k: int(v) for k, v in starts} | values
+    return values
+
+
+def check_corrections(values):
+    weights = ("corr_pawn", "corr_nonpawn", "corr_nonpawn", "corr_minor", "corr_moves", "corr_moves4")
+    if "corr_sum_rate" in values and all(k in values for k in weights):
+        weight = sum(values[k] for k in weights)
+        rate = values["corr_sum_rate"]
+        if weight * rate > 81920:
+            sys.exit(f"corrections would overshoot: {weight} * {rate} > 81920 (corr_sum_rate at most {81920 // weight})")
 
 
 def main():
@@ -50,19 +64,17 @@ def main():
         print(f"! {name} {new[name]} -> {value}: {why}")
         new[name] = value
 
-    if new["eff_over"] > 512:
+    if "eff_over" in new and new["eff_over"] > 512:
         move("eff_over", 512, "a child must not be searched deeper than its parent")
-    if (new["se_depth"] - 1) * new["se_share"] < 100:
+    if "se_depth" in new and "se_share" in new and (new["se_depth"] - 1) * new["se_share"] < 100:
         move("se_share", -(-100 // (new["se_depth"] - 1)), "the singular search needs a depth of 1")
         if new["se_share"] > known["se_share"][2]:
             sys.exit("se_depth is too small for any se_share in range")
     for kind in ("hist", "malus", "capt"):
-        if new[f"{kind}_sub"] > new[f"{kind}_mult"]:
+        if f"{kind}_sub" in new and f"{kind}_mult" in new and new[f"{kind}_sub"] > new[f"{kind}_mult"]:
             move(f"{kind}_sub", new[f"{kind}_mult"], "a lesson at depth 1 must not teach the opposite")
 
-    weight = sum(new[k] for k in ("corr_pawn", "corr_nonpawn", "corr_nonpawn", "corr_minor", "corr_moves", "corr_moves4"))
-    if weight * new["corr_sum_rate"] > 81920:
-        move("corr_sum_rate", 81920 // weight, "corrections would overshoot the error they answer")
+    check_corrections(new)
 
     changed = {k: v for k, v in new.items() if v != known[k][0]}
     for k, v in changed.items():
@@ -76,4 +88,5 @@ def main():
         print(f"wrote {PARAMS}")
 
 
-main()
+if __name__ == "__main__":
+    main()

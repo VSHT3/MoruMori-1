@@ -51,7 +51,7 @@ pub struct Engine {
     /// The node clock's time left in this game, in milliseconds; i64::MIN
     /// until the first `go` of a game sets it from the GUI's clock.
     clock: Arc<AtomicI64>,
-    /// Plies played before the last `go`; fewer means a new game.
+    /// Where the last `go` stood in the game. A fresh FEN can omit all the moves.
     clock_plies: usize,
     /// The node clock's time for one `movestogo` period, and the moves that
     /// were left in it at the last `go`: more now means a new period.
@@ -345,7 +345,7 @@ impl Engine {
         limits.overhead = 0;
         let stm = self.pos.stm;
         let gui_time = limits.time[stm]?;
-        let plies = self.history.len();
+        let plies = 2 * self.pos.fullmove as usize + stm;
         let to_go = limits.movestogo.unwrap_or(0);
         if plies <= self.clock_plies {
             self.clock.store(i64::MIN, Relaxed);
@@ -963,6 +963,25 @@ mod tests {
         assert!(l.infinite && l.ponder && l.time == [Some(0), None]);
         let l = parse_go(&["wtime", "1000.9", "btime", "99999999999999999999", "depth", "12.0"], 0);
         assert_eq!((l.time, l.depth), ([Some(1000), Some(1 << 40)], Some(12)));
+    }
+
+    #[test]
+    fn node_clock_survives_a_fresh_fen() {
+        crate::tests::init();
+        let mut engine = Engine::new(1, 1);
+        engine.node_time = 10;
+        let limits = |told| Limits { time: [Some(told); 2], inc: [100; 2], ..Limits::default() };
+        let (clock, inc, _) = engine.node_clock(&mut limits(10_000)).unwrap();
+        clock.fetch_add(inc as i64 - 1000, Relaxed);
+        let fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
+        engine.set_position(fen, &[]).unwrap();
+        let mut second = limits(9700);
+        engine.node_clock(&mut second);
+        assert_eq!(second.time[WHITE], Some(9100));
+        engine.set_position(START_FEN, &[]).unwrap();
+        let mut first = limits(5000);
+        engine.node_clock(&mut first);
+        assert_eq!(first.time[WHITE], Some(5000));
     }
 
     /// Under a node clock a move costs its nodes and earns the increment,

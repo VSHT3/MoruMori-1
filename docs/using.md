@@ -104,6 +104,7 @@ that account. To take it back, remove the account from the same list.
 | `MoruMori-1 perft` | Move-generator self-test against known node counts (up to a minute). |
 | `MoruMori-1 review <match.pgn> [nodes]` | Looks for our own mistakes in a match we played (see [testing](testing.md)). |
 | `MoruMori-1 version` | Prints the version. |
+| `MoruMori-1 lines ...` | Prints opening lines that the engine chooses itself (see [testing](testing.md)). |
 | `MoruMori-1 datagen <file> ...` | Plays self-play games and writes training positions (see [training](training.md)). |
 
 ### Playing in the terminal

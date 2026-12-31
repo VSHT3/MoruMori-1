@@ -1,0 +1,105 @@
+# Self-play on many runners at once: each plays the same line of `datagen` for
+# `minutes` and hands its rows back as an artifact. scripts/selfplay_fetch.sh
+# brings them home and compares every file. Only by hand, never on a schedule.
+name: Self-play
+run-name: "self-play ${{ inputs.name }}: ${{ inputs.ref }} ${{ inputs.pieces }}x${{ inputs.minutes }} min"
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Name of the files, with nodes and generation (gha-n20000-v035d)
+        required: true
+      ref:
+        description: Commit to build, its network in the tree
+        required: true
+      bench:
+        description: Expected bench node count
+        required: true
+      line:
+        description: The generation's datagen options, word for word, without threads and seed (each piece has its own)
+        required: true
+        default: "nodes 20000 sibmen 250 600 1000 sibnodes 10000 siblook 8 leafstart 7 win 600 moves"
+      pieces:
+        description: Number of runners (jobs)
+        required: true
+        default: "1"
+      minutes:
+        description: Minutes of play (a job ends at 355, build and upload included)
+        required: true
+        default: "10"
+      at_once:
+        description: Runners at the same time, so that matches find places
+        required: true
+        default: "20"
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pieces: ${{ steps.plan.outputs.pieces }}
+      at_once: ${{ steps.plan.outputs.at_once }}
+    steps:
+      - id: plan
+        env:
+          NAME: ${{ inputs.name }}
+          REF: ${{ inputs.ref }}
+          BENCH: ${{ inputs.bench }}
+          LINE: ${{ inputs.line }}
+          PIECES: ${{ inputs.pieces }}
+          MINUTES: ${{ inputs.minutes }}
+          AT_ONCE: ${{ inputs.at_once }}
+        run: |
+          [[ $NAME =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "name: small letters, digits, hyphens"; exit 1; }
+          [[ $REF =~ ^[0-9a-f]{40}$ ]] || { echo "ref must be a whole commit, so that all pieces are one generation"; exit 1; }
+          [[ $BENCH =~ ^[0-9]+$ ]] || { echo "bench must be a node count"; exit 1; }
+          [[ $LINE =~ ^[a-z0-9\ ]+$ && " $LINE " == *" moves "* && " $LINE " != *" threads "* && " $LINE " != *" seed "* ]] || { echo "line: datagen options with moves, without threads and seed"; exit 1; }
+          [[ $PIECES =~ ^[1-9][0-9]*$ && $PIECES -le 256 ]] || { echo "pieces must be 1..256"; exit 1; }
+          [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 330 ]] || { echo "minutes must be 1..330"; exit 1; }
+          [[ $AT_ONCE =~ ^[1-9][0-9]*$ ]] || { echo "at_once must be a positive integer"; exit 1; }
+          echo "pieces=$(seq -s, 1 "$PIECES" | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
+          echo "at_once=$AT_ONCE" >> "$GITHUB_OUTPUT"
+  piece:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.at_once) }}
+      matrix:
+        piece: ${{ fromJSON(needs.plan.outputs.pieces) }}
+    env:
+      NAME: ${{ inputs.name }}
+      BENCH: ${{ inputs.bench }}
+      LINE: ${{ inputs.line }}
+      MINUTES: ${{ inputs.minutes }}
+      PIECE: ${{ matrix.piece }}
+      RUN: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: lane
+          sparse-checkout: |
+            scripts/selfplay_piece.sh
+            scripts/selfplay_check.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          path: engine
+          persist-credentials: false
+      - name: Build
+        run: cd engine && cargo build --release --locked
+      - name: Play
+        run: |
+          read -ra options <<< "$LINE"
+          lane/scripts/selfplay_piece.sh engine/target/release/MoruMori-1 "$BENCH" "$NAME-p$PIECE" "$MINUTES" out "${options[@]}" seed $((RUN * 1000 + PIECE))
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rows-${{ matrix.piece }}
+          path: out/
+          retention-days: 5
+          compression-level: 6
+          if-no-files-found: error

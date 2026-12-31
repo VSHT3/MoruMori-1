@@ -17,6 +17,8 @@ mod eval;
 mod hanging;
 #[cfg(not(single))]
 mod journal;
+#[cfg(not(single))]
+mod lines;
 mod machine;
 /// Only the PSP uses it; tested here, beside a C library.
 #[cfg(test)]
@@ -110,6 +112,8 @@ fn run_command() {
         Some("openings") => datagen::openings(),
         #[cfg(not(single))]
         Some("openings2") => datagen::openings2(&args[1..]),
+        #[cfg(not(single))]
+        Some("lines") => lines::book(&args[1..]),
         #[cfg(not(single))]
         Some("relabel") => relabel::run(&args[1..]),
         Some("review") => {

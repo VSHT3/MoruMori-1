@@ -1,17 +1,16 @@
 # This branch only: two controls for what is carried over from move to move
 # (scripts/carry_controls.py). Fixed nodes, our own books, measurement only
 # (CONTRIBUTING.md, project rules): the games stay in the run's artifacts.
+# 40 shards, each fetches and checks for itself, so that all of them stand in
+# the row at once and none waits for a job before it.
 # Read with: scripts/carry_controls.py read --dir DIR, once all shards are there.
 name: Gauntlet
-run-name: "carrying, two controls ${{ inputs.name }}: ${{ inputs.shards }} shards${{ inputs.few != '0' && ', a try' || '' }}"
+run-name: "carrying, two controls ${{ inputs.name }}${{ inputs.few != '0' && ', a try' || '' }}"
 on:
   workflow_dispatch:
     inputs:
       name:
         required: true
-      shards:
-        required: true
-        default: "40"
       few:
         description: This many lines a match and shard only, for a try; 0 - all
         required: true
@@ -25,21 +24,18 @@ env:
   FASTCHESS_TAG: v1.8.3-alpha
   FASTCHESS_SHA256: 7ab4879eda78de88f210d87c04c65f9ea274d20e18d4f1745c6a3ddd8ef35d7e
 jobs:
-  prepare:
+  shard:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    outputs:
-      shards: ${{ steps.plan.outputs.shards }}
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+                20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - id: plan
-        env:
-          SHARDS: ${{ inputs.shards }}
-        run: |
-          [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 40 ]] || { echo "shards must be 1..40"; exit 1; }
-          echo "shards=$(seq -s, 0 $((SHARDS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
       - name: Both engines, their benches, the lines and the doors
         run: |
           mkdir kit
@@ -56,38 +52,11 @@ jobs:
           tar -xf f.tar --strip-components=1 fastchess-linux-x86-64/fastchess; mv fastchess kit/
           python3 scripts/carry_controls.py lines --books books --out kit
           python3 scripts/carry_controls.py check --sf kit/sf19 --out .
+      - name: Games
+        run: |
           python3 scripts/carry_controls.py play --sf kit/sf19 --ours kit/ours --fastchess kit/fastchess --lines kit \
-            --shard 0 --shards 1 --few 2 --concurrency "$(nproc)" --out try
-          for m in sf19 half; do for b in v5 v7; do
-            n=$(grep -c '^\[Result "[01]' "try/$m~$b.pgn"); echo "$m $b: $n of 4 games"; [[ $n == 4 ]]
-          done; done
-      - uses: actions/upload-artifact@v7
-        with:
-          name: kit
-          path: kit/
-          retention-days: 7
-  shard:
-    needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 175
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.prepare.outputs.shards) }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts/carry_controls.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: kit
-          path: kit
-      - run: |
-          chmod +x kit/ours kit/sf19 kit/fastchess
-          python3 scripts/carry_controls.py play --sf kit/sf19 --ours kit/ours --fastchess kit/fastchess --lines kit \
-            --shard "${{ matrix.shard }}" --shards "${{ inputs.shards }}" --few "${{ inputs.few }}" --concurrency "$(nproc)" --out out
+            --shard "${{ matrix.shard }}" --shards 40 --few "${{ inputs.few }}" --concurrency "$(nproc)" --out out
+          for f in out/*.pgn; do echo "$f $(grep -c '^\[Result "[01]' "$f") games"; done
       - uses: actions/upload-artifact@v7
         if: always()
         with:

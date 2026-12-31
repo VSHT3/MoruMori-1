@@ -16,10 +16,6 @@ pub const BOUND_EXACT: u8 = 3;
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
 
-/// Added to the depth of a result that the first thread may count a ply deeper
-/// than it is (`Worker::signed`). No search is this deep, so the bit is free.
-pub const LENT: i32 = 128;
-
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
 
@@ -328,8 +324,6 @@ pub struct TTEntry {
     pub depth: i32,
     pub bound: u8,
     pub pv: bool,
-    /// The first thread may borrow a ply here.
-    pub lent: bool,
 }
 
 impl TTEntry {
@@ -359,7 +353,7 @@ fn pack(mv: Move, score: i32, eval: i32, depth: i32, bound: u8, pv: bool, age: u
     mv.0 as u64
         | (score as i16 as u16 as u64) << 16
         | (eval as i16 as u16 as u64) << 32
-        | (depth.clamp(0, 255) as u64) << 48
+        | (depth.clamp(0, 127) as u64) << 48
         | (bound as u64) << 56
         | (pv as u64) << 58
         | (age as u64) << 59
@@ -374,7 +368,6 @@ fn unpack(d: u64) -> TTEntry {
         depth: (d >> 48 & 127) as i32,
         bound: (d >> 56 & 3) as u8,
         pv: d >> 58 & 1 != 0,
-        lent: d >> 55 & 1 != 0,
     }
 }
 
@@ -523,8 +516,6 @@ impl TT {
         pv: bool,
         ply: usize,
     ) {
-        // The mark does not count when results are compared.
-        let (depth, lent) = (depth & (LENT - 1), depth & LENT);
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
         // The first slot that is empty or holds the position already, or else the
@@ -568,7 +559,7 @@ impl TT {
                 }
             }
         }
-        let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);
+        let data = pack(mv, score_to_tt(score, ply), eval, depth, bound, pv, age);
         slot[0].store(hash ^ data, Relaxed);
         slot[1].store(data, Relaxed);
     }

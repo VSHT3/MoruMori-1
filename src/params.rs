@@ -53,391 +53,152 @@ macro_rules! params {
 }
 
 params! {
-    // ----- The window at the root -----
-    // Aspiration half-width at the start of an iteration.
-    asp_delta = 6, 3, 40, 1.2;
-    // Wider by the square of the score over this, and by this share (1/128) of
-    // itself after every miss.
+    // Two units: depth counts 1/1024 of a ply, odds count 1/1024 of a natural
+    // logarithm. Search.rs says what the terms mean.
+
+    // ----- The root -----
+    // Half of the first window, and by how much of itself (1/128) it grows
+    // after a miss; wider by the square of the score over asp_score.
+    asp_delta = 8, 3, 40, 1.2;
+    asp_grow = 80, 16, 256, 9.0;
     asp_score = 16000, 3000, 100000, 1500.0;
-    asp_grow = 74, 16, 256, 7.0;
-    // What a draw costs the side that is better at the root, and gives the
-    // other: this share (1/128) of the root score, up to a limit.
+    // What a draw costs the side that is better at the root: this share
+    // (1/128) of the root score, up to a limit.
     draw_share = 14, 0, 128, 3.0;
     draw_most = 14, 0, 60, 2.5;
-    // The plan: how many moves of the last main line count, and the first
-    // iteration that writes it.
-    plan_moves = 4, 0, 16, 0.7;
-    plan_from = 8, 1, 24, 1.0;
 
-    // ----- What a move's history says -----
-    // Weight of each table in a quiet move's history, in 1/128ths.
-    hist_w_main = 88, 32, 256, 10.0;
-    hist_w_pawn = 70, 0, 256, 10.0;
-    hist_w_one = 134, 32, 256, 10.0;
-    hist_w_two = 125, 32, 256, 10.0;
-    hist_w_four = 93, 0, 256, 10.0;
-    // The first plies of the tree have a table of their own (ordering only).
-    hist_w_low = 151, 0, 512, 20.0;
-    // Learning from a cutoff: min(mult * depth - sub, max), for the quiet
-    // that cut, for the quiets tried before it, and for captures.
-    hist_mult = 368, 100, 900, 25.0;
-    hist_sub = 180, -200, 700, 30.0;
-    hist_max = 2864, 1000, 5000, 160.0;
-    malus_mult = 433, 100, 900, 25.0;
-    malus_sub = 155, -200, 700, 30.0;
-    malus_max = 2033, 800, 5000, 160.0;
-    // Share (1/128) of it for a quiet that took more nodes than the move that
-    // cut, and for one that took fewer.
-    malus_dear = 212, 32, 512, 14.0;
-    malus_cheap = 124, 0, 256, 7.0;
-    capt_mult = 342, 100, 900, 25.0;
-    capt_sub = 175, -200, 700, 30.0;
-    capt_max = 2421, 800, 5000, 160.0;
-    // Share (1/128) of a lesson the continuation and pawn histories take.
-    cont_rate = 99, 12, 128, 7.0;
-    pawn_rate = 128, 12, 128, 7.0;
-    // Percent of a cutoff's lesson that a cut from the hash table costs the early
-    // quiet move that led into it.
-    hash_blame = 0, 0, 100, 5.0;
-    // Plies of depth added to a cutoff's lesson when the evaluation stood at
-    // or below alpha.
-    hist_surprise = 2, 0, 4, 0.4;
-    // Past the caps above each further ply of depth from the eighth adds this.
-    learn_deep = 67, 0, 400, 20.0;
-    // Percent of the from-to history kept from one search to the next.
-    hist_keep = 86, 40, 100, 3.0;
-    // The swing of the evaluation at which a quiet move earns by itself.
-    hist_swing = 10, 0, 24, 1.0;
-    swing_most = 1297, 200, 5000, 110.0;
-
-    // A quiet move that no reply answers, where one was expected to, earns
-    // this much for each place it stood back in its list, from the given
-    // place on and up to a limit.
-    upset_step = 101, 0, 400, 15.0;
-    upset_max = 1865, 0, 8000, 200.0;
-    upset_from = 4, 1, 20, 1.0;
-
-    // ----- Order of moves -----
-    // Bonus for a direct check, and for taking a piece out of reach of a
-    // cheaper attacker (malus for moving into one), piece value * w / 32.
-    order_check = 9525, 0, 24000, 800.0;
-    order_threat = 992, 0, 2400, 90.0;
-    // Bonus for attacking a dearer piece from a square no cheaper one attacks.
-    order_attack = 3635, 0, 16000, 600.0;
-    // Share (1/128) of that for a piece that the reply to an earlier move took.
-    order_hit = 136, 0, 512, 14.0;
-    // Captures: victim value * w / 16 beside the capture history; exchanges
-    // may lose this share of the score (1/1024) and still count as good.
-    order_victim = 252, 100, 600, 22.0;
-    order_good = 22, 0, 60, 2.5;
-
-    // ----- Static evaluation -----
-    // How far (1/128) a hash score that only quiescence stands behind moves
-    // the estimate.
-    eval_shallow = 62, 0, 128, 7.0;
-    // Weight of each correction table, in 1/256ths.
+    // ----- The estimate -----
     corr_pawn = 192, 0, 600, 24.0;
     corr_nonpawn = 275, 0, 600, 24.0;
     corr_minor = 86, 0, 400, 20.0;
     corr_moves = 190, 0, 400, 20.0;
     corr_moves4 = 94, 0, 400, 20.0;
-    // One result moves a table by (depth + 1) * gain / 16, at most rate, in
-    // 1/256ths of the error left. No entry passes limit centipawns, and it
-    // leaks in proportion to each step.
     corr_sum_gain = 46, 8, 160, 5.0;
-    // The corrections add up, so they are a loop: its gain is
-    // (corr_pawn + 2 corr_nonpawn + corr_minor + corr_moves + corr_moves4)
-    // * corr_sum_rate / 65536, and must stay at or below 1.25, or an update
-    // overshoots the error it answers (scripts/put_params.py holds it).
     corr_sum_rate = 64, 8, 128, 5.0;
     corr_limit = 48, 12, 127, 4.0;
-    // An error counts up to this many centipawns.
     corr_clip = 114, 32, 512, 10.0;
-    // Slots a side of each table, as a power of two.
     corr_bits = 16, 12, 16;
-    // What the network's score is worth by the men on the board (search.rs), and
-    // with a pawn of either side a step from promotion, in 1/1024.
     men_share = 143, 0, 512, 16.0;
     worth_seventh = 885, 400, 1300, 20.0;
-    // Fifty-move counter: the evaluation loses w / 2048 of itself by move fifty.
     fade = 513, 0, 2048, 90.0;
 
-    // ----- Effort: how much less than a full ply-by-ply search a move gets -----
-    // Everything here is in 1/1024 ply. Base: (base + ln(depth) * ln(moves) / div),
-    // in hundredths.
-    eff_quiet_base = 39, -120, 250, 9.0;
-    eff_quiet_div = 260, 150, 400, 12.0;
-    eff_noisy_base = -3, -150, 120, 9.0;
-    eff_noisy_div = 317, 200, 550, 16.0;
-    // Facts about the node. Positive terms take depth away.
-    eff_cut = 2346, 0, 4096, 130.0;
-    eff_cut_blind = 483, 0, 3072, 110.0;
-    eff_all = -244, -1024, 2048, 100.0;
-    eff_in_check = 468, -1000, 2048, 100.0;
-    eff_pv = 994, 0, 6000, 160.0;
-    eff_ttpv = 826, 0, 5000, 140.0;
-    eff_ttpv_score = 525, -500, 4000, 100.0;
-    eff_ttpv_depth = 262, -500, 4000, 100.0;
-    eff_worse = 1308, 0, 3072, 110.0;
-    // A node that fails low takes the mark of its parent once more moves than
-    // this were tried.
-    mark_spread = 0, 0, 8;
-    // Size of the correction, per 32 centipawns.
-    eff_doubt = 525, -500, 2000, 90.0;
-    // How far the evaluation lies below alpha, per 256 centipawns.
-    eff_behind = 221, -500, 1500, 80.0;
-    // Facts about the move: its history (divisor), a hash move that is a
-    // capture, a direct check, danger and its relief.
-    eff_hist_quiet = 11243, 3000, 20000, 600.0;
-    eff_hist_noisy = 6478, 2500, 14000, 550.0;
-    eff_tt_noisy = 905, 0, 3072, 110.0;
-    eff_check = 1020, 0, 3072, 110.0;
-    // (per 64 centipawns at stake); and for a capture that it takes back.
-    eff_danger = 20, -100, 400, 20.0;
-    eff_attack = 457, -500, 2048, 90.0;
-    eff_recapture = 612, -500, 2500, 100.0;
-    // A free road to promotion, a line without a capture or pawn move since
-    // the root, and a move of the plan.
-    eff_road = 845, -500, 3072, 200.0;
-    eff_idle = 620, -500, 2048, 130.0;
-    eff_plan = 410, -500, 2048, 90.0;
-    // Facts seen once it is made: cutoffs below (per cutoff past the first),
-    // the evaluation after it against alpha (per 128 centipawns), and what
-    // the hash table knows of the position it leads to.
-    eff_cutoffs = 404, 0, 900, 40.0;
-    eff_after = 748, -300, 1500, 70.0;
-    eff_child_good = 1040, -500, 3072, 110.0;
-    eff_child_bad = 695, -500, 3072, 110.0;
-    // A quiet that does nothing about the threat a failed null move showed,
-    // and what passing must have cost for the reply to be one.
-    eff_threat = 512, -500, 2048, 90.0;
-    threat_loss = 100, 0, 400, 14.0;
-    // A quiet that never cut after either of the last two moves; the second
-    // step of a plan whose first was spared at least so much; a quiet move
-    // straight back.
-    eff_unseen = 459, -500, 2048, 90.0;
-    eff_steps = 661, -500, 2048, 110.0;
-    steps_late = 1950, 0, 6000, 180.0;
-    eff_back = 988, -500, 3072, 150.0;
-    // Among the first replies to the move we are about to play.
-    eff_refute = 1001, -500, 3072, 180.0;
-    refute_moves = 8, 1, 40, 1.2;
-    // How far the others fell short when the hash move was tested alone, per
-    // 128 centipawns, and moves that already raised alpha.
-    eff_gap = 262, -300, 2000, 80.0;
-    // Taken off for the moves beside a hash move that proved to be alone.
-    eff_alone = -1, -1024, 2048, 100.0;
-    eff_raised = 295, -500, 2048, 90.0;
-    // Most depth a move may gain over the plain one. Nothing limits the sum
-    // along a line: from 1024 a child can be searched deeper than its parent.
-    // Whole plies are rounded, so this is a switch: nothing below 512, a ply
-    // from there on. (Above 985 it would be two on the principal variation.)
-    eff_over = 299, 0, 960, 100.0;
-    // Given back for each move past the twelfth.
-    eff_many = 0, 0, 24, 2.0;
-    // Share (1/128) of the effort spared that late moves get back at a node of
-    // the principal variation, and at one that once was.
-    eff_pv_share = 43, 0, 128, 8.0;
-    eff_ttpv_share = 31, 0, 128, 8.0;
-    // Added to the first look at a PV node after all limits: to every move,
-    // and to the second to fifth once more.
-    eff_pv_first = 163, 0, 512, 40.0;
-    eff_pv_after = 516, 0, 1024, 60.0;
-    // A move with this much to lose and no reduced search still loses a ply.
-    eff_first = 3211, 1500, 6000, 200.0;
-    // The first move of an expected cut node, from this depth on, loses this
-    // much for each 128 centipawns the evaluation lies above beta.
-    lead_depth = 5, 2, 14, 0.6;
-    lead_high = 336, 0, 1024, 40.0;
-    // After a reduced search beats alpha: margins for a ply more or less.
-    again_deeper = 43, 5, 150, 6.0;
-    again_shallower = 17, 0, 60, 3.0;
-    // Also a ply less where the evaluation after the move had stood this far
-    // above alpha; and quiescence is not believed about a quiet move that
-    // beats alpha by no more than again_leaf.
-    again_expected = 45, -100, 400, 12.0;
-    again_leaf = 16, 0, 150, 3.5;
-    // Effort spared from which a move that did not hurt gets a ply back, and
-    // the loss of evaluation from which one loses another.
-    again_back = 2933, 1024, 8000, 300.0;
-    again_drop = 122, 20, 500, 25.0;
+    // ----- The odds of a move -----
+    // Weight of each table in the odds of a quiet move, 128 for as it stands.
+    odds_main = 128, 0, 512, 12.0;
+    odds_pawn = 128, 0, 512, 12.0;
+    odds_one = 128, 0, 512, 12.0;
+    odds_two = 128, 0, 512, 12.0;
+    odds_four = 128, 0, 512, 12.0;
+    odds_capt = 128, 0, 512, 12.0;
+    // Facts about it: a check; an attack on something dearer; a piece worth a
+    // rook taken out of reach of something cheaper, or put into it.
+    odds_check = 850, 0, 3000, 70.0;
+    odds_attack = 400, 0, 2000, 60.0;
+    odds_stake = 1300, 0, 4000, 110.0;
+    // What a capture takes, for a rook.
+    odds_victim = 1300, 0, 5000, 120.0;
+    // A loss in the exchange speaks against a move.
+    odds_loss = 2300, 0, 6000, 170.0;
+    odds_loss_noisy = 1500, 0, 6000, 170.0;
+    // For each unit of odds a capture may lose so much and still go before the quiets.
+    order_loss = 60, 0, 300, 9.0;
+    // The logarithm of its place in the list, in 1/128.
+    odds_place = 128, 32, 300, 8.0;
+    // The evaluation after it against alpha, for each pawn.
+    odds_after = 900, 0, 3000, 70.0;
+    // What the table knows of the position after it.
+    odds_kid_good = 1600, 0, 4000, 130.0;
+    odds_kid_bad = 900, 0, 4000, 100.0;
 
-    // ----- Leaving moves out -----
-    // The pruning rules act up to this many plies of effort from the leaves.
-    prune_depth = 60, 5, 60, 1.0;
-    // Share of the node's facts (1/1024) in the effort used for pruning.
-    prune_node = 491, 0, 1200, 60.0;
-    // How much the variation marks count there on top, against the move: at
-    // prune_node they do not count, above it they leave more out.
-    prune_mark = 444, -500, 2000, 60.0;
-    // Percent of the late moves a marked node tries.
-    lmp_mark = 100, 40, 150, 5.0;
-    // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.
-    fut_base = 84, 0, 250, 12.0;
-    fut_mult = 60, 15, 200, 6.0;
-    fut_doubt = 122, 0, 512, 24.0;
-    // Captures: the same with the victim added.
-    cfut_base = 251, 0, 600, 24.0;
-    cfut_mult = 200, 30, 500, 18.0;
-    // Late moves: (base + depth^2) * mul / 100, less when not improving.
-    lmp_base = 5, 0, 12, 0.7;
-    lmp_mul = 136, 40, 250, 8.0;
-    lmp_worse = 48, 25, 100, 4.0;
-    // Of these again so many (1/128). It does what lmp_mul does: tune one.
-    lmp_few = 96, 32, 256, 5.0;
-    // Up to this multiple (1/128) of the count a quiet with a good history is
-    // tried; and the first moves of a main-line node always are.
-    lmp_praised = 267, 128, 1024, 20.0;
-    lmp_rivals = 4, 1, 12, 0.6;
-    // Where the best move so far falls short of the evaluation: as many quiets
-    // again for each so many centipawns, at most so many times, and the history
-    // a quiet is excused for each centipawn.
-    promise_unit = 24, 5, 200, 2.5;
-    promise_most = 8, 0, 40, 0.8;
-    promise_spare = 249, 0, 1000, 20.0;
-    // History below -(w per ply of effort + spare).
-    hist_prune = 5293, 500, 10000, 350.0;
-    hist_spare = 6480, 0, 20000, 700.0;
-    // Exchanges: quiets may lose w * effort^2, captures w * depth.
-    see_quiet = 18, 3, 60, 2.2;
-    // More for a quiet move of a piece that something cheaper attacks.
-    see_hung = 216, 0, 800, 25.0;
-    see_noisy = 86, 15, 220, 8.0;
-    see_hist = 16, 0, 64, 3.0;
+    // ----- What a result teaches -----
+    // The part of a surprise that one ply of depth teaches each table (1/4096),
+    // and the most. The odds that a move cuts before the tables speak, where a
+    // cut is expected and where not.
+    learn_ply = 140, 10, 600, 14.0;
+    learn_most = 1300, 200, 6000, 110.0;
+    learn_cut = -1000, -6000, 2000, 160.0;
+    learn_all = -2600, -8000, 2000, 200.0;
 
-    // ----- The hash move against the others -----
-    se_depth = 7, 3, 10, 0.5;
-    // How many plies less than the node the hash score may have been searched.
-    se_known = 4, 1, 8, 0.4;
-    // Depth of the test, percent of the depth left.
-    se_share = 46, 30, 75, 2.5;
-    se_margin = 9, 2, 48, 1.5;
-    se_former = 8, 0, 48, 2.5;
-    // Extension: one ply, and up to two more as the gap grows to these.
-    se_second = 18, 0, 120, 5.0;
-    se_third = 148, 0, 600, 12.0;
-    // The gap a PV node asks before the second ply, and what doubt takes off it.
-    se_pv = 110, 0, 400, 16.0;
-    se_doubt = 68, 0, 256, 12.0;
-    // Longer extensions allowed on one path.
-    se_most = 10, 4, 40, 2.0;
-    // Taken off when the others hold as well.
-    se_neg_beta = 1985, 0, 4096, 150.0;
-    se_neg_cut = 2073, 0, 4096, 150.0;
-    se_neg_alpha = 1048, 0, 3072, 120.0;
-    // Share of the measured lead over beta several cutting moves return.
-    se_multi = 61, 0, 100, 6.0;
+    // ----- The law: odds into depth -----
+    // Plies for each unit of odds: fixed, and by the logarithm of the depth.
+    law_fixed = 0, -500, 1500, 40.0;
+    law_depth = 370, 50, 1000, 20.0;
+    // How loud the tables are here, 128 for as in the odds.
+    law_tables = 128, 0, 512, 12.0;
+    // What the node adds to each of its late moves.
+    node_base = 700, -2000, 4000, 100.0;
+    node_cut = 2300, 0, 5000, 130.0;
+    node_worse = 1000, -1000, 3000, 100.0;
+    node_mark = 1200, -1000, 5000, 130.0;
+    node_pv = 1300, -1000, 6000, 150.0;
+    node_doubt = 400, -500, 2000, 80.0;
+    node_check = 500, -1000, 3000, 100.0;
+    node_noisy = -500, -4000, 3000, 120.0;
+    node_tt_noisy = 700, -1000, 3000, 100.0;
+    // The most depth the law may add.
+    law_more = 300, 0, 2000, 80.0;
+    // A second look: a ply more where the first was better by so much, a ply
+    // less where it was hardly better.
+    again_more = 45, 5, 200, 7.0;
+    again_less = 12, 0, 80, 3.0;
 
-    // Without a hash move a node that matters is searched a ply shallower from
-    // this depth on.
-    blind_from = 4, 2, 12, 0.4;
-    // A cutoff's score is drawn towards beta, with this weight (1/128) against
-    // one a ply for the score.
-    beta_weight = 139, 0, 1024, 14.0;
+    // ----- The price: which moves are not looked at -----
+    // The odds against a move that are too many at the last ply, and for each
+    // ply more.
+    out_base = 1100, -1000, 5000, 100.0;
+    out_ply = 430, 50, 1500, 25.0;
+    // How much the evaluation below alpha speaks against it, for each pawn.
+    out_behind = 1000, 0, 4000, 80.0;
+    out_worse = 500, -500, 3000, 70.0;
+    out_doubt = 300, -500, 2000, 60.0;
+    // Captures: this much more is allowed.
+    out_noisy = 1500, -2000, 8000, 180.0;
 
-    // ----- Leaving nodes early -----
-    // Evaluation above beta by mult * depth + curve * depth^2 / 16.
-    rfp_margin = 31, 8, 150, 5.0;
-    rfp_curve = 40, 0, 80, 4.0;
-    rfp_better = 79, 0, 150, 7.0;
-    rfp_swing = 29, 0, 100, 5.0;
-    rfp_doubt = 84, 0, 512, 24.0;
-    rfp_quiet = 29, 0, 120, 6.0;
-    rfp_keep = 52, 0, 100, 6.0;
-    // Null move: base + depth * slope + lead / div plies, in 1/1024 ply.
-    nmp_base = 5094, 2048, 8192, 250.0;
-    nmp_slope = 377, 100, 700, 25.0;
-    nmp_eval_div = 184, 80, 500, 16.0;
-    // Most that the lead may add.
-    nmp_most = 3072, 512, 8192, 250.0;
-    nmp_margin_base = 106, 0, 400, 20.0;
-    nmp_margin_depth = 30, 0, 60, 2.5;
-    // Share (1/128) of the way from the depth of the test to the node's own at
-    // which the hash table hears of a cut by the null move.
-    null_told = 64, 0, 128, 7.0;
-    // A node at beta or above with nothing hanging: a ply less from this depth.
-    calm_depth = 6, 2, 16, 0.5;
-    calm_lead = 17, -100, 300, 4.0;
-    // Not trusted by itself where the side has one piece beside its pawns and
-    // at most this many moves that lose nothing: then a move must beat beta
-    // too, at this percentage of the depth.
+    // ----- A node given up early -----
+    // The lead over beta that ends it: for each ply and its square (1/16).
+    lead_ply = 33, 5, 150, 4.0;
+    lead_square = 38, 0, 120, 4.0;
+    lead_better = 70, 0, 200, 8.0;
+    lead_doubt = 80, 0, 500, 20.0;
+    lead_keep = 52, 0, 100, 6.0;
+    // A pass: plies taken off, by the depth and by the lead.
+    pass_base = 4900, 2048, 9000, 220.0;
+    pass_depth = 370, 100, 700, 22.0;
+    pass_lead = 190, 60, 800, 18.0;
+    pass_most = 3000, 0, 8192, 220.0;
+    pass_near = 100, -100, 500, 18.0;
+    pass_near_ply = 28, 0, 90, 3.0;
     nmp_few = 12, 0, 30, 1.0;
     nmp_look = 75, 20, 100, 5.0;
-    // Off, no null-move cut is checked at all.
-    f_null_check = 1, 0, 1;
-    // ProbCut: a capture that beats beta by this much at reduced depth.
-    probcut_depth = 5, 1, 8, 0.5;
-    // Plies its search is shallower than the node.
-    probcut_less = 6, 1, 8, 0.4;
-    probcut_margin = 155, 40, 400, 14.0;
-    probcut_better = 36, 0, 150, 8.0;
+    // No move from the table where one is expected.
+    blind_from = 4, 2, 12, 0.5;
+    blind_less = 1024, 0, 3000, 100.0;
+
+    // ----- The table's move against the others -----
+    lone_depth = 7, 3, 12, 0.5;
+    lone_known = 4, 1, 8, 0.4;
+    lone_share = 47, 25, 75, 2.5;
+    lone_margin = 10, 1, 60, 1.5;
+    lone_mark = 8, 0, 60, 2.5;
+    lone_two = 18, 0, 150, 5.0;
+    lone_three = 130, 0, 600, 12.0;
+    lone_pv = 110, 0, 400, 15.0;
+    lone_most = 10, 2, 40, 2.0;
+    lone_not = 2000, 0, 4096, 140.0;
+    lone_not_low = 1000, 0, 4096, 120.0;
+    lone_many = 60, 0, 100, 6.0;
+
+    // ----- Scores -----
+    // One above beta is drawn towards it, with this weight (1/128) against one a ply.
+    beta_weight = 139, 0, 1024, 14.0;
+    // A score that only quiescence stands behind moves the estimate so far (1/128).
+    eval_shallow = 62, 0, 128, 7.0;
 
     // ----- Quiescence -----
-    // A hash score of at least this depth that comes so near to beta, or to
-    // alpha, is an answer.
-    qs_near_depth = 3, 1, 8, 0.4;
-    qs_near_beta = 11, 0, 80, 2.0;
-    qs_near_alpha = 13, 0, 80, 2.0;
-    // Evasions tried before the quiet ones are left out, off the main line.
-    qs_evasions = 1, 1, 6, 0.3;
-    // Unless the best is this far below what the evaluation before the check promised.
-    promise_evade = 46, 0, 400, 6.0;
-    // A capture must reach alpha with this much to spare.
-    qs_fut = 173, 30, 450, 12.0;
-    qs_victim = 96, 30, 140, 5.0;
-    qs_see = -36, -150, 100, 9.0;
-    // Captures tried before the rest, except recaptures, are left out.
+    qs_spare = 170, 30, 450, 12.0;
+    qs_loss = 36, -100, 150, 9.0;
     qs_moves = 3, 1, 12, 0.6;
-    // Percent of a stand-pat lead over beta that is kept.
     qs_keep = 58, 0, 100, 6.0;
-
-    // ----- Facts the decisions above did not ask for -----
-    // At 0 each of these does nothing. They are tuned together, by games:
-    // most say too little alone to be seen in a match. The facts are counted
-    // from their middles (search.rs), so that a weight tilts a decision and
-    // hardly moves it on the whole. A step changes 1 to 3% of most decisions.
-    // Share (1/128) of its evaluation a node takes from one ply before, and
-    // from two.
-    path_one = 3, -64, 96, 16.0;
-    path_two = -1, -64, 96, 16.0;
-    // Effort spared, in 1/1024 ply: by the swing of the evaluation over the
-    // last move (per 128 centipawns), by the men on the board, the plies from
-    // the root and the place of the move that led here (per 8).
-    eff_swing = 108, -2000, 2000, 140.0;
-    eff_men = 41, -480, 640, 80.0;
-    eff_ply = -47, -1000, 1000, 100.0;
-    eff_place = 183, -1500, 1500, 150.0;
-    // ... by how far the best move so far lies below alpha (per 128
-    // centipawns), and at the root by how long the best move has stood.
-    eff_short = -618, -2000, 2000, 140.0;
-    eff_settled = 58, -1500, 1500, 70.0;
-    // Late moves tried, by the trend of the evaluation; the futility of quiets
-    // by the trend and by the men on the board.
-    lmp_trend = -9, -100, 100, 6.0;
-    fut_trend = 170, -300, 300, 30.0;
-    fut_men = -16, -140, 200, 20.0;
-    // What an exchange may lose, by how far the evaluation is below alpha.
-    see_behind = -7, -128, 256, 20.0;
-    // Reverse futility: trend, men on the board, place of the last move, and
-    // pieces under attack by cheaper ones.
-    rfp_trend = 7, -200, 200, 20.0;
-    rfp_men = -15, -150, 150, 30.0;
-    rfp_place = -5, -160, 160, 16.0;
-    rfp_hung = 20, -150, 200, 20.0;
-    // Null move: trend and doubt for trying it, men for its depth.
-    nmp_trend = -14, -200, 200, 20.0;
-    nmp_doubt = 24, -200, 256, 16.0;
-    nmp_men = -11, -900, 900, 90.0;
-    probcut_doubt = -10, -200, 256, 16.0;
-    // The singular margin, in 1/16: by the depth of the hash score beyond this
-    // node's, and by its lead over beta (per 32 centipawns). And what the hash
-    // move loses by how far the others came above the bar.
-    se_trust = -28, -100, 100, 14.0;
-    se_lead = -6, -200, 200, 30.0;
-    se_over = 191, -2000, 2000, 200.0;
-    // Quiescence: what a capture may count on, by doubt and men on the board.
-    qs_doubt = 35, -300, 400, 30.0;
-    qs_men = 2, -120, 120, 10.0;
 
     // Time: soft limit as a percentage of the per-move budget. It is scaled by
     // tm_share percent less the best move's share of the nodes, and by the
@@ -470,8 +231,6 @@ params! {
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
-    // An expected cut node without a hash move is searched a ply shallower.
-    f_blind_ply = 1, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -59,154 +59,162 @@ params! {
     // ----- The root -----
     // Half of the first window, and by how much of itself (1/128) it grows
     // after a miss; wider by the square of the score over asp_score.
-    asp_delta = 8, 3, 40, 1.2;
-    asp_grow = 80, 16, 256, 9.0;
-    asp_score = 16000, 3000, 100000, 1500.0;
+    asp_delta = 8, 2, 40, 3.0;
+    asp_grow = 80, 16, 256, 25.0;
+    asp_score = 16000, 3000, 100000;
     // What a draw costs the side that is better at the root: this share
     // (1/128) of the root score, up to a limit.
-    draw_share = 14, 0, 128, 3.0;
-    draw_most = 14, 0, 60, 2.5;
+    draw_share = 14, 0, 128;
+    draw_most = 14, 0, 60;
 
     // ----- The estimate -----
-    corr_pawn = 192, 0, 600, 24.0;
-    corr_nonpawn = 275, 0, 600, 24.0;
-    corr_minor = 86, 0, 400, 20.0;
-    corr_moves = 190, 0, 400, 20.0;
-    corr_moves4 = 94, 0, 400, 20.0;
-    corr_sum_gain = 46, 8, 160, 5.0;
-    corr_sum_rate = 64, 8, 128, 5.0;
-    corr_limit = 48, 12, 127, 4.0;
-    corr_clip = 114, 32, 512, 10.0;
+    corr_pawn = 192, 0, 600;
+    corr_nonpawn = 275, 0, 600;
+    corr_minor = 86, 0, 400;
+    corr_moves = 190, 0, 400;
+    corr_moves4 = 94, 0, 400;
+    corr_sum_gain = 46, 8, 160;
+    corr_sum_rate = 64, 8, 128;
+    corr_limit = 48, 12, 127;
+    corr_clip = 114, 32, 512;
     corr_bits = 16, 12, 16;
-    men_share = 143, 0, 512, 16.0;
-    worth_seventh = 885, 400, 1300, 20.0;
-    fade = 513, 0, 2048, 90.0;
+    men_share = 143, 0, 512;
+    worth_seventh = 885, 400, 1300;
+    fade = 513, 0, 2048;
 
     // ----- The odds of a move -----
     // Weight of each table in the odds of a quiet move, 128 for as it stands.
-    odds_main = 128, 0, 512, 12.0;
-    odds_pawn = 128, 0, 512, 12.0;
-    odds_one = 128, 0, 512, 12.0;
-    odds_two = 128, 0, 512, 12.0;
-    odds_four = 80, 0, 512, 12.0;
-    odds_capt = 128, 0, 512, 12.0;
+    odds_main = 128, 0, 512, 30.0;
+    odds_pawn = 128, 0, 512, 30.0;
+    odds_one = 128, 0, 512, 30.0;
+    odds_two = 128, 0, 512, 30.0;
+    odds_four = 80, 0, 512, 30.0;
+    odds_capt = 128, 0, 512, 35.0;
     // Facts about it: a check; an attack on something dearer; a piece worth a
     // rook taken out of reach of something cheaper, or put into it.
-    odds_check = 1300, 0, 3000, 70.0;
-    odds_attack = 820, 0, 2000, 60.0;
-    odds_stake = 800, 0, 4000, 110.0;
+    odds_check = 1300, 0, 3000, 300.0;
+    odds_attack = 820, -300, 2500, 300.0;
+    odds_stake = 800, 0, 4000, 300.0;
     // What a capture takes, for a rook.
-    odds_victim = 800, 0, 5000, 120.0;
+    odds_victim = 800, 0, 5000, 350.0;
+    // The threat that earlier moves have shown: a quiet move that takes the man away,
+    // one that does something else about it, and one that does nothing.
+    odds_goes = 1100, -500, 4000, 250.0;
+    odds_cures = 700, -500, 4000, 200.0;
+    odds_ignores = 300, -500, 3000, 150.0;
     // Taking back what has just taken something.
-    odds_retake = 800, 0, 3000, 80.0;
+    odds_retake = 800, -500, 3000, 350.0;
     // A loss in the exchange speaks against a move.
-    odds_loss = 600, 0, 4000, 120.0;
-    odds_loss_much = 2100, 0, 5000, 170.0;
-    odds_loss_noisy = 1500, 0, 6000, 170.0;
+    odds_loss = 600, -500, 4000, 350.0;
+    odds_loss_much = 2100, 0, 5000, 600.0;
+    odds_loss_noisy = 1500, 0, 6000, 450.0;
     // For each unit of odds a capture may lose so much and still go before the quiets.
-    order_loss = 60, 0, 300, 9.0;
+    order_loss = 60, -60, 300, 25.0;
     // The logarithm of its place in the list, in 1/128.
-    odds_place = 64, 32, 300, 8.0;
+    odds_place = 64, -60, 300, 25.0;
     // The evaluation after it against alpha, for each pawn.
-    odds_after = 1200, 0, 3000, 70.0;
+    odds_after = 1200, 0, 3000, 220.0;
     // What the table knows of the position after it.
-    odds_kid_good = 2100, 0, 4000, 130.0;
-    odds_kid_bad = 780, 0, 4000, 100.0;
+    odds_kid_good = 2100, 0, 4000, 500.0;
+    odds_kid_bad = 780, 0, 4000, 300.0;
 
     // ----- What a result teaches -----
     // The part of a surprise that one ply of depth teaches each table (1/4096),
     // and the most. The odds that a move cuts before the tables speak, where a
     // cut is expected and where not.
-    learn_ply = 140, 10, 600, 14.0;
-    learn_most = 1300, 200, 6000, 110.0;
-    learn_cut = -1000, -6000, 2000, 160.0;
-    learn_all = -2600, -8000, 2000, 200.0;
+    learn_ply = 140, 10, 600, 35.0;
+    learn_most = 1300, 200, 6000, 330.0;
+    learn_cut = -1000, -6000, 2000, 450.0;
+    learn_all = -2600, -8000, 2000, 700.0;
 
     // ----- The law: odds into depth -----
     // Plies for each unit of odds: fixed, and by the logarithm of the depth.
-    law_fixed = 0, -500, 1500, 40.0;
-    law_depth = 370, 50, 1000, 20.0;
+    law_fixed = 0, -1500, 1500, 130.0;
+    law_depth = 370, 50, 1000, 60.0;
     // How loud the tables are here, 128 for as in the odds.
-    law_tables = 128, 0, 512, 12.0;
+    law_tables = 128, 0, 512, 30.0;
     // What the node adds to each of its late moves.
-    node_base = 1450, -2000, 4000, 100.0;
-    node_cut = 2300, 0, 5000, 130.0;
-    node_worse = 700, -1000, 3000, 100.0;
-    node_mark = 1200, -1000, 5000, 130.0;
-    node_pv = 1300, -1000, 6000, 150.0;
+    node_base = 1450, -2000, 4000, 300.0;
+    node_cut = 2300, 0, 5000, 420.0;
+    node_worse = 700, -1000, 3000, 320.0;
+    node_mark = 1200, -1000, 5000, 420.0;
+    node_pv = 1300, -1000, 6000, 500.0;
     // If the parent looks deeper should this node not cut; if this is that look.
-    node_first = 0, -3000, 3000, 110.0;
-    node_second = 500, -3000, 3000, 110.0;
-    node_doubt = 400, -500, 2000, 80.0;
-    node_check = 500, -1000, 3000, 100.0;
-    node_noisy = -500, -4000, 3000, 120.0;
-    node_tt_noisy = 700, -1000, 3000, 100.0;
+    node_first = 0, -3000, 3000, 350.0;
+    node_second = 500, -3000, 3000, 350.0;
+    node_doubt = 400, -500, 2000, 200.0;
+    node_check = 500, -1000, 3000, 450.0;
+    node_noisy = -500, -4000, 3000, 400.0;
+    node_tt_noisy = 700, -1000, 3000, 350.0;
+    // The first move where a cut is expected is spared this for each pawn that the
+    // evaluation stands above beta.
+    first_lead = 0, -500, 1500, 100.0;
     // The most depth the law may add.
-    law_more = 300, 0, 2000, 80.0;
+    law_more = 300, 0, 3000, 250.0;
     // A second look: a ply more where the first was better by so much, a ply
     // less where it was hardly better.
-    again_more = 45, 5, 200, 7.0;
-    again_less = 12, 0, 80, 3.0;
+    again_more = 45, 5, 200, 13.0;
+    again_less = 12, -20, 80, 6.0;
 
     // ----- The price: which moves are not looked at -----
     // The odds against a move that are too many at the last ply, and for each
     // ply more.
-    out_base = 100, -1000, 5000, 100.0;
-    out_ply = 430, 50, 1500, 25.0;
+    out_base = 100, -1000, 5000, 280.0;
+    out_ply = 430, 50, 1500, 75.0;
     // How much the evaluation below alpha speaks against it, for each pawn.
-    out_behind = 1250, 0, 4000, 80.0;
+    out_behind = 1250, 0, 4000, 220.0;
     // ... and above it for the move.
-    out_ahead = 550, 0, 3000, 80.0;
-    out_worse = 500, -500, 3000, 70.0;
-    out_doubt = 300, -500, 2000, 60.0;
+    out_ahead = 550, 0, 3000, 250.0;
+    out_worse = 500, -500, 3000, 220.0;
+    out_doubt = 300, -800, 2000, 180.0;
     // Captures: this much more is allowed.
-    out_noisy = 1500, -2000, 8000, 180.0;
+    out_noisy = 1500, -2000, 8000, 500.0;
 
     // ----- A node given up early -----
     // The lead over beta that ends it: for each ply and its square (1/16).
-    lead_ply = 33, 5, 150, 4.0;
-    lead_square = 38, 0, 120, 4.0;
-    lead_better = 70, 0, 200, 8.0;
-    lead_doubt = 80, 0, 500, 20.0;
-    lead_keep = 52, 0, 100, 6.0;
+    lead_ply = 33, 5, 150, 7.0;
+    lead_square = 38, 0, 120, 7.0;
+    lead_better = 70, -60, 200, 18.0;
+    lead_doubt = 80, -150, 500, 45.0;
+    lead_keep = 52, 0, 100, 17.0;
     // A pass: plies taken off, by the depth and by the lead.
-    pass_base = 4900, 2048, 9000, 220.0;
-    pass_depth = 370, 100, 700, 22.0;
-    pass_lead = 190, 60, 800, 18.0;
-    pass_most = 3000, 0, 8192, 220.0;
-    pass_near = 100, -100, 500, 18.0;
-    pass_near_ply = 28, 0, 90, 3.0;
-    nmp_few = 12, 0, 30, 1.0;
-    nmp_look = 75, 20, 100, 5.0;
+    pass_base = 4900, 2048, 9000, 450.0;
+    pass_depth = 370, 100, 700, 45.0;
+    pass_lead = 190, 60, 800, 40.0;
+    pass_most = 3000, 0, 8192, 600.0;
+    pass_near = 100, -100, 500, 40.0;
+    pass_near_ply = 28, -20, 90, 6.0;
+    nmp_few = 12, 0, 30;
+    nmp_look = 75, 20, 100;
     // No move from the table where one is expected.
-    blind_from = 4, 2, 12, 0.5;
-    blind_less = 1024, 0, 3000, 100.0;
+    blind_from = 4, 2, 12, 0.9;
+    blind_less = 1024, 0, 3000, 300.0;
 
     // ----- The table's move against the others -----
-    lone_depth = 7, 3, 12, 0.5;
-    lone_known = 4, 1, 8, 0.4;
-    lone_share = 47, 25, 75, 2.5;
-    lone_margin = 10, 1, 60, 1.5;
-    lone_mark = 8, 0, 60, 2.5;
-    lone_two = 18, 0, 150, 5.0;
-    lone_three = 130, 0, 600, 12.0;
-    lone_pv = 110, 0, 400, 15.0;
-    lone_most = 10, 2, 40, 2.0;
-    lone_not = 2000, 0, 4096, 140.0;
-    lone_not_low = 1000, 0, 4096, 120.0;
-    lone_many = 60, 0, 100, 6.0;
+    lone_depth = 7, 3, 12, 0.9;
+    lone_known = 4, 1, 8, 0.9;
+    lone_share = 47, 25, 75, 6.0;
+    lone_margin = 10, 1, 60, 2.5;
+    lone_mark = 8, -15, 60, 5.0;
+    lone_two = 18, 0, 150, 11.0;
+    lone_three = 130, 0, 600, 32.0;
+    lone_pv = 110, 0, 400, 36.0;
+    lone_most = 10, 2, 40, 4.0;
+    lone_not = 2000, 0, 4096, 430.0;
+    lone_not_low = 1000, 0, 4096, 380.0;
+    lone_many = 60, 0, 100, 18.0;
 
     // ----- Scores -----
     // One above beta is drawn towards it, with this weight (1/128) against one a ply.
-    beta_weight = 139, 0, 1024, 14.0;
+    beta_weight = 139, 0, 1024, 40.0;
     // A score that only quiescence stands behind moves the estimate so far (1/128).
-    eval_shallow = 62, 0, 128, 7.0;
+    eval_shallow = 62, -64, 192, 22.0;
 
     // ----- Quiescence -----
-    qs_spare = 170, 30, 450, 12.0;
-    qs_loss = 36, -100, 150, 9.0;
-    qs_moves = 3, 1, 12, 0.6;
-    qs_keep = 58, 0, 100, 6.0;
+    qs_spare = 170, 30, 450, 32.0;
+    qs_loss = 36, -100, 150, 26.0;
+    qs_moves = 3, 1, 12, 1.2;
+    qs_keep = 58, 0, 100, 17.0;
 
     // Time: soft limit as a percentage of the per-move budget. It is scaled by
     // tm_share percent less the best move's share of the nodes, and by the

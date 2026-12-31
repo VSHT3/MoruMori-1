@@ -17,7 +17,7 @@
 //! exactly; only the shared table rounds it.
 
 use crate::attacks::{
-    bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks,
+    between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks,
 };
 use crate::eval;
 use crate::machine::Crew;
@@ -784,6 +784,44 @@ impl Danger {
 
 type Rows = [usize; 3];
 
+/// What the opponent has shown that he takes if we do nothing about it, by the
+/// replies that refuted a pass or the first moves tried.
+struct Threat {
+    /// The men he takes.
+    men: u64,
+    /// By type of piece, where one of ours guards them, hits the taker or stands in his way.
+    cures: [u64; 6],
+}
+
+impl Threat {
+    const NONE: Threat = Threat { men: 0, cures: [0; 6] };
+
+    #[inline(never)]
+    fn add(&mut self, pos: &Position, taker: usize, man: usize) {
+        self.men |= bit(man);
+        let (way, occ) = (between(taker, man), pos.occ());
+        for sq in [taker, man] {
+            let (diagonal, straight) = (bishop_attacks(sq, occ), rook_attacks(sq, occ));
+            let from = [pawn_attacks(pos.stm ^ 1, sq), knight_attacks(sq), diagonal, straight, diagonal | straight, king_attacks(sq)];
+            for (cure, from) in self.cures.iter_mut().zip(from) {
+                *cure |= from | way;
+            }
+        }
+    }
+
+    /// What a quiet move does about it, as odds.
+    #[inline(always)]
+    fn odds(&self, pt: usize, from: usize, to: usize) -> i32 {
+        if self.men >> from & 1 != 0 {
+            odds_goes()
+        } else if self.cures[pt] >> to & 1 != 0 {
+            odds_cures()
+        } else {
+            -odds_ignores()
+        }
+    }
+}
+
 /// Where to read the histories of the moves of one node.
 struct Lookup {
     danger: Danger,
@@ -824,6 +862,8 @@ struct Picker {
     skip_quiets: bool,
     /// The odds of the move handed out last, `UNSAID` for the table's.
     said: i32,
+    /// The quiet moves have been ordered by what they do about the threat.
+    heard: bool,
 }
 
 impl Picker {
@@ -839,6 +879,7 @@ impl Picker {
             noisy_only,
             skip_quiets: false,
             said: UNSAID,
+            heard: false,
         }
     }
 
@@ -1070,18 +1111,27 @@ impl Picker {
     }
 
     #[inline(never)]
-    fn generate_quiets(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) {
+    fn generate_quiets(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>, threat: &Threat) {
         let start = self.list.len;
         if let (false, Some(at)) = (self.skip_quiets, at) {
             pos.gen_moves(&mut self.list, false, true);
             self.score_quiets(pos, w, at, start);
+            if threat.men != 0 {
+                for i in start..self.list.len {
+                    let m = self.list.get(i);
+                    let odds = threat.odds(type_of(pos.piece_on(m.from())), m.from(), m.to());
+                    // The odds stand above the slot's number (`set_score`).
+                    unsafe { *self.keys.get_unchecked_mut(i).assume_init_mut() += odds << 8 };
+                }
+                self.heard = true;
+            }
         }
         self.cur = start;
         self.end = self.list.len;
         self.seal();
     }
 
-    fn next(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) -> Option<Move> {
+    fn next(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>, threat: &Threat) -> Option<Move> {
         loop {
             match self.stage {
                 ST_HASH => {
@@ -1117,7 +1167,7 @@ impl Picker {
                     return Some(m);
                 }
                 ST_GEN_QUIET => {
-                    self.generate_quiets(pos, w, at);
+                    self.generate_quiets(pos, w, at, threat);
                     self.stage = ST_QUIET;
                 }
                 ST_QUIET => {
@@ -1638,7 +1688,7 @@ impl Worker {
         let mut best_move = Move::NONE;
         let mut tried = 0;
         self.keys.push(pos.hash);
-        while let Some(mv) = picker.next(pos, self, at) {
+        while let Some(mv) = picker.next(pos, self, at, &Threat::NONE) {
             if !pos.is_legal(mv) {
                 continue;
             }
@@ -1883,6 +1933,7 @@ impl Worker {
                 return beta + (eval - beta) * lead_keep() / 100;
             }
         }
+        let mut threat = Threat::NONE;
         // If even passing beats beta, some move will.
         if quick
             && cut_node
@@ -1891,7 +1942,7 @@ impl Worker {
             && static_eval >= beta + pass_near() - pass_near_ply() * depth / PLY
             && !previous.mv.is_none()
             && pos.has_non_pawn_material(pos.stm)
-            && let Some(score) = self.pass(pos, beta, depth, eval, ply)
+            && let Some(score) = self.pass(pos, beta, depth, eval, ply, &mut threat)
         {
             if self.stopped {
                 return 0;
@@ -1986,20 +2037,23 @@ impl Worker {
         let alpha_before = alpha;
 
         self.keys.push(pos.hash);
-        while let Some(mv) = picker.next(pos, self, Some(at)) {
+        while let Some(mv) = picker.next(pos, self, Some(at), &threat) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
             }
             seen += 1;
             let quiet = !mv.is_noisy();
             // What speaks for the move, by the tables and by itself; and its place.
-            let said = if picker.said != UNSAID {
+            let mut said = if picker.said != UNSAID {
                 picker.said
             } else if quiet {
                 self.quiet_odds(pos, mv, at)
             } else {
                 self.noisy_odds(pos, mv, at.danger.by_any)
             };
+            if threat.men != 0 && quiet && !picker.heard {
+                said += threat.odds(type_of(pos.piece_on(mv.from())), mv.from(), mv.to());
+            }
             let mut against = ln(seen) * odds_place() / 128 - said;
             if picker.stage == ST_BAD_NOISY {
                 against += odds_loss_noisy();
@@ -2089,6 +2143,10 @@ impl Worker {
                     }
                 }
             } else if !pv_node || seen > 1 {
+                // The further the evaluation lies above beta, the less will show it.
+                if cut_node && !in_check && !testing && depth >= 4 * PLY {
+                    new_depth -= (static_eval - beta).clamp(0, 400) * first_lead() / 100;
+                }
                 score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
             }
             if pv_node && (seen == 1 || score > alpha) {
@@ -2120,6 +2178,9 @@ impl Worker {
                         break;
                     }
                 }
+            }
+            if seen <= 4 && mv != best_move {
+                self.hear(pos, &next, mv, ply, &mut threat);
             }
         }
         self.keys.pop();
@@ -2187,7 +2248,7 @@ impl Worker {
 
     /// The score after a pass, if it still beats beta at reduced depth.
     #[inline(always)]
-    fn pass(&mut self, pos: &Position, beta: i32, depth: i32, eval: i32, ply: usize) -> Option<i32> {
+    fn pass(&mut self, pos: &Position, beta: i32, depth: i32, eval: i32, ply: usize, threat: &mut Threat) -> Option<i32> {
         let less = pass_base() + depth / 1024 * pass_depth() + ((eval - beta) * PLY / pass_lead()).min(pass_most());
         let mut next = *pos;
         next.make_null();
@@ -2200,8 +2261,26 @@ impl Worker {
         let score = -self.search(&next, -beta, -beta + 1, depth - less, ply + 1, false);
         self.null_floor = floor;
         self.keys.pop();
+        if score < beta {
+            self.hear(pos, &next, Move::NONE, ply, threat);
+        }
         // (A mate found by passing is none.)
         (score >= beta).then_some(if score >= MATE_IN_MAX { beta } else { score })
+    }
+
+    /// Whether the reply that refuted `mv` (or a pass), which led to `next`, takes a man that
+    /// had stood there before.
+    #[inline(always)]
+    fn hear(&self, pos: &Position, next: &Position, mv: Move, ply: usize, threat: &mut Threat) {
+        if let Some(e) = self.probe(next, ply + 1)
+            && e.bound & BOUND_LOWER != 0
+            && e.mv.is_capture()
+            && e.mv.to() != mv.to()
+            && e.mv.from() != mv.to()
+            && (pos.colors[pos.stm] & !threat.men) >> e.mv.to() & 1 != 0
+        {
+            threat.add(pos, e.mv.from(), e.mv.to());
+        }
     }
 
     /// Every move that was tried teaches the tables what they had not foretold:

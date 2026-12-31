@@ -468,6 +468,31 @@ params! {
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
 
+    // ----- What a helper does otherwise than the first thread -----
+    // Added to the constant that is named, or taken off it, in every thread but the
+    // first. Up is less effort: more is left out or looked at shallower. Only `aid_ply`
+    // turns: up is less from ply 14 on and more nearer to the root. They are one set, read
+    // together: +2.82 +/- 2.14 Elo with four threads (60+0.6, real clock, 8,338 pairs dealt).
+    // Every late move: how much shallower (1/1024 ply).
+    aid_effort = 17, -1024, 1024;
+    // ... and how fast that grows with the distance from the root (added to eff_ply).
+    aid_ply = 8, -800, 800;
+    // Quiets left out by their number: so much of lmp_mul is taken off.
+    aid_count = 21, -100, 40;
+    // Quiets left out for a bad history: taken off hist_spare.
+    aid_history = -238, -8000, 5930;
+    // Quiets whose evaluation cannot reach alpha: taken off fut_base.
+    aid_futility = -1, -160, 160;
+    // Reverse futility: taken off rfp_margin.
+    aid_reverse = -6, -40, 8;
+    // The null move: how much shallower (added to nmp_base).
+    aid_null = -144, -3000, 3000;
+    // The test of the hash move: taken off the share of its depth (se_share). What it finds
+    // is told to the other threads, and answers them only if it looked as deep as they would.
+    aid_test = -2, -20, 15;
+    // The second ply for a hash move that stands alone: how much later (added to se_second).
+    aid_second = -5, -17, 60;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.

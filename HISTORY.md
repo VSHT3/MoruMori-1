@@ -51,10 +51,11 @@ What the words in the results mean (more in `docs/testing.md`):
 ### 0.3.5 (a draft, not released)
 
 What the next version has so far. Nothing here is out yet, and the whole has not played 0.3.4.
-The networks and the numbers of the search are those of 0.3.4, and so is the bench: 968910.
-With one thread it plays the moves of 0.3.4, a little faster.
+The networks and the numbers of the search are those of 0.3.4, but for nine numbers of the
+helper threads, and the bench is the same: 968910. With one thread it plays the moves of
+0.3.4, a little faster.
 
-**In so far,** one thing for more than one thread:
+**In so far,** three things for more than one thread:
 
 - **The threads share what they learn about the network's mistakes** (Damián's side). The
   search notes how far the network's score was off for a kind of position, such as the same
@@ -74,6 +75,16 @@ With one thread it plays the moves of 0.3.4, a little faster.
     nothing changes.
   - Others have like ideas: Stockfish, which names Caissa as the first, Reckless,
     PlentyChess, Integral, Igel, Halogen, Stormphrax and Berserk.
+
+- **The helpers search with nine numbers a little different** (Damián's side): mainly, they
+  leave late quiet moves out by their number a little sooner and cut whole nodes with a little
+  more care. The first thread keeps the numbers of 0.3.4. As one set among other ideas dealt
+  into the same games, four threads, real clock 60+0.6, Hash 256, book v5: **+2.8 +/- 2.1**
+  (8,338 pairs of games, runs 52777200180, fork, and 52778483997), with the 1.0% of speed that
+  it costs in it. No match of its own over 0.3.4.
+- **The tables that the threads share lie on huge pages** (Damián's side), as a thread's own
+  do: 0.36 +/- 0.13% more positions a second with four threads in half of those games. Only on
+  Linux was it measured.
 
 And one step that leaves every move as it was:
 

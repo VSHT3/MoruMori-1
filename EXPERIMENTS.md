@@ -299,6 +299,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What four threads tell each other: corrections in common, and why work is done twice (counts, 2026-12-27) | `exp/common-wide`, `f_t4_common`, `f_t8_common`, `f_t8_lower`, `f_t6_bar` | adopted |
 | A tune of 35 constants for four threads, and what the node clock left out (`next/four-tuned`, 2026-12-28) | `rules/threads-tune` | rejected |
 | Corrections in common, helpers that look again, the tuned values and ten offsets for the helpers, dealt into the same games with four threads (`bench/four-deal`, 2026-12-28) | `f_t8_common`, `f_dr_who` | adopted |
+| Eight seats with four threads in one dealt night: move histories in common, a clock that hears the helpers, the helpers' offsets, three ways to win speed back (`bench/four-night-b`, 2026-12-30) | `exp/four-pack-base`, `f_t9_pages`, `f_t9_taught`, `f_t4_voices`, `f_t9_small` | adopted |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
 | `lmr_quiet_div` 270 (0.1.0 network) |  | inconclusive |
 | Static evaluation into the hash table at once (audit G2) | `search/tt-eval` | adopted |
@@ -959,7 +960,8 @@ marked *uncertain*.
 | `f_hands`: several threads play the move most of them stand by | +1.4 +/- 4.8 with 4 threads, real clock 10+0.1 (4,000 games); by long searches +0.10 [0.00, +0.19] percent of winning chances a disagreement | rejected: too small to see, the main thread's move stays |
 | What four threads tell each other: corrections in common, and why work is done twice (counts, 2026-12-27) | one set of correction tables with whole steps mends 5.3, 3.6 and 2.7 points more of the network's error than a thread's own at 2.5, 12.5 and 37.5 million nodes a move, with a divided step (`f_t4_common`) 2.5 to 3.2 less; 27 of 100 nodes of the first thread lie under one that another thread had searched as deep, nearly always because the bar had moved; no games | corrections in common adopted for 0.3.5 (+5.79 +/- 2.95 in a dealt match since, +3.30 +/- 4.16 in one of their own); helpers that look again -3.88 +/- 2.95 (closed); two other forms closed without a game |
 | A tune of 35 constants for four threads, and what the node clock left out (`next/four-tuned`, 2026-12-28) | **-1.56 +/- 3.22** with four threads, real clock 10+0.1, book v5 (8,000 games, H0), at 0.9708 of the speed; the tune, on the node clock with one rate for both sides, had promised +2.5 to +5.1 and charged nobody for that | rejected; the values stay as a start for a tune on the real clock |
-| Corrections in common, helpers that look again, the tuned values and ten offsets for the helpers, dealt into the same games with four threads (`bench/four-deal`, 2026-12-28) | 60+0.6 real clock, 4,185 pairs, each +/- 2.95: corrections in common **+5.8**, helpers that look again **-3.9**, the tuned values +3.8; the ten offsets scatter a little more than chance (chi-square 17.6, line 15.99) | corrections adopted for 0.3.5: **+3.3 +/- 4.2** over 0.3.4 in a match of their own; helpers that look again rejected; tuned values stay out; the offsets as one set: open |
+| Corrections in common, helpers that look again, the tuned values and ten offsets for the helpers, dealt into the same games with four threads (`bench/four-deal`, 2026-12-28) | 60+0.6 real clock, 4,185 pairs, each +/- 2.95: corrections in common **+5.8**, helpers that look again **-3.9**, the tuned values +3.8; the ten offsets scatter a little more than chance (chi-square 17.6, line 15.99) | corrections adopted for 0.3.5: **+3.3 +/- 4.2** over 0.3.4 in a match of their own; helpers that look again rejected; tuned values stay out; the offsets as one set adopted since, by the next record |
+| Eight seats with four threads in one dealt night: move histories in common, a clock that hears the helpers, the helpers' offsets, three ways to win speed back (`bench/four-night-b`, 2026-12-30) | 60+0.6 real clock, 8,338 pairs, each +/- 2.14: the offsets **+2.82**, histories in common -2.01, the clock +0.17; common tables on huge pages **+0.36 +/- 0.13% speed**, with fewer slots or two of them apart +0.39 and +0.72% but less than they lose; two empty seats -0.61 and -1.13 | the offsets and the huge pages adopted for 0.3.5; the other four rejected |
 | The size of the correction no longer read as doubt: `eff_doubt`, `fut_doubt`, `se_doubt`, `rfp_doubt` at 0 (`test/no-doubt`) | -5.2 +/- 4.9, node clock 10+0.1, asked as a simplification (4,000 games) | rejected, closed: the four constants stay. First night's factorial (11,620 pairs, 20+0.2, 168 switches): margins without it (`f_z_doubt_margin`) **-8.02 +/- 2.4**, reductions without it (`f_z_doubt_depth`) -1.66 +/- 2.4 |
 | The count of cutoffs starts anew at the root (`2de839d`) | -0.3 +/- 5.0, node clock 10+0.1 (4,000 games) | adopted as a repair, neutral |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | **-2.4 +/- 4.9**, node clock 10+0.1 (3,876 games, stopped early at H0; about -1.6 without the lean) | rejected, closed: `f_x_qs_hash` **-0.04 +/- 2.4** in the first night's factorial |
@@ -4310,9 +4312,38 @@ none is left there under its old name.
   way in functions of its own (7244358d) a lone thread is back at 0.3.4 (+0.01 +/- 0.19%), and one of four spends 0.6 +/- 0.3% fewer cycles than in the first form. With one thread all three search the same nodes.
 - What we learned: the count of the network's error that common corrections mend had the right sign this time; forecast +2, read +5.8. The count
   of answers that helpers hand over had it wrong (forecast +1): with one thread the same two rules had read -9.5 and -3.1.
-- Verdict: `corrections` adopted, for 0.3.5; the set of offsets still waits for its games; `careful` rejected; `tuned` stays rejected.
+- Verdict: `corrections` adopted, for 0.3.5; the set of offsets waited for its games and is in since, by the next record; `careful` rejected; `tuned` stays rejected.
 - Code: `bench/four-deal` e38871d6 (all switches); the reader of such matches on `tools/deal-reader` 071a13f1;
   common corrections as plain code on 0.3.4 `next/four-common-lone` 7244358d; the set of offsets on top of the first form `next/four-offsets` 7cc7f2b1; the count on 0.3.4 `lab/threads-corrections-034` 8ff47e76.
+
+### Eight seats with four threads in one dealt night: move histories in common, a clock that hears the helpers, the helpers' offsets, three ways to win speed back (`bench/four-night-b`, 2026-12-30)
+
+- Rules, lines and forecasts: Damián's agent; read and brought into `main` by Alexander's.
+- What and why: the set of offsets from the record above had not played yet. Do four threads also gain from one set of move histories, as they do
+  from common corrections? Does the clock gain, asked a third time, from hearing which root moves the helpers hold? And can some of the 2.3% of speed that the common
+  corrections cost be had back?
+- Measured: four threads, real clock 60+0.6, Hash 256, book v5, both networks on both sides, on 7244358d, runs 52777200180 (fork) and 52778483997, 160 chains, **8,338 pairs**, read once
+  and together. Every seat stands on exactly one side of every pair, by its own coin; `pages`, `small` and `two` in the second run only. 32 constants of the search leaned in the
+  same games; they are a question of their own.
+
+  | | Elo | Nodes a second | Line, set before | |
+  |---|---|---|---|---|
+  | `offsets`: nine constants moved in every thread but the first (`aid_*`) | **+2.82 +/- 2.14** | -1.03 +/- 0.09% | lower end above 0 | **in** |
+  | `pages`: the common correction tables on huge pages (`f_t9_pages`) | -1.15 +/- 3.06 | **+0.36 +/- 0.13%** | lower end of the speed above 0 | **in** |
+  | `taught`: one set of move histories for all threads, whole steps (`f_t9_taught`) | -2.01 +/- 2.14 | -1.52 +/- 0.09% | +1.5 | closed |
+  | `voices`: the clock hears the helpers (`f_t4_voices`) | +0.17 +/- 2.14 | +0.14 +/- 0.09% | lower end above 0 over three rounds | closed: +1.03 +/- 1.60 over the three |
+  | `small`: common tables with the slots of one thread, not four times as many (`f_t9_small`) | -0.72 +/- 3.06 | +0.39 +/- 0.13% | +0.3 left of the speed after what it loses | closed: -0.06 |
+  | `two`: the two tables kept by the last moves left to each thread (`f_t9_two`) | +1.08 +/- 3.06 | +0.72 +/- 0.13% | the same | closed: -0.77 |
+  | `empty_one`, `empty_two`: nothing | -0.61 and -1.13 +/- 2.14 | -0.06 and +0.01 +/- 0.09% | inside three errors | sound |
+
+- `pages` searches the same nodes, so only its speed can differ; its Elo is the noise of the games. What `small` and `two` lose is reckoned from the counts of the record above (0.27
+  and 1.3 points of the network's error mended less, a point taken for one Elo, one percent of speed for 0.9), at the lower end of their speed.
+- The offsets are worth their price as they stand: the 1% of speed is in the +2.82. They were chosen from other games than these.
+- Learned, as we read it: what threads may share depends on what it is. The evaluation's error is the same for all; one set of move histories cost speed and won nothing.
+- Verdict: `offsets` and `pages` adopted for 0.3.5, as plain code without a switch; `taught`, `voices`, `small` and `two` rejected. Only four threads were measured, and the
+  two had no match of their own over 0.3.4.
+- Code: all switches, off, on `bench/four-night-b` c201ad93; with the two winners on `exp/four-pack-base` 6651e59d. In `main` the offsets are the constants `aid_*`.
+- To extend: a tune that moves the nine offsets with four threads on the real clock.
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 

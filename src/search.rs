@@ -201,16 +201,51 @@ fn answers(known: u64, mark: u64, id: usize, bar: i32, beta: i32, look: i32) -> 
 /// Integral, Igel, Halogen, Stormphrax and Berserk share theirs too.)
 struct Common {
     /// As `Histories::corr`, with more slots.
-    corr: Vec<AtomicI16>,
+    corr: Slots,
     /// So many times those of one thread, as a power of two.
     more: i32,
+}
+
+/// Numbers in one piece, all 0 at first, on huge pages (`zeroed`) as a thread's own
+/// tables are: +0.36 +/- 0.13% nodes a second with four threads.
+struct Slots(std::ptr::NonNull<AtomicI16>, usize, std::alloc::Layout);
+
+// SAFETY: it owns numbers that may be read and written from every thread.
+unsafe impl Send for Slots {}
+unsafe impl Sync for Slots {}
+
+impl Slots {
+    fn new(len: usize) -> Slots {
+        // (Rounded up to whole pages: only those become huge.)
+        let align = if cfg!(target_os = "linux") { HUGE } else { 64 };
+        let layout = std::alloc::Layout::array::<AtomicI16>(len).unwrap().align_to(align).unwrap().pad_to_align();
+        // SAFETY: not empty; zeros are valid numbers.
+        let p = unsafe { zeroed(layout) }.cast();
+        Slots(std::ptr::NonNull::new(p).unwrap_or_else(|| std::alloc::handle_alloc_error(layout)), len, layout)
+    }
+}
+
+impl std::ops::Deref for Slots {
+    type Target = [AtomicI16];
+    #[inline(always)]
+    fn deref(&self) -> &[AtomicI16] {
+        // SAFETY: made with room for so many, and valid until `drop`.
+        unsafe { std::slice::from_raw_parts(self.0.as_ptr(), self.1) }
+    }
+}
+
+impl Drop for Slots {
+    fn drop(&mut self) {
+        // SAFETY: from `zeroed`, for this layout, and this is the end of it.
+        unsafe { free(self.0.as_ptr().cast(), self.2) }
+    }
 }
 
 impl Common {
     /// The more threads fill the tables, the more slots; at the most 24 MB.
     fn new(threads: usize) -> Common {
         let more = threads.next_power_of_two().ilog2().min(4);
-        Common { corr: (0..CORR_TABLES * 2 * CORR_SIZE << more).map(|_| AtomicI16::new(0)).collect(), more: more as i32 }
+        Common { corr: Slots::new(CORR_TABLES * 2 * CORR_SIZE << more), more: more as i32 }
     }
 }
 
@@ -1576,6 +1611,13 @@ impl Worker {
         self.learn_cont(pt, &at.rows, bonus);
     }
 
+    /// What a helper adds to a constant or takes off it (`aid_*`): the first thread
+    /// nothing.
+    #[inline(always)]
+    fn aid(&self, by: i32) -> i32 {
+        if self.id != 0 { by } else { 0 }
+    }
+
     /// Slots of the correction tables for `pos`, the position at `ply`.
     #[inline(always)]
     fn corr_slots(&self, pos: &Position, ply: usize, more: i32) -> [usize; CORR_TABLES] {
@@ -2092,7 +2134,7 @@ impl Worker {
         let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * trust + se_lead() * lead / 32;
         let bar = e.score - depth * margin.max(16) / 256;
         // At depth 0 quiescence would answer, which knows no excluded move.
-        let look = ((depth - 1) * se_share() / 100).max(1);
+        let look = ((depth - 1) * (se_share() - self.aid(aid_test())) / 100).max(1);
         if let Some(score) = self.told(pos, e.mv, bar, beta, look) {
             return (bar - score, score);
         }
@@ -2397,7 +2439,7 @@ impl Worker {
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
             if !in_check && !former_pv && depth <= prune_depth() + 1 && eval < MATE_IN_MAX && beta > -MATE_IN_MAX {
-                let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
+                let margin = (rfp_margin() - self.aid(aid_reverse())) * depth + rfp_curve() * depth * depth / 16
                     - rfp_better() * improving as i32
                     - rfp_swing() * (swing > 0) as i32
                     + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
@@ -2440,7 +2482,7 @@ impl Worker {
                 && pos.has_non_pawn_material(pos.stm)
                 && beta > -MATE_IN_MAX
             {
-                let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
+                let r = nmp_base() + self.aid(aid_null()) + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
                 // With half a pawn to spare a look a ply shallower says the same in all
                 // but 1 to 4 of 10,000 cases. (Like idea: Stockfish.)
                 let short = static_eval >= beta + 50 && depth * PLY - r >= PLY;
@@ -2590,7 +2632,7 @@ impl Worker {
                 let ramp = |at: i32| ((short - slack) * PLY / (at + 1)).clamp(0, PLY);
                 extension = PLY;
                 if self.stack[s].extended < se_most() {
-                    extension += ramp(se_second()) + ramp(se_third());
+                    extension += ramp(se_second() + self.aid(aid_second())) + ramp(se_third());
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
@@ -2634,8 +2676,9 @@ impl Worker {
         node += eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
         node -= eff_swing() * swing.clamp(-256, 256) / 128;
         node += eff_men() * men(pos) / 8;
-        node += eff_ply() * ((ply as i32).min(32) - PLIES) / 8;
+        node += (eff_ply() + self.aid(aid_ply())) * ((ply as i32).min(32) - PLIES) / 8;
         node += eff_place() * place(previous.number) / 8;
+        node += self.aid(aid_effort());
 
         let at = match at {
             Some(at) => at,
@@ -2659,7 +2702,7 @@ impl Worker {
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
         // Quiets after this many moves are left out.
-        let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
+        let few = (lmp_base() + depth * depth) * (lmp_mul() - self.aid(aid_count())) / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         // In check the count is not lowered for a falling evaluation: none is
         // known. (Stockfish 7 to 10 had this idea too.)
@@ -2774,7 +2817,7 @@ impl Worker {
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
-                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
+                        let hope = static_eval + fut_base() - self.aid(aid_futility()) + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
                             + fut_trend() * slope / 128
                             + fut_men() * men(pos) / 8;
                         if hope <= alpha {
@@ -2787,7 +2830,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen {
+                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - (hist_spare() - self.aid(aid_history())) - promise_spare() * unseen {
                         continue;
                     }
                     // With at most four plies to go a quiet that leaves a piece hanging for
@@ -3478,7 +3521,7 @@ pub fn clear(workers: &mut [Box<Worker>]) {
     for answer in &sh.told {
         answer.store(0, Relaxed);
     }
-    for entry in sh.common.iter().flat_map(|c| &c.corr) {
+    for entry in sh.common.iter().flat_map(|c| &c.corr[..]) {
         entry.store(0, Relaxed);
     }
     let workers: Vec<_> = workers.iter_mut().map(Mutex::new).collect();
@@ -4306,6 +4349,7 @@ mod shared_tests {
             for (threads, more) in [(2, 1), (3, 2), (4, 2), (5, 3), (16, 4), (100, 4)] {
                 let common = Common::new(threads);
                 assert!(common.more == more && common.corr.len() == lone.hist.corr.len() << more, "{threads} threads");
+                assert!(common.corr.iter().all(|e| e.load(Relaxed) == 0));
             }
             // The last slot of the last table, and none beyond it.
             let mut last = black;
@@ -4313,6 +4357,15 @@ mod shared_tests {
             let slots = all[0].corr_slots(&last, 6, 2);
             assert_eq!(slots[3], 4 * 2 * CORR_SIZE * 4 - 1);
             assert!(slots.iter().all(|&i| i < all[0].sh.common.as_ref().unwrap().corr.len()));
+        });
+    }
+
+    /// Only helpers search with other constants (`aid_*`).
+    #[test]
+    fn the_first_thread_goes_the_usual_way() {
+        deep(|| {
+            let all = workers(&Shared::new(1, 3));
+            assert_eq!(all.iter().map(|w| w.aid(5)).collect::<Vec<_>>(), [0, 5, 5]);
         });
     }
 

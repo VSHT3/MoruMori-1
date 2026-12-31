@@ -32,6 +32,29 @@ on:
       shards:
         required: true
         default: "39"
+      sieve:
+        description: Lead after 30,000 nodes from..to, and at most after 200,000
+        required: true
+        default: "--low 40 --high 75 --most 95"
+      books:
+        description: Public books by name
+        required: true
+        default: UHO_4060_v4 UHO_Lichess_4852_v1
+      own:
+        description: Our book, or - for human lines alone
+        required: true
+        default: books/MoruMori-v5.epd
+      ours:
+        description: Git ref of our engine, or - for the released 0.3.4
+        required: true
+        default: "-"
+      bench:
+        required: true
+        default: "968910"
+      variants:
+        description: Our options side by side, as plain,KeepPieces=30,AvoidDraws=10+KeepPieces=30
+        required: true
+        default: plain
 permissions:
   contents: read
 defaults:
@@ -90,33 +113,50 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Our engine as released
+      - uses: actions/checkout@v7
+        if: inputs.ours != '-'
+        with:
+          ref: ${{ inputs.ours }}
+          path: src
+          persist-credentials: false
+      - name: Our engine
+        env:
+          REF: ${{ inputs.ours }}
+          BENCH: ${{ inputs.bench }}
         run: |
           mkdir ours
+          if [[ $REF != - ]]; then
+            (cd src && RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release --locked)
+            cp src/target/release/MoruMori-1 ours/engine
+          else
           curl -fsSL --retry 3 -o o.zip https://github.com/VSHT3/MoruMori-1/releases/download/v0.3.4/MoruMori-1-0.3.4-linux-x64.zip
           echo "7a2684a8ac5c4ed2112c52efde5bda2c15727cc4e768de8452fda03d73b28928  o.zip" | sha256sum -c -
           unzip -q o.zip -d o
           mv "$(find o -type f -size +20M)" ours/engine
           chmod +x ours/engine
+          fi
           out=$(ours/engine bench 2>&1 | tail -1); echo "$out"
-          [[ ${out%% *} == 968910 ]]
-      - name: The public books
+          [[ ${out%% *} == "$BENCH" ]]
+      - name: One sieve for all
+        env:
+          NAMES: ${{ inputs.books }}
+          OWN: ${{ inputs.own }}
         run: |
-          mkdir human
-          for b in UHO_4060_v4 UHO_Lichess_4852_v1; do
+          declare -A SUM=(
+            [UHO_4060_v4]=3f499996ff0b674a04f85f2634811d102dd53b5115841e8f11d18e1f550ba2ca
+            [UHO_Lichess_4852_v1]=7a7f6470615a69c6cf23d565417701d38732876f480af90d67b42abade35644a
+            [popularpos_lichess_v3]=542db5bc35b2f51ebbfb2e091683e3d714fc56b9c6c8c07cb7eaab4a1bce9375
+            [noob_4moves]=4d836bffa2bf698bd8f38584ed865288f7a27e3c28cbe7767d1d45a8af7564ae)
+          mkdir human; files=()
+          for b in $NAMES; do
             curl -fsSL --retry 3 -o b.zip "$BOOKS/$b.epd.zip"
             unzip -q -o b.zip -d human
+            echo "${SUM[$b]}  human/$b.epd" | sha256sum -c -
+            files+=("human/$b.epd")
           done
-          cd human
-          sha256sum -c - <<'S'
-          3f499996ff0b674a04f85f2634811d102dd53b5115841e8f11d18e1f550ba2ca  UHO_4060_v4.epd
-          7a7f6470615a69c6cf23d565417701d38732876f480af90d67b42abade35644a  UHO_Lichess_4852_v1.epd
-          S
-      - name: One sieve for all
-        run: |
-          python3 scripts/book_question.py filter --engine ours/engine --own books/MoruMori-v5.epd \
-            --human human/UHO_4060_v4.epd human/UHO_Lichess_4852_v1.epd \
-            --count "${{ inputs.count }}" --calibrate "${{ inputs.calibrate }}" --threads "$(nproc)" --out ours/book.json
+          own=(); [[ $OWN == - ]] || own=(--own "$OWN")
+          python3 scripts/book_question.py filter --engine ours/engine "${own[@]}" --human "${files[@]}" \
+            --count "${{ inputs.count }}" --calibrate "${{ inputs.calibrate }}" ${{ inputs.sieve }} --threads "$(nproc)" --out ours/book.json
       - uses: actions/upload-artifact@v7
         with:
           name: ours
@@ -154,7 +194,7 @@ jobs:
           fi
           chmod +x opp/*/engine ours/engine fastchess
           python3 scripts/book_question.py play --engine ours/engine --engines opp --fastchess ./fastchess \
-            --book ours/book.json --parts "${{ inputs.parts }}" --opponents "${{ inputs.opponents }}" --nodes "${{ inputs.nodes }}" \
+            --book ours/book.json --parts "${{ inputs.parts }}" --variants "${{ inputs.variants }}" --opponents "${{ inputs.opponents }}" --nodes "${{ inputs.nodes }}" \
             --shard "${{ matrix.shard }}" --shards "${{ inputs.shards }}" --concurrency "$(nproc)" --out out
           tail -n 3 out/*.log
       - uses: actions/upload-artifact@v7

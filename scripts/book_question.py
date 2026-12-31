@@ -8,6 +8,7 @@ training, tuning, the engine or our own books.
 
   filter   both books through the same sieve, our own search: one side leads by
            40 to 75 after 30,000 nodes and by less than 95 after 200,000
+           (--low, --high, --most for other lines)
   play     one shard: every opponent, both books, fixed nodes, colours reversed
   read     all shards: Elo by opponent and book, margins by opening
 """
@@ -15,6 +16,7 @@ import argparse
 import collections
 import concurrent.futures
 import glob
+import itertools
 import json
 import math
 import os
@@ -64,16 +66,17 @@ def filter_books(a):
             local.engine = Engine(a.engine)
         fen = full(line)
         short = local.engine.score(fen, 30_000)
-        if short is None or not 40 <= abs(short) <= 75:
+        if short is None or not a.low <= abs(short) <= a.high:
             return fen, short, None
         return fen, short, local.engine.score(fen, 200_000)
 
     rng = random.Random(a.seed)
-    want = {"own": a.count + a.calibrate}
-    sources = {"own": a.own}
+    spare = 0 if a.own else a.calibrate
+    want = {"own": a.count + a.calibrate} if a.own else {}
+    sources = {"own": a.own} if a.own else {}
     for path in a.human:
         name = os.path.basename(path).removesuffix(".epd")
-        sources[name], want[name] = path, a.count // len(a.human)
+        sources[name], want[name] = path, -((a.count + spare) // -len(a.human))
     out, facts = {}, {}
     with concurrent.futures.ThreadPoolExecutor(a.threads) as pool:
         for name, path in sources.items():
@@ -89,7 +92,7 @@ def filter_books(a):
                     shorts.append(min(abs(short or 0), 1000))
                     if long is not None:
                         longs.append(abs(long))
-                        if abs(long) < 95:
+                        if abs(long) < a.most:
                             kept.append({"fen": fen, "short": short, "long": long, "from": name})
             out[name] = kept[:want[name]]
             facts[name] = {"asked": len(shorts), "in the band": len(longs), "kept": len(kept),
@@ -97,10 +100,11 @@ def filter_books(a):
                            "mean lead kept, 200k": sum(abs(k["long"]) for k in out[name]) / want[name],
                            "mean men": sum(sum(c.isalpha() for c in k["fen"].split()[0]) for k in out[name]) / want[name]}
             print(name, json.dumps(facts[name]), flush=True)
-    own = out.pop("own")
+    own = out.pop("own", [])
     human = [k for group in zip(*out.values()) for k in group]
     rng.shuffle(human)
-    json.dump({"calibrate": own[a.count:], "own": own[:a.count], "human": human, "facts": facts}, open(a.out, "w"), indent=0)
+    json.dump({"calibrate": own[a.count:] or human[a.count:], "own": own[:a.count], "human": human[:a.count], "facts": facts},
+              open(a.out, "w"), indent=0)
 
 
 def play(a):
@@ -108,14 +112,16 @@ def play(a):
     os.makedirs(a.out, exist_ok=True)
     for spec in a.opponents.split(","):
         name, nodes = spec.split(":")
-        for part in a.parts.split(","):
+        for part, variant in itertools.product(a.parts.split(","), a.variants.split(",")):
             mine = book[part][a.shard::a.shards]
             if not mine:
                 continue
+            options = [f"option.{o}" for o in variant.split("+") if "=" in o]
             epd = os.path.join(a.out, f"{part}.epd")
             open(epd, "w").writelines(k["fen"] + "\n" for k in mine)
+            part += f" {variant}" if "," in a.variants else ""
             opp = os.path.abspath(os.path.join(a.engines, f"engine-{name}"))
-            cmd = [a.fastchess, "-engine", f"cmd={os.path.abspath(a.engine)}", "name=ours", f"nodes={a.nodes}",
+            cmd = [a.fastchess, "-engine", f"cmd={os.path.abspath(a.engine)}", "name=ours", f"nodes={a.nodes}", *options,
                    "-engine", f"cmd={opp}/engine", f"dir={opp}", f"name={name}", f"nodes={nodes}",
                    "-each", "option.Hash=32", "option.Threads=1",
                    "-openings", f"file={epd}", "format=epd", "order=sequential",
@@ -186,16 +192,21 @@ def read(a):
             print(f"{part:10s} {n:20s} {len(pairs[part, n]):6d} {w:5d} {l:5d} {d:6d} {v:+8.1f} +/- {m:.1f}")
         v, m = line([(1 / len(names), pairs[part, n]) for n in names])
         print(f"{part:10s} {'mean':20s} {'':25s} {v:+8.1f} +/- {m:.1f}")
-    if {"own", "human"} <= set(parts):
-        print("\nhuman less own:")
+    base = "own" if "own" in parts else next((p for p in parts if p.endswith(" plain")), None)
+    for part in parts:
+        if base is None or part == base:
+            continue
+        print(f"\n{part} less {base}:")
         for n in names:
-            v, m = line([(1, pairs["human", n]), (-1, pairs["own", n])])
+            v, m = line([(1, pairs[part, n]), (-1, pairs[base, n])])
             print(f"  {n:20s} {v:+.1f} +/- {m:.1f}")
-        v, m = line([(s / len(names), pairs[p, n]) for n in names for p, s in (("human", 1), ("own", -1))])
+        v, m = line([(s / len(names), pairs[p, n]) for n in names for p, s in ((part, 1), (base, -1))])
         print(f"  {'mean of all':20s} {v:+.1f} +/- {m:.1f}   <- the line is read on this")
-        for kind in sorted({source[f] for f in pairs["human", names[0]]}):
-            some = [(1 / len(names), {f: x for f, x in pairs["human", n].items() if source[f] == kind}) for n in names]
-            v, m = line(some + [(-1 / len(names), pairs["own", n]) for n in names])
+        kinds = sorted({source[f] for f in pairs[part, names[0]]})
+        for kind in kinds if len(kinds) > 1 else []:
+            some = [(1 / len(names), {f: x for f, x in pairs[part, n].items() if source[f] == kind}) for n in names]
+            rest = [(-1 / len(names), {f: x for f, x in pairs[base, n].items() if source[f] in (kind, "own")}) for n in names]
+            v, m = line(some + rest)
             print(f"  only {kind}: {v:+.1f} +/- {m:.1f}")
 
 
@@ -204,17 +215,21 @@ def main():
     sub = p.add_subparsers(required=True)
     f = sub.add_parser("filter")
     f.add_argument("--engine", required=True)
-    f.add_argument("--own", required=True)
+    f.add_argument("--own", help="none: human lines alone")
     f.add_argument("--human", nargs="+", required=True)
     f.add_argument("--count", type=int, required=True)
     f.add_argument("--calibrate", type=int, required=True)
     f.add_argument("--seed", type=int, default=31)
+    f.add_argument("--low", type=int, default=40)
+    f.add_argument("--high", type=int, default=75)
+    f.add_argument("--most", type=int, default=95)
     f.add_argument("--threads", type=int, default=4)
     f.add_argument("--out", required=True)
     f.set_defaults(func=filter_books)
     g = sub.add_parser("play")
     for name in ("engine", "engines", "fastchess", "book", "parts", "opponents", "out"):
         g.add_argument(f"--{name}", required=True)
+    g.add_argument("--variants", default="plain", help="our options, as plain,KeepPieces=30,AvoidDraws=10+KeepPieces=30")
     for name in ("nodes", "shard", "shards", "concurrency"):
         g.add_argument(f"--{name}", type=int, required=True)
     g.set_defaults(func=play)

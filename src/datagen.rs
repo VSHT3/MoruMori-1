@@ -4,7 +4,7 @@
 //!                      [random N] [explore N] [opening N] [win N]
 //!                      [frc N] [frcplies N] [dfrc N]
 //!                      [siblings N] [sibmen A B C] [sibnodes N] [sibtemp N]
-//!                      [siblook N] [leafstart N] [thin N M]
+//!                      [siblook N] [leafstart N] [lines N] [exam] [until MEN N] [thin N M]
 //!                      [adaptive MIN K T] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
@@ -23,17 +23,28 @@
 //! `leaf_start`). Results of games are results of positions that two searches
 //! chose; what a search asks the network about, nobody chose.
 //!
+//! With `lines N`, N games in a thousand start not from random plies but from
+//! an opening line that our own search chose (`lines.rs`). `<file>.starts` gets
+//! the key (`Position::hash`, 8 bytes, little-endian) of the position each of
+//! them began at, in the order of the games. One line in twenty is never
+//! played, by a rule on its key alone (`lines::set_aside`); with `exam` only
+//! those are. The first record of such a game is that position.
+//!
+//! With `until MEN N`, records are made only while MEN or more men are on the
+//! board; the rest of the game is played with N nodes a move, for its result.
+//!
 //! With `frc N`, N games in a thousand start not from the standard position
 //! but from a Chess960 one, the same for both sides, after `frcplies`
 //! random plies instead of `random`; with `dfrc N` from a double
 //! Fischer-random one, after the usual random plies (see `fischer_start`).
 
+use crate::lines::{FOR_GAMES, Known, Lines};
 use crate::position::Position;
 use crate::search::{Limits, Settle, Shared, Worker};
 use crate::types::*;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 pub const RECORD_SIZE: usize = 32;
@@ -327,6 +338,14 @@ struct Config {
     /// targets and still looks ahead through them.
     thin: usize,
     thin_nodes: u64,
+    /// Games per thousand that start from an opening line of our own search
+    /// (`lines.rs`), and whether from those only that are set aside.
+    lines: usize,
+    exam: bool,
+    /// With fewer men than this no more records are made, and the game is
+    /// played out with `rest_nodes` a move. 0: never.
+    until_men: u32,
+    rest_nodes: u64,
     /// `adaptive`: searches past their minimum end as soon as the root is
     /// settled (see `Settle`), for the game's searches and, with the
     /// minimum scaled to their budget, for the side positions'.
@@ -365,6 +384,10 @@ impl Default for Config {
             leaf_start: 0,
             thin: 0,
             thin_nodes: 0,
+            lines: 0,
+            exam: false,
+            until_men: 0,
+            rest_nodes: 0,
             settle: None,
             sibling_settle: None,
             win_score: 1200,
@@ -382,6 +405,8 @@ struct Totals {
     siblings: AtomicU64,
     games: AtomicU64,
     leaf_games: AtomicU64,
+    line_games: AtomicU64,
+    line_nodes: AtomicU64,
     results: [AtomicU64; 3],
     stop: AtomicBool,
     spent: Mutex<Spent>,
@@ -407,7 +432,7 @@ fn bucket_floor(b: usize) -> u64 {
 /// Nodes spent by one kind of search: count, sum, how many ended before
 /// their budget, and the distribution.
 #[derive(Clone)]
-struct Searches {
+pub struct Searches {
     count: u64,
     nodes: u64,
     early: u64,
@@ -470,7 +495,7 @@ impl Spent {
     }
 }
 
-fn search(
+pub fn search(
     worker: &mut Worker,
     pos: &Position,
     history: &[u64],
@@ -646,7 +671,11 @@ const LEAF_CHANCE: [usize; 3] = [330, 500, 1000];
 fn leaf_start(worker: &mut Worker, cfg: &Config, spent: &mut Spent) -> Option<(Position, usize)> {
     for (pos, plies) in worker.lot.take() {
         let pos = crate::relabel::record_position(&pack(&pos, 0, 0), 0);
-        if pos.in_check() || pos.legal_moves().len == 0 || pos.is_insufficient_material() {
+        if pos.in_check()
+            || pos.legal_moves().len == 0
+            || pos.is_insufficient_material()
+            || pos.occ().count_ones() < cfg.until_men
+        {
             continue;
         }
         worker.sh.tt.clear();
@@ -662,17 +691,42 @@ fn leaf_start(worker: &mut Worker, cfg: &Config, spent: &mut Spent) -> Option<(P
     None
 }
 
-/// An opening of random moves, and the positions before it; nothing if it is
-/// unusable.
-fn opening(worker: &mut Worker, rng: &mut Rng, cfg: &Config, spent: &mut Spent) -> Option<(Position, Vec<u64>)> {
+/// An opening of random moves, or a line of our own search where `lines` is
+/// there to make it, and the positions before it; nothing if it is unusable.
+/// `start` gets the key of the line.
+fn opening(
+    worker: &mut Worker,
+    rng: &mut Rng,
+    cfg: &Config,
+    lines: &mut Option<Lines>,
+    start: &mut Option<u64>,
+    spent: &mut Spent,
+) -> Option<(Position, Vec<u64>)> {
     let draw = if cfg.frc + cfg.dfrc > 0 { rng.below(1000) } else { 1000 };
-    let (mut pos, random_plies) = if draw < cfg.dfrc {
-        (fischer_start(rng, true), cfg.random_plies)
+    let own = lines.as_mut().filter(|_| draw >= cfg.dfrc + cfg.frc && rng.below(1000) < cfg.lines);
+    let (pos, history) = if let Some(lines) = own {
+        let line = lines.draw(rng, cfg.exam)?;
+        *start = Some(line.pos.hash);
+        (line.pos, line.history)
+    } else if draw < cfg.dfrc {
+        random_plies(fischer_start(rng, true), rng, cfg.random_plies)?
     } else if draw < cfg.dfrc + cfg.frc {
-        (fischer_start(rng, false), cfg.frc_plies)
+        random_plies(fischer_start(rng, false), rng, cfg.frc_plies)?
     } else {
-        (Position::startpos(), cfg.random_plies)
+        random_plies(Position::startpos(), rng, cfg.random_plies)?
     };
+    if pos.legal_moves().len == 0 || pos.is_insufficient_material() {
+        return None;
+    }
+    let (_, opening_score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
+    if opening_score.abs() > cfg.max_opening_score {
+        return None;
+    }
+    Some((pos, history))
+}
+
+/// `pos` after some random moves, and the positions before it.
+fn random_plies(mut pos: Position, rng: &mut Rng, random_plies: usize) -> Option<(Position, Vec<u64>)> {
     let mut history: Vec<u64> = Vec::with_capacity(512);
     // An odd or even number of random moves, so both sides get to move first.
     let plies = random_plies + (rng.next() & 1) as usize;
@@ -684,13 +738,6 @@ fn opening(worker: &mut Worker, rng: &mut Rng, cfg: &Config, spent: &mut Spent) 
         history.push(pos.hash);
         pos.make(legal.get(rng.below(legal.len)));
     }
-    if pos.legal_moves().len == 0 || pos.is_insufficient_material() {
-        return None;
-    }
-    let (_, opening_score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
-    if opening_score.abs() > cfg.max_opening_score {
-        return None;
-    }
     Some((pos, history))
 }
 
@@ -698,17 +745,21 @@ fn opening(worker: &mut Worker, rng: &mut Rng, cfg: &Config, spent: &mut Spent) 
 /// nothing if the opening was unusable. `moves` gets the chosen move of
 /// every record, two bytes each. The positions beside the game, if
 /// any were asked for, follow the game's own. `due`: it should start at a leaf.
+/// `start` gets the key of the line of `lines` it began with, if it did.
 fn play_game(
     worker: &mut Worker,
     rng: &mut Rng,
     cfg: &Config,
     due: bool,
+    lines: &mut Option<Lines>,
+    start: &mut Option<u64>,
     records: &mut Vec<u8>,
     moves: &mut Vec<u8>,
     spent: &mut Spent,
 ) -> Option<u8> {
     records.clear();
     moves.clear();
+    *start = None;
     worker.sh.tt.clear();
     worker.clear();
 
@@ -716,7 +767,7 @@ fn play_game(
     let from_leaf = leaf.is_some();
     let (mut pos, mut history) = match leaf {
         Some((pos, plies)) => (pos, vec![0; plies.min(LEAF_PLY)]),
-        None => opening(worker, rng, cfg, spent)?,
+        None => opening(worker, rng, cfg, lines, start, spent)?,
     };
 
     let (mut win_run, mut draw_run) = (0u32, 0u32);
@@ -742,13 +793,21 @@ fn play_game(
             break 1;
         }
 
+        let men = pos.occ().count_ones();
+        let recorded = men >= cfg.until_men;
         // The first record of a game from a leaf says so, and is always a target.
-        let full = cfg.thin < 2 || from_leaf && records.is_empty() || rng.below(cfg.thin) == 0;
-        let nodes = if full { cfg.nodes } else { cfg.thin_nodes };
+        let full = recorded && (cfg.thin < 2 || from_leaf && records.is_empty() || rng.below(cfg.thin) == 0);
+        let nodes = if full {
+            cfg.nodes
+        } else if recorded {
+            cfg.thin_nodes
+        } else {
+            cfg.rest_nodes
+        };
         let draws = cfg.leaf_start > 0
             && full
             && !from_leaf
-            && rng.below(1000) < LEAF_CHANCE[men_group(pos.occ().count_ones())];
+            && rng.below(1000) < LEAF_CHANCE[men_group(men)];
         if draws {
             worker.lot.resume();
         }
@@ -780,7 +839,7 @@ fn play_game(
         // evaluation should match: no check, and no capture or promotion
         // about to change material. Positions with such a move pending are
         // kept too, marked, for studying where the evaluation is unreliable.
-        if !pos.in_check() {
+        if recorded && !pos.in_check() {
             let mut record = pack(&pos, white_score, ply);
             if best.is_noisy() || !full {
                 record[27] |= NOISY_FLAG;
@@ -789,14 +848,14 @@ fn play_game(
             moves.extend_from_slice(&best.0.to_le_bytes());
         }
         history.push(pos.hash);
-        let chance = cfg.siblings[men_group(pos.occ().count_ones())];
+        let chance = if recorded { cfg.siblings[men_group(men)] } else { 0 };
         if chance > 0 && rng.below(1000) < chance {
             if let Some((record, reply)) = sibling(worker, rng, cfg, &pos, best, score, &mut history, spent) {
                 beside.extend_from_slice(&record);
                 beside_moves.extend_from_slice(&reply.0.to_le_bytes());
             }
         }
-        if cfg.explore > 0 && !from_leaf && rng.below(1000) < cfg.explore {
+        if cfg.explore > 0 && recorded && !from_leaf && rng.below(1000) < cfg.explore {
             let legal = pos.legal_moves();
             pos.make(legal.get(rng.below(legal.len)));
             explored = true;
@@ -890,6 +949,10 @@ pub fn run(args: &[String]) {
              \x20                   and no game went to, marked in its first record (default 0: none)\n\
              \x20      [thin N M]   search one position of a game in N with nodes and train on it;\n\
              \x20                   play the other moves with M nodes (default: search them all)\n\
+             \x20      [lines N]    games per thousand that start from an opening line our own search\n\
+             \x20                   chose, not from random plies; <file>.starts gets their keys (default 0)\n\
+             \x20      [exam]       only from those lines that no other run of `lines` plays, one in 20\n\
+             \x20      [until MEN N] no records with fewer than MEN men; play the game out with N nodes\n\
              \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
@@ -909,6 +972,21 @@ pub fn run(args: &[String]) {
         if args[i] == "moves" {
             with_moves = true;
             i += 1;
+            continue;
+        }
+        if args[i] == "exam" {
+            cfg.exam = true;
+            i += 1;
+            continue;
+        }
+        if args[i] == "until" {
+            let values: Vec<u64> = args[i + 1..].iter().take(2).map_while(|a| a.parse().ok()).collect();
+            let &[men, nodes] = values.as_slice() else {
+                eprintln!("usage: until MEN N (records down to MEN men, then N nodes a move to the end)");
+                return;
+            };
+            (cfg.until_men, cfg.rest_nodes) = (men.min(32) as u32, nodes.max(1));
+            i += 3;
             continue;
         }
         if args[i] == "adaptive" {
@@ -958,6 +1036,7 @@ pub fn run(args: &[String]) {
             ("sibtemp", Ok(v)) => cfg.sibling_temp = v as i32,
             ("siblook", Ok(v)) => cfg.sibling_look = v,
             ("leafstart", Ok(v)) => cfg.leaf_start = v as usize,
+            ("lines", Ok(v)) => cfg.lines = (v as usize).min(1000),
             ("opening", Ok(v)) => cfg.max_opening_score = v as i32,
             ("frc", Ok(v)) => cfg.frc = (v as usize).min(1000),
             ("frcplies", Ok(v)) => cfg.frc_plies = v as usize,
@@ -985,13 +1064,23 @@ pub fn run(args: &[String]) {
     });
     cut_half_record(path, &file);
     let moves_file = with_moves.then(|| open_moves(path, &file));
-    let file = Mutex::new((file, crate::journal::open("selfplay"), moves_file));
+    let starts_file = (cfg.lines > 0).then(|| {
+        let path = format!("{path}.starts");
+        OpenOptions::new().create(true).append(true).open(&path).unwrap_or_else(|e| {
+            eprintln!("cannot open {path}: {e}");
+            std::process::exit(1);
+        })
+    });
+    let file = Mutex::new((file, crate::journal::open("selfplay"), moves_file, starts_file));
+    let known = Arc::new(Known::default());
     let stop_file = format!("{path}.stop");
     let totals = Totals {
         positions: AtomicU64::new(0),
         siblings: AtomicU64::new(0),
         games: AtomicU64::new(0),
         leaf_games: AtomicU64::new(0),
+        line_games: AtomicU64::new(0),
+        line_nodes: AtomicU64::new(0),
         results: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
         stop: AtomicBool::new(false),
         spent: Mutex::new(Spent::new()),
@@ -1033,6 +1122,13 @@ pub fn run(args: &[String]) {
             cfg.thin, cfg.thin_nodes
         );
     }
+    if cfg.lines > 0 {
+        let which = if cfg.exam { "that are set aside for exams" } else { "" };
+        println!("datagen: {}/1000 of the games start from lines of our own search {which}", cfg.lines);
+    }
+    if cfg.until_men > 0 {
+        println!("datagen: records down to {} men, then {} nodes a move", cfg.until_men, cfg.rest_nodes);
+    }
     if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {
         println!(
             "datagen: adaptive, a search ends after {} nodes (side positions {}) once its best move held for {} iterations within {} cp",
@@ -1043,7 +1139,7 @@ pub fn run(args: &[String]) {
 
     std::thread::scope(|scope| {
         for t in 0..threads {
-            let (file, totals) = (&file, &totals);
+            let (file, totals, known) = (&file, &totals, &known);
             std::thread::Builder::new()
                 .stack_size(32 << 20)
                 .spawn_scoped(scope, move || {
@@ -1055,16 +1151,23 @@ pub fn run(args: &[String]) {
                     if cfg.leaf_start > 0 {
                         worker.lot.start(rng.next());
                     }
+                    let mut lines = (cfg.lines > 0).then(|| Lines::new(known.clone(), FOR_GAMES));
+                    let mut start = None;
                     // Games since the last one that began at a leaf.
                     let mut since = 0;
                     while !totals.stop.load(Relaxed) {
                         let due = cfg.leaf_start > 0 && since + 1 >= cfg.leaf_start;
-                        let result = play_game(&mut worker, &mut rng, &cfg, due, &mut records, &mut moves, &mut spent);
+                        let result = play_game(
+                            &mut worker, &mut rng, &cfg, due, &mut lines, &mut start, &mut records, &mut moves, &mut spent,
+                        );
                         {
                             // Searches of unusable openings cost time too.
                             let mut all = totals.spent.lock().unwrap();
                             all.game.take(&mut spent.game);
                             all.side.take(&mut spent.side);
+                        }
+                        if let Some(lines) = &mut lines {
+                            totals.line_nodes.fetch_add(std::mem::take(&mut lines.spent), Relaxed);
                         }
                         let Some(result) = result else {
                             continue;
@@ -1082,6 +1185,9 @@ pub fn run(args: &[String]) {
                             if let Some(side) = output.2.as_mut() {
                                 side.write_all(&moves).expect("write failed");
                             }
+                            if let (Some(file), Some(key)) = (output.3.as_mut(), start) {
+                                file.write_all(&key.to_le_bytes()).expect("write failed");
+                            }
                             output.0.write_all(&records).expect("write failed");
                             crate::journal::record(&mut output.1, result, count);
                         }
@@ -1089,6 +1195,7 @@ pub fn run(args: &[String]) {
                         totals.siblings.fetch_add(beside as u64, Relaxed);
                         totals.games.fetch_add(1, Relaxed);
                         totals.leaf_games.fetch_add(from_leaf as u64, Relaxed);
+                        totals.line_games.fetch_add(start.is_some() as u64, Relaxed);
                         totals.results[result as usize].fetch_add(1, Relaxed);
                     }
                 })
@@ -1137,6 +1244,14 @@ fn report(totals: &Totals, start: std::time::Instant) {
     if leaves > 0 {
         println!("games from a leaf: {leaves}, one in {:.1}", games as f64 / leaves as f64);
     }
+    let (lines, nodes) = (totals.line_games.load(Relaxed), totals.line_nodes.load(Relaxed));
+    if lines > 0 {
+        println!(
+            "games from lines of our own: {lines}, {} nodes for each, {:.1}% of all nodes",
+            nodes / lines,
+            nodes as f64 * 100.0 / (all + nodes) as f64
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1152,7 +1267,7 @@ mod tests {
             let (mut out, mut spent) = (Vec::new(), Spent::new());
             while out.len() < n {
                 let (mut records, mut moves) = (Vec::new(), Vec::new());
-                if play_game(&mut worker, &mut rng, &cfg, false, &mut records, &mut moves, &mut spent).is_some() {
+                if play_game(&mut worker, &mut rng, &cfg, false, &mut None, &mut None, &mut records, &mut moves, &mut spent).is_some() {
                     out.push((records, moves));
                 }
             }
@@ -1225,7 +1340,7 @@ mod tests {
             for n in 0..90 {
                 let (mut records, mut moves, mut spent) = (Vec::new(), Vec::new(), Spent::new());
                 let due = n % 3 == 2;
-                if play_game(&mut worker, &mut rng, &cfg, due, &mut records, &mut moves, &mut spent).is_none() {
+                if play_game(&mut worker, &mut rng, &cfg, due, &mut None, &mut None, &mut records, &mut moves, &mut spent).is_none() {
                     continue;
                 }
                 kept += 1;
@@ -1249,6 +1364,36 @@ mod tests {
         let (leaves, same) = std::thread::Builder::new().stack_size(32 << 20).spawn(play).unwrap().join().unwrap();
         assert!(leaves.len() >= 20 && same == leaves.len(), "{same} of {leaves:?}");
         assert!(leaves.iter().any(|&m| m > 24) && leaves.iter().any(|&m| m < 18), "{leaves:?}");
+    }
+
+    /// Games from lines of our own begin with the position whose key is given,
+    /// and with `until` no row has fewer men while the game still has its result.
+    #[test]
+    fn games_begin_with_lines_of_our_own() {
+        crate::tests::init();
+        let play = || {
+            let cfg = Config { nodes: 300, lines: 1000, until_men: 20, rest_nodes: 100, siblings: [200; 3], sibling_nodes: 100, win_score: 600, ..Config::default() };
+            let (mut worker, mut rng) = (Worker::new(0, Shared::new(8, 1)), Rng(9));
+            let mut lines = Some(Lines::new(Arc::default(), FOR_GAMES));
+            let (mut kept, mut decided, mut known) = (0, 0, 0);
+            while kept < 20 {
+                let (mut records, mut moves, mut start) = (Vec::new(), Vec::new(), None);
+                let result = play_game(&mut worker, &mut rng, &cfg, false, &mut lines, &mut start, &mut records, &mut moves, &mut Spent::new());
+                let Some(result) = result else { continue };
+                kept += 1;
+                decided += (result != 1) as usize;
+                assert_eq!(records.len() / RECORD_SIZE, moves.len() / 2);
+                let first = crate::relabel::record_position(&records[..RECORD_SIZE], 0);
+                known += (start == Some(first.hash)) as usize;
+                for r in records.chunks_exact(RECORD_SIZE).filter(|r| !is_beside(r)) {
+                    assert!(crate::relabel::record_position(r, 0).occ().count_ones() >= 20 && r[26] == result);
+                }
+            }
+            (decided, known)
+        };
+        let (decided, known) = std::thread::Builder::new().stack_size(32 << 20).spawn(play).unwrap().join().unwrap();
+        // A record does not tell of a pawn that can be taken en passant: then the key is another.
+        assert!(decided > 3 && known > 16, "{decided} {known}");
     }
 
     /// A file that ends inside a record is cut back to whole ones before more

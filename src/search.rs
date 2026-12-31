@@ -2010,12 +2010,13 @@ impl Worker {
         }
 
         // ----- The law, as far as it is the same for all moves -----
-        let slope = law_fixed() + law_depth() * ln(whole(depth).max(1) as usize) / 1024;
+        let (loud, place) = if cut_node { (loud_cut(), place_cut()) } else { (loud_all(), place_all()) };
         let known = pos.has_non_pawn_material(pos.stm) && !root;
-        let mut node = node_base() + node_cut() * cut_node as i32 + node_worse() * (!improving && !in_check) as i32
+        let mut node = node_base() + node_deep() * ln(whole(depth).max(1) as usize) / 1024 + node_cut() * cut_node as i32 + node_worse() * (!improving && !in_check) as i32
             - node_doubt() * doubt / 32
             - node_check() * in_check as i32
-            + node_tt_noisy() * tt_move.is_noisy() as i32;
+            + node_tt_noisy() * tt_move.is_noisy() as i32
+            - node_blind() * tt_move.is_none() as i32;
         if marked {
             node -= node_mark();
         }
@@ -2057,7 +2058,12 @@ impl Worker {
             if threat.men != 0 && quiet && !picker.heard {
                 said += threat.odds(type_of(pos.piece_on(mv.from())), mv.from(), mv.to());
             }
-            let mut against = ln(seen) * odds_place() / 128 - said;
+            // What a look is worth is not only how likely the move is good but how much it
+            // then wins: a check wins ten times as much as a plain quiet move, and the moves
+            // that the tables like win little.
+            let pt = type_of(pos.piece_on(mv.from()));
+            let checks = quiet && at.danger.gives_check(pt, mv.to());
+            let mut against = (ln(seen) * place - said * if quiet { loud } else { 128 }) / 128 - worth_check() * checks as i32;
             if picker.stage == ST_BAD_NOISY {
                 against += odds_loss_noisy();
             } else if !quiet && previous.mv.is_noisy() && previous.mv.to() == mv.to() {
@@ -2075,14 +2081,13 @@ impl Worker {
                 if quiet {
                     if against + behind > price {
                         // Those still to come have less for them.
-                        picker.skip_quiets = true;
+                        picker.skip_quiets = !checks;
                         continue;
                     }
                     let mut flaw = 0;
                     if !pos.see_ge(mv, 0) {
                         flaw += odds_loss() + odds_loss_much() * !pos.see_ge(mv, -200) as i32;
                     }
-                    let pt = type_of(pos.piece_on(mv.from()));
                     if !in_check && hanging.get_or_insert_with(|| Hanging::new(pos, &at.danger)).leaves(pos, &at.danger, pt, mv) {
                         flaw += odds_hanging();
                     }
@@ -2118,8 +2123,8 @@ impl Worker {
 
             // ----- How deep is the first look? -----
             if depth >= 3 * PLY / 2 && seen > 1 + root as usize {
-                if quiet {
-                    against -= said * (law_tables() - 128) / 128;
+                if next.in_check() && !checks {
+                    against -= worth_check();
                 }
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the node there
@@ -2136,7 +2141,7 @@ impl Worker {
                         }
                     }
                 }
-                let mut spared = against * slope / 1024 + node + if quiet { 0 } else { node_noisy() };
+                let mut spared = against * law_slope() / 1024 + node + if quiet { 0 } else { node_noisy() };
                 if pv_node {
                     spared -= node_pv();
                 }

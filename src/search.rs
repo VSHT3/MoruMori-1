@@ -614,6 +614,9 @@ impl LeafLot {
 struct Held {
     hard_ms: u64,
     node_limit: u64,
+    /// The hard limit comes from a clock, on which the time of pondering would have
+    /// counted. (A fixed time for the move is granted anew after the hit.)
+    clocked: bool,
     /// The last iteration would have ended a search on the clock.
     ready: bool,
 }
@@ -1733,14 +1736,15 @@ impl Worker {
     }
 
     /// Pondering, the limits wait in `held`: nothing ends the search yet.
-    fn hold_clock(&mut self) {
-        self.held = Some(Held { hard_ms: self.hard_ms, node_limit: self.node_limit, ready: false });
+    fn hold_clock(&mut self, clocked: bool) {
+        self.held = Some(Held { hard_ms: self.hard_ms, node_limit: self.node_limit, clocked, ready: false });
         (self.hard_ms, self.node_limit) = (u64::MAX, u64::MAX);
     }
 
     /// The expected move has come: the hard limit runs from that moment. If
-    /// the search has already had what it would have taken on the clock, the
-    /// answer is given at once.
+    /// the search has already had what it would have taken on the clock, at the end
+    /// of an iteration or by the hard limit in the middle of one, the answer is
+    /// given at once.
     #[cold]
     fn start_clock_on_hit(&mut self) {
         let Some(hit) = *self.sh.hit.lock().unwrap() else { return };
@@ -1748,7 +1752,7 @@ impl Worker {
         let pondered = hit.saturating_duration_since(self.start).as_millis() as u64;
         self.hard_ms = held.hard_ms.saturating_add(pondered);
         self.node_limit = held.node_limit;
-        if held.ready {
+        if held.ready || held.clocked && pondered >= held.hard_ms {
             self.sh.stop.store(true, Relaxed);
         }
     }
@@ -3238,7 +3242,7 @@ impl Worker {
                     && self.barred.is_empty()
                     && self.root_best == first
                     && v.abs() < MATE_IN_MAX
-                    && self.target_ms != f64::MAX
+                    && self.held.is_none()
                     && self.spent_ms() as f64 >= self.target_ms
                 {
                     self.over = true;
@@ -3345,7 +3349,7 @@ impl Worker {
             }
         }
         if main && limits.ponder {
-            self.hold_clock();
+            self.hold_clock(managed);
         }
         let wanted = limits.multi_pv.clamp(1, legal.len - self.barred.len());
         self.target_ms = f64::MAX;
@@ -3446,7 +3450,7 @@ impl Worker {
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(3.0).sqrt();
                     let target = soft_ms as f64 * scale;
-                    self.target_ms = if self.held.is_none() { target } else { f64::MAX };
+                    self.target_ms = target;
                     // (A score that has risen would win more time here.)
                     if self.time_is_up(target) || self.over {
                         break;
@@ -4592,6 +4596,27 @@ mod slow_tests {
                 assert!(w.keys == line && w.null_floor == 0, "after depth 9 at {}", pos.fen());
             }
         });
+    }
+
+    /// An iteration that in pondering ran past the hard limit of the clock ends with
+    /// the hit. Before that limit, or with a fixed time, the time runs from the hit.
+    #[cfg(not(single))]
+    #[test]
+    fn pondering_past_the_hard_limit_is_answered_at_once() {
+        crate::tests::init();
+        for (pondered, clocked, ends) in [(20_000, true, true), (5_000, true, false), (20_000, false, false)] {
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            let now = Instant::now();
+            w.start = now.checked_sub(std::time::Duration::from_millis(pondered)).unwrap();
+            w.hard_ms = 12_700;
+            w.hold_clock(clocked);
+            w.check_stop();
+            assert!(!w.stopped);
+            *w.sh.hit.lock().unwrap() = Some(now);
+            w.check_stop();
+            assert_eq!(w.stopped, ends, "{pondered} ms, by the clock: {clocked}");
+            assert_eq!(w.hard_ms, 12_700 + pondered);
+        }
     }
 
     /// Whatever the clocks say, no move may take longer than its own clock

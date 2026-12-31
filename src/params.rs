@@ -88,27 +88,28 @@ params! {
     odds_pawn = 128, 0, 512, 12.0;
     odds_one = 128, 0, 512, 12.0;
     odds_two = 128, 0, 512, 12.0;
-    odds_four = 128, 0, 512, 12.0;
+    odds_four = 96, 0, 512, 12.0;
     odds_capt = 128, 0, 512, 12.0;
     // Facts about it: a check; an attack on something dearer; a piece worth a
     // rook taken out of reach of something cheaper, or put into it.
-    odds_check = 850, 0, 3000, 70.0;
-    odds_attack = 400, 0, 2000, 60.0;
-    odds_stake = 1300, 0, 4000, 110.0;
+    odds_check = 1180, 0, 3000, 70.0;
+    odds_attack = 820, 0, 2000, 60.0;
+    odds_stake = 900, 0, 4000, 110.0;
     // What a capture takes, for a rook.
-    odds_victim = 1300, 0, 5000, 120.0;
+    odds_victim = 800, 0, 5000, 120.0;
     // A loss in the exchange speaks against a move.
-    odds_loss = 2300, 0, 6000, 170.0;
+    odds_loss = 800, 0, 4000, 120.0;
+    odds_loss_much = 1800, 0, 5000, 170.0;
     odds_loss_noisy = 1500, 0, 6000, 170.0;
     // For each unit of odds a capture may lose so much and still go before the quiets.
     order_loss = 60, 0, 300, 9.0;
     // The logarithm of its place in the list, in 1/128.
-    odds_place = 128, 32, 300, 8.0;
+    odds_place = 64, 32, 300, 8.0;
     // The evaluation after it against alpha, for each pawn.
-    odds_after = 900, 0, 3000, 70.0;
+    odds_after = 1150, 0, 3000, 70.0;
     // What the table knows of the position after it.
-    odds_kid_good = 1600, 0, 4000, 130.0;
-    odds_kid_bad = 900, 0, 4000, 100.0;
+    odds_kid_good = 2000, 0, 4000, 130.0;
+    odds_kid_bad = 880, 0, 4000, 100.0;
 
     // ----- What a result teaches -----
     // The part of a surprise that one ply of depth teaches each table (1/4096),
@@ -126,9 +127,9 @@ params! {
     // How loud the tables are here, 128 for as in the odds.
     law_tables = 128, 0, 512, 12.0;
     // What the node adds to each of its late moves.
-    node_base = 700, -2000, 4000, 100.0;
+    node_base = 1450, -2000, 4000, 100.0;
     node_cut = 2300, 0, 5000, 130.0;
-    node_worse = 1000, -1000, 3000, 100.0;
+    node_worse = 700, -1000, 3000, 100.0;
     node_mark = 1200, -1000, 5000, 130.0;
     node_pv = 1300, -1000, 6000, 150.0;
     node_doubt = 400, -500, 2000, 80.0;
@@ -145,10 +146,12 @@ params! {
     // ----- The price: which moves are not looked at -----
     // The odds against a move that are too many at the last ply, and for each
     // ply more.
-    out_base = 1100, -1000, 5000, 100.0;
+    out_base = 100, -1000, 5000, 100.0;
     out_ply = 430, 50, 1500, 25.0;
     // How much the evaluation below alpha speaks against it, for each pawn.
-    out_behind = 1000, 0, 4000, 80.0;
+    out_behind = 1100, 0, 4000, 80.0;
+    // ... and above it for the move.
+    out_ahead = 500, 0, 3000, 80.0;
     out_worse = 500, -500, 3000, 70.0;
     out_doubt = 300, -500, 2000, 60.0;
     // Captures: this much more is allowed.

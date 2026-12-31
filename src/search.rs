@@ -1991,8 +1991,9 @@ impl Worker {
                 let behind = if in_check || alpha >= MATE_IN_MAX {
                     0
                 } else {
-                    (alpha - static_eval - if quiet { 0 } else { SEE_VALUE[victim(pos, mv)] }).clamp(-400, 1600) * out_behind() / 100
+                    (alpha - static_eval - if quiet { 0 } else { SEE_VALUE[victim(pos, mv)] }).clamp(-400, 1600)
                 };
+                let behind = behind * if behind > 0 { out_behind() } else { out_ahead() } / 100;
                 if quiet {
                     if against + behind > price {
                         // Those still to come have less for them.
@@ -2000,7 +2001,7 @@ impl Worker {
                         continue;
                     }
                     if !pos.see_ge(mv, 0) {
-                        against += odds_loss();
+                        against += odds_loss() + odds_loss_much() * !pos.see_ge(mv, -200) as i32;
                         if against + behind > price {
                             continue;
                         }

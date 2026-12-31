@@ -51,6 +51,10 @@ on:
       bench:
         required: true
         default: "968910"
+      tc:
+        description: A real clock in place of the nodes, as 60+0.6, or -
+        required: true
+        default: "-"
       variants:
         description: Our options side by side, as plain,KeepPieces=30,AvoidDraws=10+KeepPieces=30
         required: true
@@ -79,9 +83,10 @@ jobs:
         run: |
           [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 40 ]] || { echo "shards must be 1..40"; exit 1; }
           echo "shards=$(seq -s, 0 $((SHARDS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
-          echo "engines=$(tr , '\n' <<<"$OPPONENTS" | sed 's/:.*//' | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "engines=$(tr , '\n' <<<"$OPPONENTS" | sed 's/:.*//' | { grep -v ^self || true; } | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
   engines:
     needs: plan
+    if: needs.plan.outputs.engines != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -164,6 +169,7 @@ jobs:
           retention-days: 30
   shard:
     needs: [plan, engines, book]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     strategy:
@@ -192,10 +198,14 @@ jobs:
           if [[ -e opp/engine ]]; then
             mv opp one; mkdir opp; mv one "opp/engine-$(jq -r .name one/engine.json)"
           fi
-          chmod +x opp/*/engine ours/engine fastchess
-          python3 scripts/book_question.py play --engine ours/engine --engines opp --fastchess ./fastchess \
+          chmod +x ours/engine fastchess
+          [[ ! -d opp ]] || chmod +x opp/*/engine
+          TC=${{ inputs.tc }}; CONC=$(nproc)
+          # On the clock one processor stays free, as in our other matches.
+          if [[ $TC == - ]]; then TC=; else CONC=$((CONC - 1)); fi
+          python3 scripts/book_question.py play --tc "$TC" --engine ours/engine --engines opp --fastchess ./fastchess \
             --book ours/book.json --parts "${{ inputs.parts }}" --variants "${{ inputs.variants }}" --opponents "${{ inputs.opponents }}" --nodes "${{ inputs.nodes }}" \
-            --shard "${{ matrix.shard }}" --shards "${{ inputs.shards }}" --concurrency "$(nproc)" --out out
+            --shard "${{ matrix.shard }}" --shards "${{ inputs.shards }}" --concurrency "$CONC" --out out
           tail -n 3 out/*.log
       - uses: actions/upload-artifact@v7
         if: always()
@@ -204,6 +214,7 @@ jobs:
           path: out/
   read:
     needs: shard
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

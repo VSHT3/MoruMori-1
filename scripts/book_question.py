@@ -72,11 +72,11 @@ def filter_books(a):
 
     rng = random.Random(a.seed)
     spare = 0 if a.own else a.calibrate
-    want = {"own": a.count + a.calibrate} if a.own else {}
+    want = {"own": a.count + a.calibrate + a.skip_own} if a.own else {}
     sources = {"own": a.own} if a.own else {}
     for path in a.human:
         name = os.path.basename(path).removesuffix(".epd")
-        sources[name], want[name] = path, -((a.count + spare) // -len(a.human))
+        sources[name], want[name] = path, -((a.count + spare) // -len(a.human)) + a.skip_human
     out, facts = {}, {}
     with concurrent.futures.ThreadPoolExecutor(a.threads) as pool:
         for name, path in sources.items():
@@ -94,11 +94,11 @@ def filter_books(a):
                         longs.append(abs(long))
                         if abs(long) < a.most:
                             kept.append({"fen": fen, "short": short, "long": long, "from": name})
-            out[name] = kept[:want[name]]
+            out[name] = kept[a.skip_own if name == "own" else a.skip_human: want[name]]
             facts[name] = {"asked": len(shorts), "in the band": len(longs), "kept": len(kept),
-                           "mean lead kept, 30k": sum(abs(k["short"]) for k in out[name]) / want[name],
-                           "mean lead kept, 200k": sum(abs(k["long"]) for k in out[name]) / want[name],
-                           "mean men": sum(sum(c.isalpha() for c in k["fen"].split()[0]) for k in out[name]) / want[name]}
+                           "mean lead kept, 30k": sum(abs(k["short"]) for k in out[name]) / len(out[name]),
+                           "mean lead kept, 200k": sum(abs(k["long"]) for k in out[name]) / len(out[name]),
+                           "mean men": sum(sum(c.isalpha() for c in k["fen"].split()[0]) for k in out[name]) / len(out[name])}
             print(name, json.dumps(facts[name]), flush=True)
     own = out.pop("own", [])
     human = [k for group in zip(*out.values()) for k in group]
@@ -121,15 +121,23 @@ def play(a):
             open(epd, "w").writelines(k["fen"] + "\n" for k in mine)
             part += f" {variant}" if "," in a.variants else ""
             opp = os.path.abspath(os.path.join(a.engines, f"engine-{name}"))
-            cmd = [a.fastchess, "-engine", f"cmd={os.path.abspath(a.engine)}", "name=ours", f"nodes={a.nodes}", *options,
-                   "-engine", f"cmd={opp}/engine", f"dir={opp}", f"name={name}", f"nodes={nodes}",
-                   "-each", "option.Hash=32", "option.Threads=1",
+            other = f"{opp}/engine"
+            if name.startswith("self"):  # our own engine with other nodes
+                other, opp = os.path.abspath(a.engine), os.getcwd()
+            cmd = [a.fastchess, "-engine", f"cmd={os.path.abspath(a.engine)}", "name=ours", *([] if a.tc else [f"nodes={a.nodes}"]), *options,
+                   "-engine", f"cmd={other}", f"dir={opp}", f"name={name}", *([] if a.tc else [f"nodes={nodes}"]),
+                   "-each", *([f"tc={a.tc}", "option.Hash=64"] if a.tc else ["option.Hash=32"]), "option.Threads=1",
                    "-openings", f"file={epd}", "format=epd", "order=sequential",
                    "-games", "2", "-rounds", str(len(mine)), "-repeat", "-concurrency", str(a.concurrency), "-recover",
                    "-resign", "movecount=3", "score=600", "-draw", "movenumber=34", "movecount=8", "score=20",
                    "-pgnout", f"file={os.path.join(a.out, f'{part}~{name}.pgn')}", "nodes=true", "-ratinginterval", "0"]
             with open(os.path.join(a.out, f"{part}~{name}.log"), "w") as log:
-                subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
+                # Without a clock nothing else ends a game in which an engine
+                # hangs (Obsidian did, in 2 of 4,000).
+                try:
+                    subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=None if a.tc else 1200)
+                except subprocess.TimeoutExpired:
+                    print(f"{part} {name}: a game hangs, given up")
 
 
 def games(path):
@@ -220,6 +228,8 @@ def main():
     f.add_argument("--count", type=int, required=True)
     f.add_argument("--calibrate", type=int, required=True)
     f.add_argument("--seed", type=int, default=31)
+    f.add_argument("--skip-own", type=int, default=0, help="lines that an earlier run has played, by the same seed")
+    f.add_argument("--skip-human", type=int, default=0, help="the same of each public book")
     f.add_argument("--low", type=int, default=40)
     f.add_argument("--high", type=int, default=75)
     f.add_argument("--most", type=int, default=95)
@@ -229,6 +239,7 @@ def main():
     g = sub.add_parser("play")
     for name in ("engine", "engines", "fastchess", "book", "parts", "opponents", "out"):
         g.add_argument(f"--{name}", required=True)
+    g.add_argument("--tc", default="", help="a real clock in place of the nodes, as 60+0.6")
     g.add_argument("--variants", default="plain", help="our options, as plain,KeepPieces=30,AvoidDraws=10+KeepPieces=30")
     for name in ("nodes", "shard", "shards", "concurrency"):
         g.add_argument(f"--{name}", type=int, required=True)

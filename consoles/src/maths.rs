@@ -118,13 +118,14 @@ mod tests {
     /// `init_tables`, `chances` and the time a move is given.
     #[test]
     fn same_in_the_search() {
-        for (base, div) in [(eff_noisy_base(), eff_noisy_div()), (eff_quiet_base(), eff_quiet_div())] {
-            let spare = |ln: fn(f64) -> f64, d: i32, m: i32| {
-                ((base as f64 / 100.0 + ln(d as f64) * ln(m as f64) * 100.0 / div as f64) * 1024.0) as i32
-            };
-            for (d, m) in (1..64).flat_map(|d| (1..64).map(move |m| (d, m))) {
-                assert_eq!(spare(log, d, m), spare(f64::ln, d, m), "depth {d}, move {m}");
-            }
+        for n in 1..256 {
+            let rounded = |ln: fn(f64) -> f64| (ln(n as f64) * 1024.0).round() as i16;
+            assert_eq!(rounded(log), rounded(f64::ln), "{n}");
+        }
+        for i in 0..1024 {
+            let odds = (i as f64 + 0.5) / 64.0 - 8.0;
+            let chance = |exp: fn(f64) -> f64| (1024.0 / (1.0 + exp(-odds))).round() as i16;
+            assert_eq!(chance(exp), chance(f64::exp), "{odds}");
         }
         for score in -32_000..=32_000 {
             for men in 2..=32 {

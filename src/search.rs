@@ -367,6 +367,17 @@ struct Stack {
     extended: i32,
     /// The node is or was on a principal variation.
     marked: bool,
+    /// What the search of the move at this ply is for its node.
+    look: Look,
+}
+
+/// A look at a move: the only one it gets, one that is repeated deeper if the move
+/// proves good, or that repetition.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Only,
+    First,
+    Second,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -377,6 +388,7 @@ const EMPTY_STACK: Stack = Stack {
     cont: CONT_NONE,
     extended: 0,
     marked: false,
+    look: Look::Only,
 };
 
 pub struct SearchResult {
@@ -1865,7 +1877,9 @@ impl Worker {
             let plies = depth * 16 / PLY;
             let margin = lead_ply() * plies / 16 + lead_square() * plies * plies / 4096 - lead_better() * improving as i32
                 + lead_doubt() * doubt / 64;
-            if eval - beta >= margin.max(plies / 4) {
+            // (A lead that only the correction makes does not count: the network itself
+            // must reach beta, or the table say so.)
+            if eval - beta >= margin.max(plies / 4) && (eval > static_eval || raw_eval >= beta) {
                 return beta + (eval - beta) * lead_keep() / 100;
             }
         }
@@ -1952,6 +1966,11 @@ impl Worker {
             + node_tt_noisy() * tt_move.is_noisy() as i32;
         if marked {
             node -= node_mark();
+        }
+        match previous.look {
+            Look::Only => (),
+            Look::First => node += node_first(),
+            Look::Second => node -= node_second(),
         }
         let price = out_base() + out_ply() * depth / PLY - out_worse() * !improving as i32 + out_doubt() * doubt / 32;
 
@@ -2052,7 +2071,9 @@ impl Worker {
                     spared -= node_pv();
                 }
                 let look = (new_depth - spared).clamp(PLY.min(new_depth), new_depth + law_more());
+                self.stack[s].look = if look < new_depth { Look::First } else { Look::Only };
                 score = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, true);
+                self.stack[s].look = Look::Only;
                 if score > alpha && !self.stopped {
                     // It surprised us; the second look is a real one.
                     if !root {
@@ -2060,7 +2081,9 @@ impl Worker {
                             - PLY * (score < best_score + again_less()) as i32;
                     }
                     if look < new_depth {
+                        self.stack[s].look = Look::Second;
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                        self.stack[s].look = Look::Only;
                     }
                 }
             } else if !pv_node || seen > 1 {
@@ -2823,7 +2846,7 @@ mod tests {
         };
         let mut w = Worker::new(0, Shared::new(1, 1));
         let hist = &mut *w.hist;
-        for table in [&mut hist.main[..], &mut hist.pawn[..], &mut hist.cont[..], &mut hist.low[..]] {
+        for table in [&mut hist.main[..], &mut hist.pawn[..], &mut hist.cont[..]] {
             table.iter_mut().for_each(|e| *e = ((next() % (2 * HIST_MAX as u64 + 1)) as i32 - HIST_MAX) as i16);
         }
         let mut scored = 0;
@@ -2840,7 +2863,6 @@ mod tests {
                     danger: Danger::new(&pos),
                     rows: [row(next()), row(next()), row(next())],
                     pawns: (next() as usize % PAWN_HIST) * 768,
-                    low: [None, Some(next() as usize % LOW_PLIES * 4096)][next() as usize % 2],
                 };
                 let mut both = [const { Vec::new() }; 2];
                 for (plain, keys) in both.iter_mut().enumerate() {
@@ -2901,7 +2923,7 @@ mod count_tests {
             w.sh.tt.clear();
             w.sh.tt.store(pos.table_key(), mv, raw + 400, raw, 0, BOUND_LOWER, false, 1);
             w.nodes = 0;
-            w.search(&pos, raw - 1, raw, 1, 1, true);
+            w.search(&pos, raw - 1, raw, PLY, 1, true);
             w.nodes
         };
         assert_eq!(nodes(take), 1);
@@ -2927,7 +2949,7 @@ mod count_tests {
             w.sh.tt.clear();
             w.sh.tt.store(pos.table_key(), some, score, raw, 0, bound, false, 1);
             w.nodes = 0;
-            w.search(&pos, beta - 1, beta, 1, 1, true);
+            w.search(&pos, beta - 1, beta, PLY, 1, true);
             w.nodes
         };
         assert!(nodes(BOUND_UPPER, own - 2) > 1);
@@ -2957,7 +2979,7 @@ mod count_tests {
                 w.root_depth = depth;
                 let mut next = before;
                 w.play(&before, &mut next, mv, 0);
-                let score = w.search(&next, beta - 1, beta, depth, 1, true);
+                let score = w.search(&next, beta - 1, beta, depth * PLY, 1, true);
                 assert!(depth < 6 || score < beta, "{fen} depth {depth}: {score}");
                 let left = w.probe(&next, 1);
                 assert!(
@@ -2988,7 +3010,7 @@ mod count_tests {
                 w.root_depth = depth.max(1);
                 // The second time the hash table may answer.
                 for _ in 0..2 {
-                    let score = w.search(&pos, alpha, beta, depth, 3, false);
+                    let score = w.search(&pos, alpha, beta, depth * PLY, 3, false);
                     assert!(score >= 0, "depth {depth}, above {alpha}: {score}");
                 }
             }
@@ -3037,40 +3059,12 @@ mod count_tests {
                 let mut w = Worker::new(0, Shared::new(1, 1));
                 w.keys.extend_from_slice(keys);
                 w.root_depth = depth;
-                let score = w.search(&pos, -3000, 3000, depth, 3, false);
+                let score = w.search(&pos, -3000, 3000, depth * PLY, 3, false);
                 (score, w.sh.tt.probe(pos.table_key(), 3).unwrap())
             };
             let (worth, _) = look(&[]);
             let (_, left) = look(&keys);
             assert!(left.bound != BOUND_UPPER || left.score >= worth, "{fen}: at most {}, worth {worth}", left.score);
-        }
-    }
-
-    /// An entry tells praise from blame from no lesson at all, whatever its size and
-    /// sign, and gives back the sum of its lessons.
-    #[test]
-    fn an_entry_without_a_lesson_has_no_last_word() {
-        for v in -16384..16384i16 {
-            let word = match v as i32 & 3 {
-                PRAISED => LAST_WORD,
-                BLAMED => -LAST_WORD,
-                _ => 0,
-            };
-            assert_eq!((aloud(v), silent(aloud(v))), (v + word, v));
-        }
-        let mut e = 0;
-        hint(&mut e, 700);
-        assert_eq!(e, 700, "an evaluation is no verdict");
-        learn_aloud(&mut e, 700);
-        assert!(e > 1400 + LAST_WORD - 100 && e & 3 == PRAISED as i16, "{e}");
-        hint(&mut e, -400);
-        assert_eq!(e & 3, PRAISED as i16);
-        learn_aloud(&mut e, -400);
-        assert!(e < 700 - LAST_WORD + 100 && e & 3 == BLAMED as i16, "{e}");
-        while e != 0 {
-            let before = silent(e).abs();
-            wane(&mut e, 80);
-            assert!(silent(e).abs() < before);
         }
     }
 
@@ -3096,7 +3090,7 @@ mod count_tests {
                 let mut next = before;
                 w.play(&before, &mut next, mv, 0);
                 w.keys.push(before.hash);
-                let score = w.search(&next, -least - 1, -least, depth, 1, true);
+                let score = w.search(&next, -least - 1, -least, depth * PLY, 1, true);
                 assert!(score < -least, "{fen} depth {depth}: {score}");
                 assert!(w.stack.iter().all(|s| !s.must_move) && w.keys.len() == 1 && w.null_floor == 0);
             }
@@ -3121,8 +3115,7 @@ mod count_tests {
             w.keys = vec![before.hash];
             let mut next = before;
                 w.play(&before, &mut next, mv, 0);
-            w.stack[SS].number = 1;
-            assert!(w.search(&next, -148, -147, depth, 1, true) >= -147, "depth {depth}");
+            assert!(w.search(&next, -148, -147, depth * PLY, 1, true) >= -147, "depth {depth}");
             let left = w.probe(&next, 1).unwrap();
             assert!(depth < 11 || left.bound != BOUND_LOWER || left.score < 95, "depth {depth}: {}", left.score);
         }
@@ -3157,21 +3150,9 @@ mod count_tests {
             w.root_depth = 9;
             w.node_limit = limit;
             w.stack[SS].mv = Move::new(20, 29, QUIET);
-            w.search(&pos, 89, 90, 9, 1, true);
+            w.search(&pos, 89, 90, 9 * PLY, 1, true);
             assert!(w.stack.iter().all(|s| !s.must_move) && w.keys.is_empty() && w.null_floor == 0, "{limit} nodes");
         }
-    }
-
-    /// The cutoffs that reduce later root moves are those of this look at the
-    /// root: what earlier ones left behind does not count.
-    #[test]
-    fn root_counts_its_own_cutoffs() {
-        crate::tests::init();
-        let mut w = Worker::new(0, Shared::new(1, 1));
-        w.root_depth = 3;
-        w.stack[SS + 1].cutoffs = 1000;
-        w.search(&Position::startpos(), -INF, INF, 3, 0, false);
-        assert!(w.stack[SS + 1].cutoffs < 1000);
     }
 }
 
@@ -3183,121 +3164,6 @@ mod shared_tests {
     fn deep(test: impl FnOnce() + Send + 'static) {
         crate::tests::init();
         std::thread::Builder::new().stack_size(32 << 20).spawn(test).unwrap().join().unwrap();
-    }
-
-    /// A thread of a crew of two, and its table.
-    fn one_of_two(id: usize) -> Worker {
-        Worker::new(id, Shared::new(1, 2))
-    }
-
-    /// An answer kept in common speaks for its own position and move, for a bar
-    /// on the same side of its score, and for no deeper look: but another thread's
-    /// may lack one ply, where it only steers.
-    #[test]
-    fn an_answer_holds_where_it_was_asked() {
-        crate::tests::init();
-        let (pos, mv) = (Position::startpos(), Move::new(12, 28, DOUBLE_PUSH));
-        let ((at, mark), other) = (told_at(&pos, mv), told_at(&pos, Move::new(11, 27, DOUBLE_PUSH)));
-        assert!(at < TOLD && other.1 != mark);
-        for score in [-31_000, -300, -1, 0, 1, 250, 31_000] {
-            for look in [1, 7, 120] {
-                let alone = answer(mark, 1, score + 5, look, score);
-                let not = answer(mark, 1, score - 5, look, score);
-                for (known, bar, asked, holds) in [
-                    (alone, score + 1, look, true),
-                    (alone, score, look, false),
-                    (alone, score + 1, look + 1, false),
-                    (not, score, look, true),
-                    (not, score + 1, look, false),
-                    (not, score, look + 1, false),
-                    (not, score, (look - 1).max(1), true),
-                ] {
-                    // Its own thread, and others where a cut would rest on it.
-                    for (id, beta) in [(1, score + 9), (1, score), (0, score), (129, score + 9)] {
-                        let case = format!("{score} {bar} {look} {asked}, thread {id}, beta {beta}");
-                        assert_eq!(answers(known, mark, id, bar, beta, asked), holds.then_some(score), "{case}");
-                        assert_eq!(answers(known, other.1, id, bar, beta, asked), None);
-                    }
-                }
-                let lacking = |known: u64, asked: i32| answers(known, mark, 0, score, score + 1, asked);
-                assert_eq!([lacking(not, look + 1), lacking(not, look + 2), lacking(alone, look + 1)], [Some(score), None, None]);
-            }
-        }
-        // An empty place knows nothing, not even for the mark 0.
-        assert_eq!(answers(0, 0, 0, -5, 9, 1), None);
-    }
-
-    /// The first thread borrows one ply from a marked result: not two, not from
-    /// its own, not where a move has to be found, and no helper ever does.
-    #[test]
-    fn one_ply_is_lent_to_the_first_thread() {
-        deep(|| {
-            let pos = Position::from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3").unwrap();
-            let some = pos.parse_move("f1b5").unwrap();
-            for (id, told, asked, must_move, taken, owes) in [
-                (0, 9 | LENT, 9, false, true, false),
-                (0, 9 | LENT, 10, false, true, true),
-                (0, 9 | LENT, 11, false, false, false),
-                (0, 9 | LENT, 10, true, false, false),
-                (0, 6 | LENT, 7, false, false, false),
-                (0, 9, 9, false, true, false),
-                (0, 9, 10, false, false, false),
-                (1, 9 | LENT, 9, false, true, false),
-                (1, 9 | LENT, 10, false, false, false),
-            ] {
-                let mut w = one_of_two(id);
-                w.root_depth = 12;
-                w.node_limit = 5000;
-                w.stack[1 + SS].must_move = must_move;
-                w.sh.tt.store(pos.table_key(), some, 700, 20, told, BOUND_LOWER, false, 1);
-                let score = w.search(&pos, 599, 600, asked, 1, false);
-                let case = format!("thread {id}, told {told}, asked {asked}, {must_move}");
-                assert_eq!(w.nodes == 1 && score == 700, taken, "{case}");
-                assert_eq!(w.nodes == 1 && w.borrowed != 0, owes, "{case}");
-            }
-        });
-    }
-
-    /// What rests on a borrowed ply is told a ply less deep and marked, whether
-    /// all moves failed or one cut. Without a loan the whole depth is told.
-    #[test]
-    fn a_borrowed_ply_is_owed() {
-        deep(|| {
-            let pos = Position::from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3").unwrap();
-            for (child, bound) in [(700, BOUND_LOWER), (-700, BOUND_UPPER)] {
-                for (id, told, left) in [(0, 8 | LENT, 9 | LENT), (0, 9, 10), (1, 9 | LENT, 10 | LENT), (1, 9, 10 | LENT)] {
-                    let mut w = one_of_two(id);
-                    w.root_depth = 12;
-                    for &mv in pos.legal_moves().as_slice() {
-                        let mut next = pos;
-                        next.make(mv);
-                        w.sh.tt.store(next.table_key(), Move::NONE, child, 0, told, bound, false, 2);
-                    }
-                    let beta = if bound == BOUND_LOWER { 600 } else { 300 };
-                    let score = w.search(&pos, beta - 1, beta, 10, 1, false);
-                    assert_eq!(score >= beta, bound == BOUND_UPPER);
-                    let e = w.sh.tt.probe(pos.table_key(), 1).unwrap();
-                    assert_eq!(e.depth | if e.lent { LENT } else { 0 }, left, "thread {id}, children {child} at {told}");
-                }
-            }
-        });
-    }
-
-    /// A pass lends nothing: what a helper tells of one is no deeper for the
-    /// first thread than for itself, or passing would vouch for passing.
-    #[test]
-    fn a_pass_lends_nothing() {
-        deep(|| {
-            let pos = Position::from_fen("r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 6 5").unwrap();
-            let mut w = one_of_two(1);
-            w.root_depth = 14;
-            w.stack[SS].mv = pos.parse_move("d2d3").unwrap();
-            let raw = w.evaluate(&pos, 1);
-            let beta = raw - 60;
-            assert!(w.search(&pos, beta - 1, beta, 14, 1, true) >= beta);
-            let e = w.sh.tt.probe(pos.table_key(), 1).unwrap();
-            assert!(e.mv.is_none() && e.bound == BOUND_LOWER && e.score >= beta && !e.lent, "no pass has cut here");
-        });
     }
 
     /// In a squeeze no crew may believe that passing saves the side to move:
@@ -3373,14 +3239,14 @@ mod shared_tests {
         });
     }
 
-    /// One thread has nobody to ask, to tell or to borrow from.
+    /// One thread has corrections of its own.
     #[test]
     fn a_lone_thread_notices_nothing() {
         deep(|| {
             let mut w = Worker::new(0, Shared::new(4, 1));
             let limits = Limits { depth: Some(12), silent: true, ..Limits::default() };
             w.iterate(&Position::startpos(), &limits);
-            assert!(w.borrowed == 0 && w.sh.told.is_empty() && w.sh.common.is_none());
+            assert!(w.sh.common.is_none() && w.hist.corr.iter().any(|e| e.load(Relaxed) != 0));
         });
     }
 }
@@ -3510,7 +3376,7 @@ mod slow_tests {
             let mut w = Worker::new(0, Shared::new(1, 1));
             let pos = Position::from_fen(&format!("8/8/3k4/8/8/8/1R6/K7 w - - {counter} 90")).unwrap();
             w.sh.tt.store(pos.table_key(), Move::NONE, 900, 500, 20, BOUND_EXACT, true, 1);
-            assert_eq!(w.search(&pos, 0, 1, 3, 1, false), worth, "counter at {counter}");
+            assert_eq!(w.search(&pos, 0, 1, 3 * PLY, 1, false), worth, "counter at {counter}");
         }
     }
 
@@ -3521,7 +3387,7 @@ mod slow_tests {
         crate::tests::init();
         let mut w = Worker::new(0, Shared::new(1, 1));
         let pos = Position::from_fen("7k/8/6K1/8/8/8/8/R7 w - - 0 1").unwrap();
-        assert_eq!(w.search(&pos, MATE - 5, MATE, 2, 2, false), MATE - 3);
+        assert_eq!(w.search(&pos, MATE - 5, MATE, 2 * PLY, 2, false), MATE - 3);
     }
 
     /// The test of the hash move leaves the node as it found it.
@@ -3531,17 +3397,17 @@ mod slow_tests {
         let mut w = Worker::new(0, Shared::new(1, 1));
         let pos = Position::startpos();
         let mv = pos.parse_move("e2e4").unwrap();
-        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, lent: false };
+        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false };
         let s = 2 + SS;
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
-            (w.stack[slot].cutoffs, w.stack[slot].static_eval) = (70 + n as i32, 20);
+            (w.stack[slot].extended, w.stack[slot].static_eval) = (3 + n as i32, 20);
         }
         w.root_depth = 8;
-        w.singular(&pos, &entry, 0, 8, 2, true, false);
+        w.others(&pos, &entry, 8 * PLY, 2, true, false);
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
             let left = &w.stack[slot];
             assert!(left.excluded.is_none(), "{n}");
-            assert_eq!((left.cutoffs, left.static_eval), (70 + n as i32, 20));
+            assert_eq!((left.extended, left.static_eval), (3 + n as i32, 20));
         }
         assert!(w.keys.is_empty());
     }
@@ -3666,12 +3532,13 @@ mod slow_tests {
             let mut room = MaybeUninit::uninit();
             let at = w.lookup(&pos, 6, &mut room);
             let mv = pos.parse_move(if pos.stm == WHITE { "c3d5" } else { "c6d4" }).unwrap();
-            w.learn_quiet(&pos, mv, at, 1000);
+            let plain = w.quiet_odds(&pos, mv, at);
+            w.teach(&pos, at, &[(mv, 0)], mv, 9 * PLY, true);
             let of = |side: usize| w.hist.main[main_index(side, at.danger.by_any, mv)];
             assert!(of(pos.stm) > 0 && of(pos.stm ^ 1) == 0, "{fen}");
-            assert!(w.quiet_history(&pos, mv, at) > 0, "{fen}");
+            assert!(w.quiet_odds(&pos, mv, at) > plain, "{fen}");
             w.clear();
-            assert_eq!(w.quiet_history(&pos, mv, at), 0, "{fen}");
+            assert_eq!(w.quiet_odds(&pos, mv, at), plain, "{fen}");
         }
         deep(move || {
             w.iterate(&Position::startpos(), &Limits { depth: Some(8), silent: true, ..Limits::default() });

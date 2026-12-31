@@ -132,6 +132,9 @@ params! {
     node_worse = 700, -1000, 3000, 100.0;
     node_mark = 1200, -1000, 5000, 130.0;
     node_pv = 1300, -1000, 6000, 150.0;
+    // If the parent looks deeper should this node not cut; if this is that look.
+    node_first = 0, -3000, 3000, 110.0;
+    node_second = 0, -3000, 3000, 110.0;
     node_doubt = 400, -500, 2000, 80.0;
     node_check = 500, -1000, 3000, 100.0;
     node_noisy = -500, -4000, 3000, 120.0;

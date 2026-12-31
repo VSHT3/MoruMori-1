@@ -207,6 +207,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Choosing the move without its score (2026-12-31) | `experiment/root-auction` | rejected |
 | Work before a cutoff and stale replies in the table (2026-12-31) |  | measured |
 | Returning a ply without reversing the order of two moves (`f_order_back`, 2026-12-31) | `experiment/cut-order`, `experiment/depth-order` | open |
+| How much of a proof the search walks twice (2026-12-31) |  | measured |
+| Does paying back a second reduction of the same side buy more? (2026-12-31) |  | rejected |
+| Is a harder reply worth playing a worse move? (2026-12-31) |  | rejected |
 | Moves are left out only while the evaluation holds what it promises (`search/v5b`) | `rules/promise`, `exp/leaf-exam`, `f_promise` | adopted |
 | Care for the opponent's resources (`care_*`, `exp/leaf-exam`) |  | rejected |
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
@@ -1021,6 +1024,9 @@ marked *uncertain*.
 | Choosing the move without its score (2026-12-31) | Same choice in 64 comparisons, 40% and 85% more nodes at depths 4 and 5 | rejected |
 | Work before a cutoff and stale replies in the table (2026-12-31) | At 1.6M nodes, 27.24% before a cutoff, 11.63% after reuse. Only 12 of 90,406 deep table cuts faced a newer conflicting reply | measured |
 | Returning a ply without reversing the order of two moves (`f_order_back`, 2026-12-31) | +23.2 +/- 31.8 at 400,000 nodes (120 games); only a screen | open |
+| How much of a proof the search walks twice (2026-12-31) | 22.4% of nodes but 11.2% of time in subtrees with no new evaluation. At most about 19% of plain time to resume work at an earlier expansion, before paying for the list | measured |
+| Does paying back a second reduction of the same side buy more? (2026-12-31) | No more return even allowing for the next arrival. At 1.6M nodes the next visit paid back about a tenth of the price of an extra ply from depth 16 on | rejected |
+| Is a harder reply worth playing a worse move? (2026-12-31) | 72 of 3,072 boards left after charging for the rival itself. Even knowing which gives 0.0304 +/- 0.0101 points per hundred capped, below the line of 0.058 | rejected |
 
 ### Relay search: when a quiet move breaks a repeated reply (`f_relay`, 2026-12-30)
 
@@ -1230,6 +1236,90 @@ marked *uncertain*.
   gain. The two switches together are on `experiment/cut-order` (`f9d33f4b`).
 - Verdict: open. This cleared the screen for large losses. It does not show a gain.
   Code: `experiment/depth-order` (`996a2409`).
+
+### How much of a proof the search walks twice (2026-12-31)
+
+- What and why: could keeping an unfinished proof instead of searching it again save
+  15% of time at no loss? At 65 Elo a doubling that would be worth about 15 Elo. The
+  line before the count was 20% to leave something for keeping and reading the lists.
+- Two different sets of 96 positions from our training games, an earlier position of the
+  same side first to warm the tables, 400,000 and 1,600,000 nodes, one ARM thread, Hash 32.
+  At every completed depth both readers gave the ordinary search's scores, nodes and lines,
+  and played its move when stopped. Times are estimates from inside a counting build.
+- First, charge the whole of a finished subtree of at least two nodes that started in main
+  search and needed no new static evaluation. Count nested costs once. At 1,600,000 nodes:
+  **22.41 +/- 2.85% of nodes, 11.15 +/- 2.09% of time**. Where a shallower table answer
+  would have settled a narrow window and the search agreed, 6.23 +/- 1.27% of time.
+  Without the condition on evaluations the latter covers 79.55% of time but also 81.75%
+  of new evaluations. Returning the old answer gives up nearly all of that work.
+- Second, suppose the earlier visit left a list of exactly the moves to try now. Allow
+  everything after the probe up to the end of the move loop to be free except making moves,
+  evaluations and child calls. The lessons and store after the loop are still paid. Require
+  an actual earlier visit to the main move loop. On the other 96, **19.32 +/- 1.09% and
+  19.11 +/- 1.39%** of plain time, respectively. Just requiring some bound in the table
+  gives 25.34% at 1,600,000. The second meter itself adds 25% to the time, the first 18%.
+- Verdict: a measurement. Neither point estimate cleared the line. No change to the player.
+  Code: `count/leaf-credit`, `08959441` then `4177602b`. Bench 968910 for both.
+
+### Does paying back a second reduction of the same side buy more? (2026-12-31)
+
+- What and why: a first reduction might hide a plan and a second one its continuation.
+  At a late move where no cut was expected, count the plies taken from each side in
+  first looks still underway in the last four plies. Does a side that has lost at
+  least two plies more than its opponent get more out of an extra ply here?
+- Our coin trial, half a ply either way, from five plies on. Charge the whole look
+  with its confirmation, then the next ordinary call on the child, if any, even
+  through another path. Gain: how far the move ended above alpha, at most 100 cp.
+  No principal line or tests excluding a move. One thread, Hash 32, one root per
+  game from 768 of our training games, warmed with 40,000 nodes two plies before.
+- At 400,000 and 1,600,000 nodes a move: 63.8 and 272.2 million trials. The paths in
+  question covered 21.45% and 31.92% of the tree, nested costs counted once.
+- Suppose a ply's gain for its nodes at one depth could be traded against another
+  ply there. Shift the smaller of the two groups' marginal bills from ordinary paths
+  to the ones in question. Value the difference at the joint return per node, in
+  shares of a whole search. No credit at a nonpositive price or joint return.
+  The line was +0.1735, the work of 15 Elo at 65 a doubling, at both sizes.
+- Before adding the next visit: -0.061 and -0.144. With it: -0.051 [-0.536, +0.147]
+  and -0.130 [-1.350, +0.015]. The deepest group has a divisor near zero. Counting
+  only outermost trials and at most the nodes actually spent in each group gives
+  -0.011 [-0.066, +0.131] and -0.013 [-0.232, +0.137], omitting the unpriced
+  depths 5, 15, 16+ and 7, 16+ respectively. Margins by drawing games anew.
+- Seen afterwards: from 16 plies on, the price including the next visit was 0.872
+  [0.790, 0.951] and 0.898 [0.850, 0.947] of the immediate price. At 1,600,000
+  across all depths, 0.998 [0.947, 1.048]. It does not see later uses of the same
+  work or tell whether the move played is any better.
+- Verdict: rejected. Not evidence for moving the ply the other way. No match.
+  Code: `count/depth-ledgers` (`6eae297c`), `MORUMORI_LEDGER=1`, bench 968910 with `COIN=0`.
+
+### Is a harder reply worth playing a worse move? (2026-12-31)
+
+- What and why: does the rival the root has spent most work on set the opponent a
+  harder problem than the best move? Require the benefit to survive two defences.
+  One position per game in 3,072 of our training games, at the first finished
+  iteration at or beyond 100,000 nodes. Keep the leader if the rival's upper bound
+  falls more than 20 cp short. That left a choice on 2,540 boards.
+- After either move: our two networks separately at the last completed depth within
+  100,000 nodes, and the main one at 640,000. Value the position after each of those
+  replies with our helper at 400,000 nodes, fresh tables. 7,199 such searches.
+  All use the same search. A later reply is not necessarily better.
+- Suppose we knew where the shorter defences would go wrong. Take the smaller of
+  the two gains from their mistakes over the leader's, never below zero and capped
+  at five points per hundred. On all boards including those with no choice:
+  **0.1509 +/- 0.0248** points per hundred before charging for the move itself.
+  Pay the full deficit against the longer defence but give no credit for being
+  better against it: **0.0304 +/- 0.0101**, only 72 boards. Count positive mistakes
+  only: 0.0250 +/- 0.0093. The line before paying was 0.058 to try a forecast.
+- A different use: can the rival win against all three? Knowing which move to play
+  in advance, capped at five: 0.2150 +/- 0.0283. To verify both moves after their
+  expected replies, require both replies to have been searched in this pass and
+  seen before. Only 1,107 boards, 157 favouring the rival, 0.0809 +/- 0.0175
+  across all boards. Under the 0.09 required to try the extra searches.
+- With no extra work, can the two moves' previous bounds and work predict the
+  gain against the later reply alone? Small trees fitted outside each fifth of
+  the games made ten changes, worth -0.0012 +/- 0.0071 and -0.0007 +/- 0.0094
+  against the short defences and -0.0050 +/- 0.0061 against the longer one,
+  before any cap. Required +0.029 each. No separate test.
+- Verdict: rejected. No match. Code: `count/reply-cost` (`3d2cead8`).
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 

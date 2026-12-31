@@ -125,6 +125,8 @@ params! {
     // cut is expected and where not.
     learn_ply = 140, 10, 600, 35.0;
     learn_most = 1300, 200, 6000, 330.0;
+    // Louder by this (1/128) for each pawn that the move won above beta.
+    learn_gain = 0, -64, 1024, 40.0;
     learn_cut = -1000, -6000, 2000, 450.0;
     learn_all = -2600, -8000, 2000, 700.0;
 
@@ -177,7 +179,8 @@ params! {
     out_ahead = 600, 0, 3000, 250.0;
     out_worse = 500, -500, 3000, 220.0;
     out_doubt = 300, -800, 2000, 180.0;
-    // Captures: this much more is allowed.
+    // On the main line, and for captures, this much more is allowed.
+    out_pv = 0, -1000, 8000, 400.0;
     out_noisy = 1200, -2000, 8000, 500.0;
 
     // ----- A node given up early -----
@@ -223,6 +226,8 @@ params! {
     // ----- Quiescence -----
     qs_spare = 170, 30, 450, 32.0;
     qs_loss = 36, -100, 150, 26.0;
+    // One quiet check on the path, once the captures are used up.
+    qs_check = 0, 0, 1;
     qs_moves = 3, 1, 12, 1.2;
     qs_keep = 58, 0, 100, 17.0;
 

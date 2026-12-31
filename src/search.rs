@@ -17,7 +17,7 @@
 //! exactly; only the shared table rounds it.
 
 use crate::attacks::{
-    between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks,
+    between, piece_attacks, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks,
 };
 use crate::eval;
 use crate::hanging::Hanging;
@@ -594,6 +594,9 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    /// Quiescence has already tried a quiet check on the path to this node:
+    /// one is all it gets.
+    check_spent: bool,
     pub lot: LeafLot,
     /// Scores in the network's own size: the evaluation leaves out what makes
     /// its answer fit the results (`men_share`, `worth_seventh`). For searches
@@ -664,6 +667,17 @@ fn capt_index(pos: &Position, threats: u64, mv: Move) -> usize {
 #[inline(always)]
 fn cont_row(pos: &Position, mv: Move) -> usize {
     mv.is_noisy() as usize * 768 + pos.piece_on(mv.from()) * 64 + mv.to()
+}
+
+/// The squares that the pawns of side `by` attack.
+#[inline(always)]
+fn pawn_hits(pos: &Position, by: usize) -> u64 {
+    let pawns = pos.piece_bb(by, PAWN);
+    if by == WHITE {
+        ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9)
+    } else {
+        ((pawns & !FILE_A) >> 9) | ((pawns & !FILE_H) >> 7)
+    }
 }
 
 /// What the opponent attacks, by the price of the attacker: squares hit by
@@ -1234,6 +1248,7 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
+            check_spent: false,
             lot: LeafLot::default(),
             own_size: false,
         }
@@ -1612,6 +1627,54 @@ impl Worker {
         self.prefetch_corr(next, ply + 1);
     }
 
+    /// A quiet check for quiescence once its captures are used up: after a
+    /// quiet move, once in a node (`asked`) and once on a path. Checks are what
+    /// quiescence misses most, and what costs most. It passes the same tests as
+    /// the captures afterwards; `near` says that a quiet move could.
+    #[inline(always)]
+    fn late_check(&self, pos: &Position, ply: usize, near: bool, asked: &mut bool) -> Option<Move> {
+        if qs_check() == 0 || !near || pos.in_check() || std::mem::replace(asked, true) {
+            return None;
+        }
+        if self.check_spent || self.stack[ply + SS - 1].mv.is_noisy() {
+            return None;
+        }
+        self.quiet_check(pos, ply)
+    }
+
+    /// The direct check by a piece, not onto a square a pawn attacks, that has
+    /// done best after the last two moves.
+    fn quiet_check(&self, pos: &Position, ply: usize) -> Option<Move> {
+        let (us, occ) = (pos.stm, pos.occ());
+        let ksq = pos.king_sq(us ^ 1);
+        let open = !occ & !pawn_hits(pos, us ^ 1);
+        let [one, two, _] = self.cont_rows(ply);
+        let mut best = None;
+        let mut most = i32::MIN;
+        for pt in KNIGHT..=QUEEN {
+            let mut men = pos.piece_bb(us, pt);
+            if men == 0 {
+                continue;
+            }
+            let spots = piece_attacks(pt, ksq, occ) & open;
+            while men != 0 {
+                let from = pop_lsb(&mut men);
+                let mut goals = piece_attacks(pt, from, occ) & spots;
+                while goals != 0 {
+                    let to = pop_lsb(&mut goals);
+                    let i = pos.piece_on(from) * 64 + to;
+                    let sum = |i: usize| hist_entry(&self.hist.cont, i);
+                    let said = sum(one + i) + sum(two + i);
+                    if said > most {
+                        most = said;
+                        best = Some(Move::new(from, to, QUIET));
+                    }
+                }
+            }
+        }
+        best
+    }
+
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -1689,7 +1752,10 @@ impl Worker {
         let mut best_move = Move::NONE;
         let mut tried = 0;
         self.keys.push(pos.hash);
-        while let Some(mv) = picker.next(pos, self, at, &Threat::NONE) {
+        let mut asked = false;
+        while let Some(mv) =
+            picker.next(pos, self, at, &Threat::NONE).or_else(|| self.late_check(pos, ply, hope > alpha, &mut asked))
+        {
             if !pos.is_legal(mv) {
                 continue;
             }
@@ -1719,7 +1785,10 @@ impl Worker {
             let mut next = *pos;
             self.play(pos, &mut next, mv, ply);
             tried += 1;
+            let spent = self.check_spent;
+            self.check_spent |= !in_check && !mv.is_noisy();
             let score = -self.qsearch(&next, -beta, -alpha, ply + 1);
+            self.check_spent = spent;
             if self.stopped {
                 self.keys.pop();
                 return 0;
@@ -2025,7 +2094,7 @@ impl Worker {
             Look::First => node += node_first(),
             Look::Second => node -= node_second(),
         }
-        let price = out_base() + out_ply() * depth / PLY - out_worse() * !improving as i32 + out_doubt() * doubt / 32;
+        let price = out_base() + out_ply() * depth / PLY - out_worse() * !improving as i32 + out_doubt() * doubt / 32 + out_pv() * pv_node as i32;
 
         let mut room = MaybeUninit::uninit();
         let at = self.lookup(pos, ply, &mut room);
@@ -2218,6 +2287,7 @@ impl Worker {
         // the table may be told of them: another path here may have no draw.
         best_score = best_score.max(least);
 
+        let won_by = (best_score - beta).clamp(0, 200);
         // A score far above beta from a shallow search is less certain than
         // its size suggests: pull it towards beta.
         if best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
@@ -2227,7 +2297,7 @@ impl Worker {
 
         // SAFETY: the first `tried` slots have been written.
         let tries = unsafe { tries[..tried].assume_init_ref() };
-        self.teach(pos, at, tries, if alpha > alpha_before { best_move } else { Move::NONE }, depth, cut_node || pv_node);
+        self.teach(pos, at, tries, if alpha > alpha_before { best_move } else { Move::NONE }, depth, cut_node || pv_node, won_by);
 
         if !testing {
             let bound = if best_score >= beta {
@@ -2305,12 +2375,12 @@ impl Worker {
     /// Every move that was tried teaches the tables what they had not foretold:
     /// the one that beat alpha by how unlikely that was, the others by how likely
     /// it would have been.
-    fn teach(&mut self, pos: &Position, at: &Lookup, tries: &[(Move, i32)], won: Move, depth: i32, hoped: bool) {
+    fn teach(&mut self, pos: &Position, at: &Lookup, tries: &[(Move, i32)], won: Move, depth: i32, hoped: bool, won_by: i32) {
         let rate = (learn_ply() * depth / PLY).min(learn_most());
         let start = if hoped { learn_cut() } else { learn_all() };
         for &(mv, said) in tries {
             let chance = chance(start + said);
-            let step = rate * if mv == won { 1024 - chance } else { -chance } / 1024;
+            let step = rate * if mv == won { (1024 - chance) * (128 + won_by * learn_gain() / 100) / 128 } else { -chance } / 1024;
             if step.abs() < 4 {
                 continue;
             }
@@ -3633,7 +3703,7 @@ mod slow_tests {
             let at = w.lookup(&pos, 6, &mut room);
             let mv = pos.parse_move(if pos.stm == WHITE { "c3d5" } else { "c6d4" }).unwrap();
             let plain = w.quiet_odds(&pos, mv, at);
-            w.teach(&pos, at, &[(mv, 0)], mv, 9 * PLY, true);
+            w.teach(&pos, at, &[(mv, 0)], mv, 9 * PLY, true, 0);
             let of = |side: usize| w.hist.main[main_index(side, at.danger.by_any, mv)];
             assert!(of(pos.stm) > 0 && of(pos.stm ^ 1) == 0, "{fen}");
             assert!(w.quiet_odds(&pos, mv, at) > plain, "{fen}");

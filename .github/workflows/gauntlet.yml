@@ -232,4 +232,6 @@ jobs:
         with:
           name: ours
           path: ours
-      - run: python3 scripts/book_question.py read --dir all --book ours/book.json
+      - run: |
+          OPP=$(tr , '\n' <<<"${{ inputs.opponents }}" | sed 's/:.*//' | paste -sd,)
+          python3 scripts/book_question.py read --dir all --book ours/book.json --opponents "$OPP"

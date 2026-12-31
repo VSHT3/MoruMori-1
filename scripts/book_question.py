@@ -26,6 +26,19 @@ import subprocess
 import threading
 
 
+# The last exact score. The \b matters: without it "cp 57 lowerbound" is not
+# passed over but read as 5, since \d+ gives its last digit back. The runs up to
+# 53001595835 were sieved like that; `--as-first` makes their choice again.
+EXACT = re.compile(r" score (cp|mate) (-?\d+)\b(?! (?:upper|lower)bound)")
+FAULTY = re.compile(r" score (cp|mate) (-?\d+)(?! (?:upper|lower)bound)")
+
+
+def scores(line):
+    """The score of an info line by the right reading and by the faulty one, None where it has none."""
+    found = (EXACT.search(line), FAULTY.search(line))
+    return [None if m is None else int(m[2]) if m[1] == "cp" else 32000 for m in found]
+
+
 class Engine:
     def __init__(self, path):
         self.p = subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
@@ -37,13 +50,11 @@ class Engine:
         self.p.stdin.write(line + "\n")
 
     def until(self, word):
-        score = None
+        last = [None, None]
         for line in self.p.stdout:
-            m = re.search(r" score (cp|mate) (-?\d+)(?! (?:upper|lower)bound)", line)
-            if m:
-                score = int(m[2]) if m[1] == "cp" else 32000
+            last = [now if now is not None else before for now, before in zip(scores(line), last)]
             if line.startswith(word):
-                return score
+                return last
         raise SystemExit("the engine ended")
 
     def score(self, fen, nodes):
@@ -61,14 +72,20 @@ def full(line):
 def filter_books(a):
     local = threading.local()
 
+    def passes(short, long):
+        return short is not None and long is not None and a.low <= abs(short) <= a.high and abs(long) < a.most
+
     def judge(line):
+        """The line, our two scores, and whether it is kept (by the faulty reading with --as-first)."""
         if not hasattr(local, "engine"):
             local.engine = Engine(a.engine)
         fen = full(line)
         short = local.engine.score(fen, 30_000)
-        if short is None or not a.low <= abs(short) <= a.high:
-            return fen, short, None
-        return fen, short, local.engine.score(fen, 200_000)
+        way = 1 if a.as_first else 0
+        if short[way] is None or not a.low <= abs(short[way]) <= a.high:
+            return fen, short[0], None, False
+        long = local.engine.score(fen, 200_000)
+        return fen, short[0], long[0], passes(short[way], long[way])
 
     rng = random.Random(a.seed)
     spare = 0 if a.own else a.calibrate
@@ -77,31 +94,34 @@ def filter_books(a):
     for path in a.human:
         name = os.path.basename(path).removesuffix(".epd")
         sources[name], want[name] = path, -((a.count + spare) // -len(a.human)) + a.skip_human
-    out, facts = {}, {}
+    out, facts, boards = {}, {}, set()  # a board stands once, whichever book it comes from
     with concurrent.futures.ThreadPoolExecutor(a.threads) as pool:
         for name, path in sources.items():
             lines = [l.strip() for l in open(path) if l.strip()]
             rng.shuffle(lines)
-            kept, shorts, longs, at = [], [], [], 0
+            kept, asked, inside, at = [], 0, 0, 0
             while len(kept) < want[name]:
                 batch = lines[at: at + 256]
                 if not batch:
                     raise SystemExit(f"{name}: too few lines pass")
                 at += len(batch)
-                for fen, short, long in pool.map(judge, batch):
-                    shorts.append(min(abs(short or 0), 1000))
-                    if long is not None:
-                        longs.append(abs(long))
-                        if abs(long) < a.most:
-                            kept.append({"fen": fen, "short": short, "long": long, "from": name})
+                for fen, short, long, good in pool.map(judge, batch):
+                    asked += 1
+                    inside += long is not None
+                    board = " ".join(fen.split()[:4])
+                    if good and (a.as_first or board not in boards):
+                        boards.add(board)
+                        kept.append({"fen": fen, "short": short, "long": long, "from": name})
             out[name] = kept[a.skip_own if name == "own" else a.skip_human: want[name]]
-            facts[name] = {"asked": len(shorts), "in the band": len(longs), "kept": len(kept),
+            if a.as_first:  # the lines of the first runs, without those that do not truly pass
+                out[name] = [k for k in out[name] if passes(k["short"], k["long"])]
+            facts[name] = {"asked": asked, "in the band": inside, "kept": len(kept), "used": len(out[name]),
                            "mean lead kept, 30k": sum(abs(k["short"]) for k in out[name]) / len(out[name]),
                            "mean lead kept, 200k": sum(abs(k["long"]) for k in out[name]) / len(out[name]),
                            "mean men": sum(sum(c.isalpha() for c in k["fen"].split()[0]) for k in out[name]) / len(out[name])}
             print(name, json.dumps(facts[name]), flush=True)
     own = out.pop("own", [])
-    human = [k for group in zip(*out.values()) for k in group]
+    human = [k for group in itertools.zip_longest(*out.values()) for k in group if k]
     rng.shuffle(human)
     json.dump({"calibrate": own[a.count:] or human[a.count:], "own": own[:a.count], "human": human[:a.count], "facts": facts},
               open(a.out, "w"), indent=0)
@@ -179,8 +199,13 @@ def read(a):
                 odd[name, "half a pair"] += 1
     if odd:
         print("odd endings:", dict(odd))
-    names = sorted({n for _, n in pairs})
+    names = sorted({n for _, n in pairs} | set(filter(None, a.opponents.split(","))))
     parts = sorted({p for p, _ in pairs})
+    for part in parts:
+        planned = len({" ".join(k["fen"].split()[:4]) for k in book[part.split(" ")[0]]})
+        lack = {n: planned - len(pairs[part, n]) for n in names if len(pairs[part, n]) != planned}
+        print(f"{part}: {planned} pairs planned with each, missing: {lack or 'none'}")
+    names = [n for n in names if all(pairs[part, n] for part in parts)]
 
     def line(groups):
         """Mean Elo over groups of (weight, {opening: points}); an opening is one observation, over all of them."""
@@ -230,6 +255,8 @@ def main():
     f.add_argument("--seed", type=int, default=31)
     f.add_argument("--skip-own", type=int, default=0, help="lines that an earlier run has played, by the same seed")
     f.add_argument("--skip-human", type=int, default=0, help="the same of each public book")
+    f.add_argument("--as-first", action="store_true",
+                   help="choose as the runs up to 53001595835 did, then leave out what fails the right reading")
     f.add_argument("--low", type=int, default=40)
     f.add_argument("--high", type=int, default=75)
     f.add_argument("--most", type=int, default=95)
@@ -247,6 +274,7 @@ def main():
     r = sub.add_parser("read")
     r.add_argument("--dir", required=True)
     r.add_argument("--book", required=True)
+    r.add_argument("--opponents", default="", help="those that should have played, by name, so that one without games is missed")
     r.set_defaults(func=read)
     a = p.parse_args()
     a.func(a)

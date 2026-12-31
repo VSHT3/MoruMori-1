@@ -483,7 +483,7 @@ params! {
     // of their speed. Three ways to have some of it back: huge pages, as a thread's own
     // tables have; the slots of one thread instead of four times as many; and the two
     // tables for the last moves left to each thread.
-    f_t9_pages = 0, 0, 1, 1.0;
+    f_t9_pages = 1, 0, 1, 1.0;
     f_t9_small = 0, 0, 1, 1.0;
     f_t9_two = 0, 0, 1, 1.0;
     // Two that do nothing: what a match reads for them is its own noise.
@@ -496,24 +496,24 @@ params! {
     // nearer to the root. The first thread reads 3 to 6% of what a helper finds. All
     // nine were read together, in one match of four threads: they are one set.
     // Every late move: how much shallower (1/1024 ply).
-    aid_effort = 0, -1024, 1024;
+    aid_effort = 17, -1024, 1024;
     // ... and how fast that grows with the distance from the root (added to eff_ply).
-    aid_ply = 0, -800, 800;
+    aid_ply = 8, -800, 800;
     // Quiets left out by their number: so much of lmp_mul is taken off.
-    aid_count = 0, -100, 40;
+    aid_count = 21, -100, 40;
     // Quiets left out for a bad history: taken off hist_spare.
-    aid_history = 0, -8000, 5930;
+    aid_history = -238, -8000, 5930;
     // Quiets whose evaluation cannot reach alpha: taken off fut_base.
-    aid_futility = 0, -160, 160;
+    aid_futility = -1, -160, 160;
     // Reverse futility: taken off rfp_margin.
-    aid_reverse = 0, -40, 8;
+    aid_reverse = -6, -40, 8;
     // The null move: how much shallower (added to nmp_base).
-    aid_null = 0, -3000, 3000;
+    aid_null = -144, -3000, 3000;
     // The test of the hash move: taken off the share of its depth (se_share). What it finds
     // is told to the other threads, and answers them only if it looked as deep as they would.
-    aid_test = 0, -20, 15;
+    aid_test = -2, -20, 15;
     // The second ply for a hash move that stands alone: how much later (added to se_second).
-    aid_second = 0, -17, 60;
+    aid_second = -5, -17, 60;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

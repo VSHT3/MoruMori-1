@@ -1,0 +1,486 @@
+#!/usr/bin/env python3
+"""Where the best values of the search move as the nodes grow: a factorial of leanings.
+
+  scripts/leanings.py run --engine target/tune/release/MoruMori-1 --out data/l.jsonl --sizes 25000:12,100000:6
+      [--cost-share 0.2] [--tilt 0.2] [--widths count=8,plies=2] [--out-of-play f_a] [--cpus 0-3] [--seed 1] [--pairs N]
+  scripts/leanings.py costs RUN_ID|DIRECTORY ...      what a step costs, and nothing about directions
+  scripts/leanings.py analyse RUN_ID|DIRECTORY ... [--bench 1276886]      directions, slopes, the best values for long games
+  scripts/leanings.py power --sizes 25000:12,... --hours 280 [--cost-share 0.2]
+  scripts/leanings.py simulate                        the fit on made-up games: does it find what was put in?
+
+The question, the groups, the sizes, the yardsticks and the empty groups are DeepSearch's design
+(27 December 2026). A group of src/params.rs (LEANINGS, tune build) can lean to less effort (+),
+to more (-) or stand at today's values (0). W is the strength.
+
+Two kinds of pairs, each opening with both colours:
+
+- Mirrored. Every group leans, and the two sides lean opposite ways in all of them. The pair says for
+  each group at once what less is worth over more, c = W(+) - W(-). What a step away from today
+  costs is the same on both sides and cancels, and so does what any two groups do to
+  each other. So c is the slope of the strength at today's values. At the same step its margin is half
+  of that from sides drawn one by one from three levels.
+- Of costs. Each group leans on one side alone, today's values on the other. They say what a
+  step costs, L = W(0) - (W(+) + W(-)) / 2, without which "nothing moved" could mean that the
+  steps were too small: if the best value moves by a share s of a step, c changes by 4 L s.
+
+In mirrored pairs the effort groups lean together a little (a coin of 0.5 +/- tilt for each pair), which
+costs their margins a few percent and halves that of their sum: whether the search as a whole wants
+to be bolder. Switches of the engine (f_*, now 0) may ride along: on against off in every pair.
+
+What is read, set on 27 December 2026 before the first game:
+
+- First, long games: c as the plain mean of the sizes from 400,000 nodes on, tested over the groups of effort
+  (Holm, 5%). A group stands on the wrong side of its best value if it passes with the same sign at each of
+  these sizes. The best value lies c / 4 L steps away and is worth c^2 / 16 L, so a fixed half step would lose
+  wherever c is below L. The set for a second match therefore moves every group to its own best, c and L
+  first pulled towards what the groups have in common as far as their errors ask for it.
+- Second, the slope of c over the doublings, with a Holm of its own.
+
+A chain deals its pairs over the sizes in the given shares from the first pair on, so a run may be
+broken off at any time. The hash grows with the nodes, 4 MB for each 25,000. All margins 95%.
+"""
+
+import argparse
+import glob
+import json
+import math
+import os
+import random
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import factorial  # noqa: E402
+import spsa  # noqa: E402
+
+# Elo per point of wins - losses of a pair, near level.
+PAIR_ELO = 400 / math.log(10)
+LEVEL = {"+": 1, "0": 0, "-": -1}
+# The widest step in quarters where 8 would meet a constant's bounds, or the floor of the test's margin.
+MOST = {"history": 6, "exchange": 6, "reverse_deep": 6, "late_quiet_deep": 5, "margin": 4, "plies": 5}
+
+
+def is_effort(name):
+    return name.startswith("lean_") and not name.startswith(("lean_loud_", "lean_empty_"))
+
+
+def sizes_of(text):
+    sizes = [tuple(map(int, part.split(":"))) for part in text.split(",")]
+    if any(len(s) != 2 or min(s) < 1 for s in sizes) or len({n for n, _ in sizes}) < len(sizes):
+        sys.exit(f"--sizes: nodes:share,nodes:share, not {text}")
+    return sizes
+
+
+def draw(rng, names, cost_share, tilt):
+    """The leanings of both sides, one letter a group."""
+    if rng.random() < cost_share:
+        plus, minus = [], []
+        for name in names:
+            way = rng.choice("+-")
+            other = "0" if name.startswith("lean_") else "-+"["+-".index(way)]
+            sides = (way, other) if rng.random() < 0.5 else (other, way)
+            plus.append(sides[0])
+            minus.append(sides[1])
+        return "cost", "".join(plus), "".join(minus)
+    less = 0.5 + rng.choice((-tilt, tilt))
+    plus = "".join("+" if rng.random() < (less if is_effort(name) else 0.5) else "-" for name in names)
+    return "mirror", plus, plus.translate(str.maketrans("+-", "-+"))
+
+
+class Pairs(factorial.Pairs):
+    """Pairs at several sizes, dealt so that every stretch of them holds the shares."""
+
+    def __init__(self, args, names, book_lines, out):
+        super().__init__(args, names, book_lines, out)
+        self.owed = [0] * len(args.sizes)
+
+    def options(self, letters):
+        width = lambda n: self.args.widths.get(n.removeprefix("lean_"), 4)  # noqa: E731
+        return {n: LEVEL[c] * width(n) if n.startswith("lean_") else int(c == "+") for n, c in zip(self.names, letters)}
+
+    def next_point(self):
+        with self.lock:
+            if self.claimed >= self.args.limit or self.stop.is_set():
+                return None
+            k = self.claimed
+            self.claimed += 1
+            self.owed = [o + share for o, (_, share) in zip(self.owed, self.args.sizes)]
+            at = max(range(len(self.owed)), key=self.owed.__getitem__)
+            self.owed[at] -= sum(share for _, share in self.args.sizes)
+        rng = random.Random(f"{self.args.seed}:{k}")
+        kind, plus, minus = draw(rng, self.names, self.args.cost_share, self.args.tilt)
+        return {"k": k, "opening": rng.randrange(self.book_lines) + 1, "nodes": self.args.sizes[at][0], "kind": kind,
+                "letters": (plus, minus), "plus": self.options(plus), "minus": self.options(minus)}
+
+    def apply(self, point, wins, losses, draws, odd):
+        Path(f"{self.args.pgn}-{threading.current_thread().name}.pgn").unlink()
+        row = [point["k"], point["opening"], point["nodes"], point["kind"], *point["letters"], wins, losses, draws, odd]
+        with self.lock:
+            self.out.write(json.dumps(row) + "\n")
+            self.out.flush()
+            self.done += 1
+            for line in odd:
+                print("warning: " + line, file=sys.stderr, flush=True)
+            if self.done % 50 == 0:
+                print(f"{self.done} pairs", flush=True)
+
+
+def play_at(host, cpu, args, point, pgn, config, play=spsa.play):
+    """spsa.play at the pair's own number of nodes, with a hash to match."""
+    own = argparse.Namespace(**vars(args) | {"nodes": point["nodes"], "hash": max(1, round(point["nodes"] / 6250))})
+    return play(host, cpu, own, point, pgn, config)
+
+
+def run(a):
+    engine = str(Path(a.engine).resolve())
+    options = spsa.engine_params(engine)[0]
+    out_of_play = [n for n in a.out_of_play.split(",") if n]
+    names = [n for n, o in options.items() if (n.startswith("lean_") or n.startswith("f_") and list(o.values()) == [0, 0, 1])]
+    if not set(out_of_play) <= set(names):
+        sys.exit(f"--out-of-play: not of this engine: {sorted(set(out_of_play) - set(names))}")
+    names = [n for n in names if n not in out_of_play]
+    widths = {k: int(v) for k, v in (part.split("=") for part in a.widths.split(",") if part)}
+    if not {f"lean_{n}" for n in widths} <= set(names) or not all(1 <= w <= MOST.get(n, 8) for n, w in widths.items()):
+        sys.exit(f"--widths: a group of this engine and its step in quarters, at most {MOST} or 8, not {a.widths}")
+    if not any(n.startswith("lean_") for n in names):
+        sys.exit(f"{engine}: no groups lean_<name>")
+    book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
+                                   env=dict(os.environ, CONC="1")).strip()
+    book_lines = sum(1 for line in open(book) if line.strip())
+    args = argparse.Namespace(pairs=1, limit=a.pairs, sizes=sizes_of(a.sizes), nice=a.nice, seed=a.seed, pgn=a.out, fixed={},
+                              cost_share=a.cost_share, tilt=a.tilt, widths=widths)
+    cpus = spsa.parse_cpus(a.cpus) or [None] * (os.cpu_count() or 1)
+    host = spsa.Host("local", engine, book, cpus)
+    out = open(a.out, "x")
+    out.write(json.dumps(dict(leanings=1, names=names, seed=a.seed, sizes=args.sizes, cost_share=a.cost_share, tilt=a.tilt, widths=widths,
+                              book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
+    out.flush()
+    print(f"{len(names)} groups, sizes {a.sizes}, {len(cpus)} workers", flush=True)
+    spsa.play = play_at
+    pairs = Pairs(args, names, book_lines, out)
+    signal.signal(signal.SIGTERM, pairs.told)
+    threads = [threading.Thread(target=pairs.worker, args=(host, cpu, i), name=str(i), daemon=True) for i, cpu in enumerate(cpus)]
+    for t in threads:
+        t.start()
+    while any(t.is_alive() for t in threads):
+        for t in threads:
+            t.join(0.5)
+    print(f"{pairs.done} pairs played")
+    if pairs.error:
+        sys.exit(f"stopped: {pairs.error}")
+
+
+# ----- Reading (needs numpy) -----
+
+def read(sources, bench):
+    """Pairs by nodes. Runs of other groups, widths, books or engines are refused."""
+    first, sizes, chains = None, {}, 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for source in sources:
+            where = source
+            if source.isdigit():
+                where = os.path.join(tmp, source)
+                subprocess.run(["gh", "run", "download", source, "--pattern", "chain-*", "--dir", where], check=True)
+            for path in sorted(glob.glob(os.path.join(where, "**", "*.jsonl"), recursive=True)):
+                head, *rows = map(json.loads, open(path).read().splitlines())
+                if "leanings" not in head:
+                    sys.exit(f"{path}: not of leanings.py")
+                counted = Path(path).with_name("bench.txt")
+                found = int(counted.read_text().split()[0]) if counted.exists() else None
+                if bench and found != bench:
+                    sys.exit(f"{path}: bench {found}, not {bench}")
+                same = {k: head[k] for k in ("names", "widths", "book")}
+                if (first := first or same) != same:
+                    sys.exit(f"{path}: other groups, widths or book than the files before")
+                chains += bool(rows)
+                for row in rows:
+                    sizes.setdefault(row[2], []).append(row)
+    if not sizes:
+        sys.exit("no pairs")
+    print(f"{chains} chains, book {first['book'][:16]}, widths {first['widths'] or 'all 4'}")
+    return first["names"], dict(sorted(sizes.items())), first["widths"]
+
+
+def fit(rows, names):
+    """c of every group, then L of every leaning group; the covariance from the pairs, whatever their spread."""
+    import numpy as np
+    plus, minus = (np.array([[LEVEL[c] for c in row[side]] for row in rows], float) for side in (4, 5))
+    points = np.array([row[6] - row[7] for row in rows], float)
+    leans = np.array([n.startswith("lean_") for n in names])
+    x = np.column_stack([(plus - minus) / 2, (np.abs(minus) - np.abs(plus))[:, leans]])
+    y = PAIR_ELO * points
+    if len(y) < 2 * x.shape[1]:
+        sys.exit(f"{len(y)} pairs at {rows[0][2]} nodes are too few for {x.shape[1]} unknowns")
+    inv = np.linalg.pinv(x.T @ x, hermitian=True)
+    b = inv @ (x.T @ y)
+    half = (x * (y - x @ b)[:, None]) @ inv
+    cov = half.T @ half * len(y) / max(1, len(y) - x.shape[1])
+    # By the plain score of the side that leans to less, without a fit: a guard against a wrong sign.
+    side = (plus - minus) / 2
+    plain = (side * y[:, None]).sum(0) / (side ** 2).sum(0)
+    return dict(b=b, cov=cov, plain=plain, points=points, y=y, odd=sum(bool(row[9]) for row in rows))
+
+
+def holm(p):
+    order, out, worst = sorted(range(len(p)), key=p.__getitem__), [0.0] * len(p), 0.0
+    for rank, i in enumerate(order):
+        worst = max(worst, min(1.0, p[i] * (len(p) - rank)))
+        out[i] = worst
+    return out
+
+
+def two_sided(z):
+    return math.erfc(abs(z) / math.sqrt(2))
+
+
+def pooled(values, errors):
+    w = [1 / e ** 2 for e in errors]
+    return sum(v * u for v, u in zip(values, w)) / sum(w), 1 / math.sqrt(sum(w))
+
+
+def costs(a):
+    names, sizes, _ = read(a.sources, a.bench)
+    leans = [n for n in names if n.startswith("lean_")]
+    fits = {n: fit(rows, names) for n, rows in sizes.items()}
+    print("Cost of a step, both ways together, Elo; directions are not looked at here.\n")
+    print(f"{'group':<18}" + "".join(f"{n:>17,}" for n in fits) + f"{'together':>17}")
+    widths = []
+    for i, name in enumerate(leans):
+        at = len(names) + i
+        found = [(f["b"][at], math.sqrt(f["cov"][at, at])) for f in fits.values()]
+        cost, se = pooled(*zip(*found))
+        print(f"{name[5:]:<18}" + "".join(f"{v:>+10.1f} +/-{1.96 * e:>3.1f}" for v, e in found) + f"{cost:>+10.1f} +/-{1.96 * se:>3.1f}"
+              + ("  a wider step" if cost < 2 and is_effort(name) else "  half the step" if cost > 12 and is_effort(name) else ""))
+        if is_effort(name) and not 2 <= cost <= 12:
+            widths.append(f"{name[5:]}={MOST.get(name[5:], 8) if cost < 2 else 2}")
+    print(f"\nBy the rule (under 2 Elo twice the step or the widest there is, over 12 half): --widths {','.join(widths) or '(none)'}")
+
+
+def analyse(a):
+    import numpy as np
+    names, sizes, widths = read(a.sources, a.bench)
+    k = len(names)
+    leans = [i for i, n in enumerate(names) if n.startswith("lean_")]
+    effort = np.array([is_effort(n) for n in names])
+    fits = {n: fit(rows, names) for n, rows in sizes.items()}
+    for n, f in fits.items():
+        y = f["y"]
+        print(f"{n:>9,} nodes: {2 * len(y):>6} games, variance of a pair {f['points'].var():.3f}, first side {y.mean():+.1f} +/- "
+              f"{1.96 * y.std() / math.sqrt(len(y)):.1f} (should be 0), {f['odd']} pairs with an odd ending")
+    doublings = np.log2(np.array(list(fits)))
+    b = np.array([f["b"][:k] for f in fits.values()])
+    var = np.array([np.diag(f["cov"])[:k] for f in fits.values()])
+
+    def slope(values, variances):
+        w = 1 / variances
+        x = doublings[:, None] - (w * doublings[:, None]).sum(0) / w.sum(0)
+        size = (w * x ** 2).sum(0)
+        return (w * x * values).sum(0) / size, 1 / np.sqrt(size)
+
+    long_games(names, effort, fits, widths)
+    several = len(fits) > 1
+    if several:
+        steep, steep_se = slope(b, var)
+        z = steep / steep_se
+        p = np.ones(k)
+        p[effort] = holm([two_sided(v) for v in z[effort]])
+    else:
+        z = b[0] / np.sqrt(var[0])
+    print("\nLess effort over more, Elo (above zero: today's search wants to do less there)."
+          + (" Slope: for a doubling of the nodes; p corrected for the number of groups." if several else ""))
+    print(f"{'group':<18}" + "".join(f"{n:>17,}" for n in fits) + (f"{'slope':>16}{'z':>6}{'p':>6}" if several else "") + "   plain")
+    for i in sorted(range(k), key=lambda i: -abs(z[i]) if effort[i] else 1e3 + i):
+        print(f"{names[i].removeprefix('lean_'):<18}" + "".join(f"{v:>+10.1f} +/-{1.96 * math.sqrt(e):>3.1f}" for v, e in zip(b[:, i], var[:, i]))
+              + (f"{steep[i]:>+9.2f} +/-{1.96 * steep_se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}" if several else "")
+              + "   " + " ".join(f"{f['plain'][i]:+.0f}" for f in fits.values()))
+    total = np.array([f["b"][:k] @ effort for f in fits.values()])
+    total_var = np.array([effort @ f["cov"][:k, :k] @ effort for f in fits.values()])
+    text = "".join(f"{v:>+10.1f} +/-{1.96 * math.sqrt(e):>4.1f}" for v, e in zip(total, total_var))
+    if several:
+        s, se = slope(total[:, None], total_var[:, None])
+        text += f"   slope {s[0]:+.2f} +/- {1.96 * se[0]:.2f}, z {s[0] / se[0]:+.1f}"
+    print(f"\nAll {effort.sum()} groups of effort added up:{text}")
+    print("\nWhat a step costs, mean of both ways, Elo:")
+    for i, at in enumerate(leans):
+        print(f"{names[at][5:]:<18}" + "".join(f"{f['b'][k + i]:>+10.1f} +/-{1.96 * math.sqrt(f['cov'][k + i, k + i]):>4.1f}" for f in fits.values()))
+    pick = np.array([is_effort(names[i]) for i in leans]) / effort.sum()
+    print(f"{'mean of effort':<18}" + "".join(f"{pick @ f['b'][k:]:>+10.1f} +/-{1.96 * math.sqrt(pick @ f['cov'][k:, k:] @ pick):>4.1f}" for f in fits.values()))
+
+
+# Sizes from here on speak for long games.
+LONG = 400000
+
+
+def shrink(x, se):
+    """What the values have in common, x_i ~ N(m, T^2) with T of the greatest likelihood, taken into each."""
+    import numpy as np
+    best = None
+    for t in [0, *np.geomspace(0.1, 30, 60)]:
+        w = 1 / (t * t + se * se)
+        m = (w * x).sum() / w.sum()
+        fits = np.log(w).sum() - (w * (x - m) ** 2).sum()
+        if best is None or fits > best[0]:
+            best = fits, t, m
+    _, t, m = best
+    return m + (x - m) * t * t / (t * t + se * se), t
+
+
+def own_best(c, c_se, cost, cost_se):
+    """For every group: how far to move, in steps (above zero: less effort), and what that promises in Elo."""
+    import numpy as np
+    c, spread = shrink(c, c_se)
+    cost = np.maximum(shrink(cost, cost_se)[0], 1)
+    move = np.clip(c / (4 * cost), -1, 1)
+    return move, c * move / 2 - cost * move ** 2, spread
+
+
+def moved_values(moves, widths):
+    """The constants of src/params.rs after these moves (group: steps)."""
+    import re
+    text = (Path(__file__).resolve().parents[1] / "src" / "params.rs").read_text()
+    by = {}
+    for group, constants in re.findall(r'^    \("(\w+)", &\[(.*)\]\),$', text, re.M):
+        for name, less, more in re.findall(r'\("(\w+)", (-?\d+), (-?\d+)\)', constants):
+            now = int(re.search(rf"\b{name} = (-?\d+),", text)[1])
+            quarters = moves.get(group, 0) * widths.get(group, 4) / 4
+            by.setdefault(name, [now, 0.0])[1] += (int(less) - now) * quarters if quarters > 0 else (now - int(more)) * quarters
+    return {name: (now, round(now + step)) for name, (now, step) in by.items()}
+
+
+def long_games(names, effort, fits, widths):
+    import numpy as np
+    k = len(names)
+    at = [n for n in fits if n >= LONG]
+    if not at:
+        return
+    c = np.array([fits[n]["b"][:k] for n in at])
+    var = np.array([np.diag(fits[n]["cov"])[:k] for n in at])
+    mean, se = c.mean(0), np.sqrt(var.sum(0)) / len(at)
+    z = mean / se
+    p = np.array([two_sided(v) for v in z])
+    p[effort] = holm(p[effort])
+    # What a step costs is taken over all sizes: it is known far worse than c.
+    leans = [i for i, n in enumerate(names) if n.startswith("lean_")]
+    pairs = [pooled([f["b"][k + j] for f in fits.values()], [math.sqrt(f["cov"][k + j, k + j]) for f in fits.values()]) for j in range(len(leans))]
+    cost, cost_se = (dict(zip(leans, v)) for v in zip(*pairs))
+    those = np.flatnonzero(effort)
+    move, gain, spread = own_best(mean[those], se[those], *(np.array([d[i] for i in those]) for d in (cost, cost_se)))
+    print(f"\nLONG GAMES, the plain mean of {' and '.join(f'{n:,}' for n in at)} nodes: less effort over more, and each group's own best"
+          f" (in steps, above zero: less effort)\n{'group':<18}{'c':>16}{'z':>6}{'p':>6}{'cost':>16}{'best at':>9}{'promise':>9}")
+    for j in np.argsort(-np.abs(z[those])):
+        i = those[j]
+        passes = p[i] < 0.05 and len({v > 0 for v in c[:, i]}) == 1
+        print(f"{names[i][5:]:<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}{cost[i]:>+9.1f} +/-{1.96 * cost_se[i]:>3.1f}"
+              f"{move[j]:>+9.2f}{gain[j]:>+9.2f}" + (f"  WRONG SIDE: {'less' if mean[i] > 0 else 'more'} effort is better" if passes else ""))
+    for i in np.flatnonzero(~effort):
+        print(f"{names[i].removeprefix('lean_'):<18}{mean[i]:>+9.1f} +/-{1.96 * se[i]:>3.1f}{z[i]:>+6.1f}{p[i]:>6.2f}  (p not corrected)")
+    print(f"\nspread of the true c between the groups {spread:.1f} Elo; the set of all own bests promises {gain.sum():+.1f} Elo (tunes have kept 0.4 to 1 of theirs)")
+    print("its values: " + ", ".join(f"{n} {a} -> {b}" for n, (a, b) in moved_values({names[i][5:]: m for i, m in zip(those, move)}, widths).items() if a != b))
+
+
+# Plies a game, nodes a second of four games on a runner with the tune build, and the variance of a
+# pair by nodes: from our matches and factorials of 24 to 27 December.
+PLIES, SPEED = 133, 3.8e6
+
+
+def variance(nodes):
+    return 0.45 - 0.0275 * math.log2(nodes / 100000)
+
+
+def power(a):
+    sizes = sizes_of(a.sizes)
+    hours = [2 * PLIES * nodes / SPEED / 3600 for nodes, _ in sizes]
+    rounds = a.hours / sum(h * share for h, (_, share) in zip(hours, sizes))
+    seen = 1 - a.cost_share + a.cost_share / 4
+    errors, x = [], []
+    for (nodes, share), h in zip(sizes, hours):
+        pairs = rounds * share
+        sd = PAIR_ELO * math.sqrt(variance(nodes))
+        errors.append(sd / math.sqrt(pairs * seen))
+        x.append(math.log2(nodes))
+        cost = f"+/- {1.96 * sd / math.sqrt(pairs * a.cost_share):.1f}" if a.cost_share else "-"
+        print(f"{nodes:>9,} nodes: {2 * pairs:>7.0f} games in {pairs * h:>5.0f} machine hours, less over more +/- {1.96 * errors[-1]:.1f}, cost of a step {cost}")
+    late = [e for e, (n, _) in zip(errors, sizes) if n >= LONG]
+    if late:
+        joined = math.sqrt(sum(e * e for e in late)) / len(late)
+        print(f"long games (plain mean from {LONG:,} nodes on): +/- {1.96 * joined:.2f}; a group passes from about {3 * joined:.1f} on")
+    w = [1 / e ** 2 for e in errors]
+    mean = sum(u * v for u, v in zip(w, x)) / sum(w)
+    steep = 1 / math.sqrt(sum(u * (v - mean) ** 2 for u, v in zip(w, x))) if len(x) > 1 else 0
+    print(f"slope +/- {1.96 * steep:.2f} a doubling, {4 * 1.96 * steep:.1f} over four of them; change between the last size and 100,000 alone "
+          f"+/- {1.96 * math.hypot(errors[-1], next((e for e, (n, _) in zip(errors, sizes) if n == 100000), 0)):.1f}")
+
+
+def simulate(a):
+    """Known worths in, games of chance, the fit: how far off is it, and are its margins honest?"""
+    import numpy as np
+    names = [f"lean_g{i}" for i in range(19)] + ["lean_loud_a", "lean_loud_b", "lean_empty_a", "lean_empty_b", "f_rule"]
+    rng, off, sums, kept = random.Random(a.seed), [], [], []
+    for _ in range(a.runs):
+        c = np.array([rng.gauss(0, 6) if n.startswith("lean_g") else 5.0 if n == "f_rule" else 0.0 for n in names])
+        cost = np.array([rng.uniform(2, 8) if n.startswith("lean_g") else 0.0 for n in names])
+        rows = []
+        for k in range(a.pairs):
+            kind, plus, minus = draw(rng, names, a.cost_share, a.tilt)
+            worth = [sum(LEVEL[s] * v / 2 - abs(LEVEL[s]) * w for s, v, w in zip(side, c, cost)) for side in (plus, minus)]
+            chance = 1 / (1 + 10 ** ((worth[1] - worth[0]) / 400))
+            results = [1 if (u := rng.random()) < chance - 0.3 else 0 if u > chance + 0.3 else None for _ in range(2)]
+            rows.append([k, 1, 1, kind, plus, minus, results.count(1), results.count(0), results.count(None), []])
+        f, k = fit(rows, names), len(names)
+        se = np.sqrt(np.diag(f["cov"]))
+        off.append(np.concatenate([(f["b"][:k] - c) / se[:k], (f["b"][k:] - cost[:-1]) / se[k:]]))
+        ones = np.array([is_effort(n) for n in names])
+        move, gain, _ = own_best(f["b"][:k][ones], se[:k][ones], f["b"][k:][ones[:-1]], se[k:][ones[:-1]])
+        true_c, true_cost = c[ones], cost[ones]
+        kept.append((gain.sum(), (true_c * move / 2 - true_cost * move ** 2).sum(), (true_c ** 2 / 16 / true_cost).sum()))
+        sums.append((ones @ (f["b"][:k] - c)) / math.sqrt(ones @ f["cov"][:k, :k] @ ones))
+        last = (1.96 * se[:19].mean(), 1.96 * se[k:].mean(), 1.96 * math.sqrt(ones @ f["cov"][:k, :k] @ ones))
+    off = np.array(off)
+    print(f"{a.runs} runs of {a.pairs} pairs: misses in units of their error, mean {off.mean():+.3f}, spread {off.std():.3f} (0 and 1 are right); "
+          f"directions {off[:, :len(names)].std():.3f}, costs {off[:, len(names):].std():.3f}, the sum {np.std(sums):.3f}")
+    print("the set of all own bests: promised %+.1f, truly worth %+.1f, the most there is %+.1f Elo" % tuple(np.mean(kept, 0)))
+    print("margins: direction +/- %.1f, cost +/- %.1f, sum +/- %.1f" % last)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--engine", required=True, help="built with --features tune")
+    r.add_argument("--out", required=True, help="new file, one line per pair")
+    r.add_argument("--sizes", required=True, metavar="NODES:SHARE,...", help="nodes a move, and how many pairs of each go together")
+    r.add_argument("--widths", default="", metavar="GROUP=QUARTERS,...", help="another step than 4 quarters for these groups")
+    r.add_argument("--out-of-play", default="", help="groups or switches that stay as today, by commas")
+    r.add_argument("--seed", default="1")
+    r.add_argument("--cpus", help="as 0-3 (default: every CPU)")
+    r.add_argument("--nice", type=int, default=10)
+    r.add_argument("--pairs", type=int, default=10 ** 9, help="stop after this many (default: when told to)")
+    for name, what in (("costs", costs), ("analyse", analyse)):
+        s = sub.add_parser(name)
+        s.add_argument("sources", nargs="+", help="runs on GitHub, or directories with the files of `run`")
+        s.add_argument("--bench", type=int, help="the bench every chain must have")
+        s.set_defaults(do=what)
+    w = sub.add_parser("power")
+    w.add_argument("--sizes", required=True)
+    w.add_argument("--hours", type=float, required=True, help="machine hours of games")
+    m = sub.add_parser("simulate")
+    m.add_argument("--pairs", type=int, default=6000)
+    m.add_argument("--runs", type=int, default=20)
+    m.add_argument("--seed", type=int, default=1)
+    for s in (r, w, m):
+        s.add_argument("--cost-share", type=float, default=0.2, help="share of the pairs that ask what a step costs")
+    for s in (r, m):
+        s.add_argument("--tilt", type=float, default=0.2, help="how far the groups of effort lean together in a mirrored pair")
+    r.set_defaults(do=run)
+    w.set_defaults(do=power)
+    m.set_defaults(do=simulate)
+    a = ap.parse_args()
+    a.do(a)
+
+
+if __name__ == "__main__":
+    main()

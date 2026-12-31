@@ -65,6 +65,13 @@ def parse_cpus(text):
     return cpus
 
 
+def one_game_a_group(cpus, threads):
+    """Groups of as many CPUs as an engine has threads: only one side of a game thinks at a time."""
+    if len(cpus) < threads:
+        sys.exit(f"{threads} threads need {threads} CPUs, here are {len(cpus)}")
+    return [",".join(map(str, cpus[i:i + threads])) for i in range(0, len(cpus) - threads + 1, threads)]
+
+
 def engine_params(engine):
     out = subprocess.run([engine], input="uci\nquit\n", capture_output=True, text=True, timeout=60).stdout
     options = {}
@@ -150,15 +157,15 @@ def remote_host(spec, book, n_book, local_bench):
 
 
 def play(host, cpu, args, point, pgn, config):
-    """One point: `args.pairs` game pairs from consecutive openings, or as many as the point says."""
+    """One point: `args.pairs` game pairs from consecutive openings."""
     opts = [f"option.{k}={v}" for k, v in args.fixed.items()]
     cmd = ["fastchess"]
     for side in ("plus", "minus"):
         cmd += ["-engine", f"cmd={host.engine}", f"name={side}"] + [f"option.{k}={v}" for k, v in point[side].items()]
     limit = [f"nodes={args.nodes}"] if args.nodes else [f"tc={args.tc}", f"timemargin={args.timemargin}"]
-    cmd += ["-each", *limit, f"option.Hash={args.hash}", "option.Threads=1", *opts,
+    cmd += ["-each", *limit, f"option.Hash={args.hash}", *([] if "Threads" in args.fixed else ["option.Threads=1"]), *opts,
             "-openings", f"file={host.book}", "format=epd", "order=sequential", f"start={point['opening']}",
-            "-games", "2", "-rounds", str(point.get("pairs", args.pairs)), "-repeat", *ADJUDICATION,
+            "-games", "2", "-rounds", str(args.pairs), "-repeat", *ADJUDICATION,
             "-concurrency", "1", "-recover", "-ratinginterval", "0", "-srand", str(point["k"] + 1),
             "-config", f"outname={config}"]
     if pgn:
@@ -185,11 +192,7 @@ class Tuner:
         # Reentrant: `timeout` signals the process and then its group, so a
         # second TERM can interrupt `halt` in the thread that holds the lock.
         self.lock = threading.RLock()
-        # Every k below `claimed` was handed to a worker; those in `open` have not come back. Workers finish
-        # out of turn, so the number of finished pairs alone does not say which were played.
-        self.claimed = state.get("claimed", state["pairs"])
-        self.open = set(state.get("open", []))
-        self.again = sorted(self.open)  # what an interruption cut off comes first
+        self.claimed = state["pairs"]
         self.stop = threading.Event()
         self.procs = set()
         self.error = None
@@ -202,16 +205,12 @@ class Tuner:
         """Claim the next pair indices and build the two engines' values."""
         args, params = self.args, self.state["params"]
         with self.lock:
-            if self.stop.is_set() or not self.again and self.claimed >= self.state["n_pairs"]:
+            if self.claimed >= self.state["n_pairs"] or self.stop.is_set():
                 return None
-            if self.again:
-                k = self.again.pop(0)
-            else:
-                k = self.claimed
-                self.claimed += args.pairs
-            self.open.add(k)
+            k = self.claimed
+            self.claimed += args.pairs
             rng = random.Random(f"{args.seed}:{k}")
-            point = {"k": k, "pairs": min(args.pairs, self.state["n_pairs"] - k), "plus": {}, "minus": {}, "move": {}, "flip": {},
+            point = {"k": k, "plus": {}, "minus": {}, "move": {}, "flip": {},
                      "opening": rng.randrange(self.state["book_lines"] - args.pairs + 1) + 1}
             for name in self.names:
                 p = params[name]
@@ -234,9 +233,7 @@ class Tuner:
                 p["theta"] = min(p["max"], max(p["min"], p["theta"] + d))
                 p["drift"] += d
                 p["var"] += (point["move"][name] * result) ** 2
-            st["pairs"] += point["pairs"]
-            self.open.discard(point["k"])
-            st["claimed"], st["open"] = self.claimed, sorted(self.open)
+            st["pairs"] += self.args.pairs
             st["games"] += wins + losses + draws
             st["wins"] += wins
             st["losses"] += losses
@@ -294,7 +291,7 @@ class Tuner:
                     break
                 if proc.returncode:
                     raise RuntimeError(f"fastchess exited with {proc.returncode}:\n" + out[-2000:])
-                self.apply(point, *parse_result(out, point.get("pairs", self.args.pairs)))
+                self.apply(point, *parse_result(out, self.args.pairs))
             except Exception as e:  # stop the whole run; the state holds every finished point
                 with self.lock:
                     self.error = self.error or f"{host.name} cpu {cpu}: {e}"
@@ -370,6 +367,8 @@ def main():
     ap.add_argument("--tc", default="3+0.03", help="clock, on the node clock unless --node-time 0")
     ap.add_argument("--node-time", type=int, default=4000,
                     help="node clock rate, nodes per millisecond, the same for both sides (0: wall clock)")
+    ap.add_argument("--threads", type=int, default=1,
+                    help="search threads of each side: a game takes as many CPUs, --node-time is still that of one thread")
     ap.add_argument("--timemargin", type=int, default=120000,
                     help="fastchess's per-move grace in ms; the node clock is kept by the engine itself")
     ap.add_argument("--nodes", type=int, help="fixed nodes per move instead of a clock")
@@ -405,12 +404,14 @@ def main():
     if args.nodes is not None and args.nodes < 1:
         ap.error("--nodes must be positive")
     args.fixed = dict(kv.split("=", 1) for kv in args.option)
-    own = {"Threads", "Hash", "NodeTime", "EvalFile"} & set(args.fixed)
-    if own:
-        ap.error(f"--option {', '.join(sorted(own))}: set here, not by --option (--hash, --node-time, --net; a tune has one "
-                 "thread a side, and its rate and constants are for one)")
     if args.net:
         args.fixed["EvalFile"] = str(Path(args.net).resolve())
+    if args.threads < 1:
+        ap.error("--threads must be positive")
+    if args.threads > 1:
+        # The engine's node clock counts the nodes of all its threads.
+        args.node_time *= args.threads
+        args.fixed["Threads"] = str(args.threads)
     if args.nodes is None and args.node_time:
         args.fixed["NodeTime"] = str(args.node_time)
     args.engine = str(Path(args.engine).resolve())
@@ -423,6 +424,8 @@ def main():
              # A gated constant named in --only with its switch off changes nothing: a placebo.
              if (n not in GATED or GATED[n] in on or n in (args.only or []))
              and not (args.nodes and n.startswith("tm_"))     # time management only on a clock
+             # Of a constant with another value for several threads, the one that is played.
+             and not (n.endswith("_several") if args.threads == 1 else n + "_several" in steps)
              and n not in args.fixed and n not in args.exclude
              and (not args.only or n in args.only)]
     invalid = set(args.only or []) - set(names)
@@ -468,6 +471,8 @@ def main():
     cpus = parse_cpus(args.cpus)
     if not cpus and (ROOT / "data" / "affinity-nets").exists():
         cpus = parse_cpus((ROOT / "data" / "affinity-nets").read_text().strip())
+    if args.threads > 1:
+        cpus = one_game_a_group(cpus or list(range(os.cpu_count() or 1)), args.threads)
     local = Host("local", args.engine, book, cpus or [None] * (os.cpu_count() or 1))
     slots = [(local, cpu) for cpu in local.cpus[:len(local.cpus) if args.concurrency is None else args.concurrency]]
     local_bench = None
@@ -478,7 +483,7 @@ def main():
         remote_steps = {m.group(1): float(m.group(2)) for m in re.finditer(r"info string spsa (\S+) step ([\d.]+)", out)}
         if remote_steps != steps:
             raise SystemExit(f"{host.name}: its engine has other tunable constants than {args.engine}")
-        slots += [(host, cpu) for cpu in host.cpus]
+        slots += [(host, cpu) for cpu in (one_game_a_group(host.cpus, args.threads) if args.threads > 1 else host.cpus)]
 
     if args.pgn == "auto":
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -490,6 +495,7 @@ def main():
     noise, sig = forecast(n_pairs, args.pairs, args.r_end)
     print(f"{len(names)} constants, {n_pairs} pairs in points of {args.pairs}, "
           f"{'nodes=%d' % args.nodes if args.nodes else args.tc + (' node clock %d/ms' % args.node_time if args.node_time else ' wall clock')}, "
+          f"{'%d threads a side, ' % args.threads if args.threads > 1 else ''}"
           f"{len(slots)} workers ({', '.join(sorted({h.name for h, _ in slots}))})")
     print(f"expected over the run: noise sd {noise:.2f} steps; a constant whose step is worth 1 Elo moves "
           f"{sig:.2f} steps", flush=True)

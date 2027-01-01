@@ -537,7 +537,8 @@ def pin(ref):
 
 def publish_net(path):
     """Upload a local net to the nets-test prerelease; return its URL."""
-    repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
+    # Not `gh repo view`: it names this folder's repository, whatever GH_REPO says.
+    repo = gh("api", "repos/{owner}/{repo}", "-q", ".full_name")
     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
     base = os.path.basename(path)
     stem, ext = os.path.splitext(base)

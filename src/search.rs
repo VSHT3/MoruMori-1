@@ -2116,7 +2116,13 @@ impl Worker {
             best = beta + (best - beta) * qs_keep() / 100;
         }
         let bound = if best >= beta { BOUND_LOWER } else { BOUND_UPPER };
-        self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
+        // What the table knows as "at least", and no move here has beaten, is not "at most".
+        let known = !in_check
+            && best_move.is_none()
+            && entry.is_some_and(|e| e.bound == BOUND_LOWER && e.score == best && best > static_eval);
+        if !known {
+            self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
+        }
         self.no_less(pos, ply, best.max(least))
     }
 
@@ -3900,6 +3906,20 @@ mod count_tests {
         };
         assert_eq!(nodes(take), 1);
         assert!(nodes(Move::NONE) > 1);
+    }
+
+    /// Quiescence stands on a lower bound of the hash table that no move of its own
+    /// beats: that bound stays, and does not come back as an upper one.
+    #[test]
+    fn at_least_does_not_become_at_most() {
+        crate::tests::init();
+        let pos = Position::from_fen("6k1/5ppp/8/8/8/8/3P1PPP/6K1 w - - 0 1").unwrap();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let raw = w.evaluate(&pos, 1);
+        w.sh.tt.store(pos.table_key(), pos.parse_move("d2d4").unwrap(), raw + 50, raw, 2, BOUND_LOWER, false, 1);
+        assert_eq!(w.qsearch(&pos, raw + 100, raw + 101, 1), raw + 50);
+        let e = w.probe(&pos, 1).unwrap();
+        assert_eq!((e.bound, e.depth, e.score), (BOUND_LOWER, 2, raw + 50));
     }
 
     /// A lead that only the correction makes cuts nothing, and an upper bound in

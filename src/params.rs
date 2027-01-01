@@ -168,7 +168,7 @@ params! {
     eff_quiet_base = 39, -120, 250, 9.0;
     eff_quiet_div = 260, 150, 400, 12.0;
     // For the depth of a late quiet, count its place among the quiets alone.
-    f_quiet_place = 0, 0, 1;
+    f_quiet_place = 1, 0, 1;
     eff_noisy_base = -3, -150, 120, 9.0;
     eff_noisy_div = 317, 200, 550, 16.0;
     // Facts about the node. Positive terms take depth away.

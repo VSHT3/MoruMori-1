@@ -34,7 +34,7 @@ record carries bit 3 of byte 27 without bit 2; `leaf_start` in `train.py`
 finds it. All its records are trained on like any others.
 
 With `lines N`, N games in a thousand start not from random moves but from an
-opening line that our own search chose move by move (`src/lines.rs`), 10 to 17
+opening line that our own search chose move by move (`src/lines.rs`), 12 to 20
 plies long, now and then a few more. `<file>.starts` holds the key of the
 position each of these games began at (8 bytes, little-endian). One line in
 twenty is never played: a key that 20 divides belongs to exams. `lines N exam`
@@ -44,6 +44,10 @@ begins two games alike.
 
 With `until MEN N`, positions are written only while MEN or more men are on the
 board; the rest of the game is played with N nodes a move, for the result alone.
+
+With `thin N M`, one position of a game in N, by lot, is searched with the full
+budget and trained on; the other moves are played with M nodes and their
+positions marked, so that the trainer skips them. More games for the same nodes.
 
 `.github/workflows/selfplay.yml` plays a line of `datagen` on many runners at
 once, each with a seed of its own, checks every file (`scripts/selfplay_check.py`)

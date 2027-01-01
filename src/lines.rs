@@ -24,10 +24,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
-/// A line has at least so many plies, drawn anew for each.
-const PLIES: std::ops::RangeInclusive<usize> = 10..=17;
-/// A line of the book that is not in its band by then is given up.
-const LONGEST: usize = 20;
+/// A line that has not ended so many plies after the longest that is drawn is
+/// given up.
+const BEYOND: usize = 3;
 /// How moves are chosen.
 #[derive(Clone, Copy)]
 pub struct Taste {
@@ -38,12 +37,16 @@ pub struct Taste {
     heat: [f64; 2],
     /// No move is played that loses more than this many centipawns.
     most_loss: i32,
+    /// A line has at least so many plies, drawn anew for each between the two.
+    plies: [usize; 2],
 }
 const COOL: usize = 12;
 /// A book is made once and holds some thousand lines: the best we can do.
-const FOR_A_BOOK: Taste = Taste { nodes: 40_000, heat: [8.0, 4.0], most_loss: 20 };
-/// The generator needs millions that differ, and a game costs it little.
-pub const FOR_GAMES: Taste = Taste { nodes: 1000, heat: [12.0, 7.0], most_loss: 25 };
+const FOR_A_BOOK: Taste = Taste { nodes: 40_000, heat: [8.0, 4.0], most_loss: 20, plies: [10, 17] };
+/// The generator needs millions that differ, and a game costs it little: of
+/// 20,000 lines 53 end where another did. With the book's lengths and a heat of
+/// 12 and 7 it was 842, for about 3 centipawns less lost a move.
+pub const FOR_GAMES: Taste = Taste { nodes: 1000, heat: [16.0, 10.0], most_loss: 35, plies: [12, 20] };
 /// A line in which one side leads by more is no opening any more.
 const MOST_LEAD: i32 = 150;
 /// So many positions are remembered at most (some 100 bytes each).
@@ -108,8 +111,9 @@ impl Lines {
     /// lines have, and there is none if it meets none.
     pub fn draw(&mut self, rng: &mut Rng, exam: bool) -> Option<Line> {
         let mut line = Line::new();
-        let plies = if exam { *PLIES.start() } else { PLIES.start() + rng.below(PLIES.count()) };
-        let longest = if exam { *PLIES.end() } else { LONGEST };
+        let [shortest, longest] = self.taste.plies;
+        let plies = if exam { shortest } else { self.length(rng) };
+        let longest = if exam { longest } else { longest + BEYOND };
         loop {
             let ply = line.history.len();
             let end = ply >= plies && !line.pos.in_check() && set_aside(line.pos.hash) == exam;
@@ -122,6 +126,12 @@ impl Lines {
             let choice = self.choice(&line.pos);
             self.step(&mut line, &choice, rng)?;
         }
+    }
+
+    /// How many plies a line is to have.
+    fn length(&self, rng: &mut Rng) -> usize {
+        let [shortest, longest] = self.taste.plies;
+        shortest + rng.below(longest - shortest + 1)
     }
 
     /// Plays one move more.
@@ -236,7 +246,7 @@ impl Lines {
     /// its score there.
     fn for_book(&mut self, rng: &mut Rng, tried: &mut Option<(String, i32)>) -> Option<Line> {
         let mut line = Line::new();
-        let plies = PLIES.start() + rng.below(PLIES.count());
+        let plies = self.length(rng);
         loop {
             let choice = self.choice(&line.pos);
             let end = line.history.len() >= plies && !line.pos.in_check();
@@ -251,7 +261,7 @@ impl Lines {
             {
                 return Some(line);
             }
-            if line.history.len() == LONGEST {
+            if line.history.len() == self.taste.plies[1] + BEYOND {
                 return None;
             }
             self.step(&mut line, &choice, rng)?;
@@ -388,7 +398,7 @@ pub fn book(args: &[String]) {
     for i in (1..book.len()).rev() {
         book.swap(i, rng.below(i + 1));
     }
-    for ply in 1..=LONGEST {
+    for ply in 1..=taste.plies[1] + BEYOND {
         let there: Vec<u64> = book.iter().filter_map(|l| l.history.iter().chain([&l.pos.hash]).nth(ply).copied()).collect();
         let different = there.iter().collect::<HashSet<_>>().len();
         eprintln!("ply {ply:2}: {different} different positions in {} lines", there.len());
@@ -443,7 +453,7 @@ mod tests {
                 assert_eq!(Position::from_fen(&fen).unwrap().hash, pos.hash, "{fen}");
                 assert!(!pos.in_check() && pos.legal_moves().len > 0 && set_aside(pos.hash) == exam, "{fen}");
                 let plies = line.history.len();
-                assert!((*PLIES.start()..=LONGEST).contains(&plies) && line.moves.len() == plies, "{fen}");
+                assert!((FOR_GAMES.plies[0]..=FOR_GAMES.plies[1] + BEYOND).contains(&plies) && line.moves.len() == plies, "{fen}");
                 assert!(line.history.iter().all(|&h| h != pos.hash), "{fen}");
             }
         }

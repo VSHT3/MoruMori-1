@@ -257,10 +257,39 @@ fn static_exchange() {
     }
 }
 
+#[test]
+fn a_recapture_must_answer_the_uncovered_check() {
+    init();
+    let pos = Position::from_fen("RB4k1/P1p2ppp/8/1n6/8/8/8/2K5 w - - 0 1").unwrap();
+    let mv = pos.parse_move("b8c7").unwrap();
+    let mut next = pos;
+    next.make(mv);
+    assert!(next.in_check() && next.legal_moves().len == 0);
+    assert_eq!(see_value(&pos, mv), 100);
+    // A king that steps out of the line may still take back.
+    let pos = Position::from_fen("RBk5/2p5/8/8/8/8/8/2K5 w - - 0 1").unwrap();
+    assert_eq!(see_value(&pos, pos.parse_move("b8c7").unwrap()), -230);
+}
+
+#[test]
+fn promotion_inside_an_exchange() {
+    init();
+    for (fen, mv, gain) in [
+        ("7k/8/8/8/8/3R4/K1p5/3r4 w - - 0 1", "d3d1", -850),
+        ("r2n4/2P4k/8/8/8/8/8/3Q2K1 w - - 0 1", "d1d8", 320),
+        // Taking the new queen back cancels the gain from promotion.
+        ("7k/8/8/8/8/3R4/K1p1B3/3r4 w - - 0 1", "d3d1", 100),
+    ] {
+        let pos = Position::from_fen(fen).unwrap();
+        assert_eq!(see_value(&pos, pos.parse_move(mv).unwrap()), gain, "{mv} in {fen}");
+    }
+}
+
 /// What `side` gains by the exchange on `to`, where a piece worth `standing`
 /// waits to be taken: the definition itself, one capture at a time. Pieces in
-/// `held` take no part in it, but a king may not take what they guard.
-fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i32, held: u64) -> i32 {
+/// `held` take no part in it, but a king may not take what they guard. With
+/// `queens` a pawn that takes becomes one.
+fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i32, held: u64, queens: bool) -> i32 {
     let attackers = |occ: u64, c: usize| pos.attackers_to(to, occ) & occ & pos.colors[c];
     for pt in PAWN..=KING {
         let kind = attackers(occ, side) & pos.pieces[pt] & !held;
@@ -271,16 +300,17 @@ fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i3
         if pt == KING && attackers(left, side ^ 1) != 0 {
             return 0;
         }
-        return (standing - plain_exchange(pos, to, left, side ^ 1, SEE_VALUE[pt], held)).max(0);
+        let placed = if queens && pt == PAWN { QUEEN } else { pt };
+        let won = standing + SEE_VALUE[placed] - SEE_VALUE[pt];
+        return (won - plain_exchange(pos, to, left, side ^ 1, SEE_VALUE[placed], held, queens)).max(0);
     }
     0
 }
 
 /// Every piece without which its king would stand in reach of another piece: ours
-/// before the move, theirs once the piece has gone from `from` to `to`. Not if
-/// `to` lies on that line, along which a pinned piece may move.
-fn plain_pins(pos: &Position, from: usize, to: usize) -> u64 {
-    let moved = pos.occ() & !bit(from) | bit(to);
+/// before the move, theirs after it, when the board is `moved`. Not if `to` lies
+/// on that line, along which a pinned piece may move.
+fn plain_pins(pos: &Position, to: usize, moved: u64) -> u64 {
     let mut pins = 0;
     for piece in (0..64).filter(|&sq| sq != to && moved & bit(sq) != 0) {
         let side = pos.piece_on(piece) / 6;
@@ -312,7 +342,15 @@ fn plain_see(pos: &Position, mv: Move) -> i32 {
         standing = SEE_VALUE[mv.promo_type()];
         won += standing - SEE_VALUE[PAWN];
     }
-    won - plain_exchange(pos, to, occ, pos.stm ^ 1, standing, plain_pins(pos, from, to))
+    let them = pos.stm ^ 1;
+    let mut held = plain_pins(pos, to, occ);
+    // The move has uncovered a check: only the king can take and be out of it.
+    let king = pos.king_sq(them);
+    if pos.attackers_to(king, occ) & occ & pos.colors[pos.stm] != 0 {
+        held |= pos.colors[them] & !bit(king);
+    }
+    let queens = bit(to) & (RANK_1 | RANK_8) != 0;
+    won - plain_exchange(pos, to, occ, them, standing, held, queens)
 }
 
 #[test]

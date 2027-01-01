@@ -549,6 +549,16 @@ fn gcd(a: i64, b: i64) -> i64 {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
+/// Told only the opponent's clock, take ours to be the same, the increment with it.
+fn share_clock(limits: &mut Limits, stm: usize) {
+    if limits.time[stm].is_none() && limits.time[stm ^ 1].is_some() {
+        limits.time[stm] = limits.time[stm ^ 1];
+        if limits.inc[stm] == 0 {
+            limits.inc[stm] = limits.inc[stm ^ 1];
+        }
+    }
+}
+
 fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
     // The time runs from here, also while helpers of the last search finish.
     let mut limits = Limits { overhead, start: Some(Instant::now()), ..Limits::default() };
@@ -754,9 +764,7 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 } else {
                     let mut limits = parse_go(&tokens[1..], engine.overhead);
                     limits.searchmoves = searchmoves(&tokens[1..], &engine.pos);
-                    // Told only the opponent's clock, take ours to be the same.
-                    let stm = engine.pos.stm;
-                    limits.time[stm] = limits.time[stm].or(limits.time[stm ^ 1]);
+                    share_clock(&mut limits, engine.pos.stm);
                     engine.settle();
                     engine.go_async(limits);
                 }
@@ -948,6 +956,22 @@ mod tests {
             let mut limits = go(now);
             gui.go(&pos, &mut limits);
             assert_eq!(limits.gui_cost > 0, name == "a slow GUI", "{name}");
+        }
+    }
+
+    /// An app that tells only one clock means it for both sides, and never in place of
+    /// what it says of ours.
+    #[test]
+    fn the_only_clock_told_is_for_both() {
+        for (line, time, inc) in [
+            ("wtime 60000 winc 600", Some(60_000), 600),
+            ("wtime 60000 winc 600 binc 300", Some(60_000), 300),
+            ("wtime 60000 winc 600 btime 9000", Some(9_000), 0),
+            ("winc 600", None, 0),
+        ] {
+            let mut limits = parse_go(&line.split(' ').collect::<Vec<_>>(), 0);
+            share_clock(&mut limits, BLACK);
+            assert_eq!((limits.time[BLACK], limits.inc[BLACK]), (time, inc), "{line}");
         }
     }
 

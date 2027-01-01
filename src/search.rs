@@ -380,7 +380,9 @@ impl Limits {
             // Moves take a little over their share on average, so the clock
             // is shared among two more than are left. And a run of long
             // searches must not starve the last moves before the control: a
-            // tighter hard stop.
+            // tighter hard stop. (Of more than forty only forty count: a game is mostly
+            // over before such a control. Of 80 moves the first forty so get about half
+            // of the clock, by an even share two fifths, without any control two thirds.)
             let base = t / (mtg.clamp(1, 40) + 2) + self.inc[stm];
             (t, base, soft * 6 / 5, base * 3, t / 2, portion(men, mtg))
         } else {
@@ -3337,7 +3339,8 @@ impl Worker {
         let (mut soft_ms, mut managed) = (u64::MAX, false);
         self.hard_ms = u64::MAX;
         self.node_limit = limits.nodes.unwrap_or(u64::MAX);
-        if main {
+        // (An app may tell the clocks with "go infinite" too: that one thinks until `stop`.)
+        if main && !limits.infinite {
             if let Some(mt) = limits.movetime {
                 self.hard_ms = mt.saturating_sub(limits.overhead).max(1);
             } else if let Some((soft, hard)) = limits.budget(pos.stm, pos.occ().count_ones()) {
@@ -4617,6 +4620,20 @@ mod slow_tests {
             assert_eq!(w.stopped, ends, "{pondered} ms, by the clock: {clocked}");
             assert_eq!(w.hard_ms, 12_700 + pondered);
         }
+    }
+
+    /// "go infinite" has no clock, also if one is told with it.
+    #[test]
+    fn no_clock_ends_an_infinite_search() {
+        deep(|| {
+            for infinite in [false, true] {
+                let mut w = Worker::new(0, Shared::new(1, 1));
+                let limits = Limits { time: [Some(60_000); 2], infinite, depth: Some(6), silent: true, ..Limits::default() };
+                w.iterate(&Position::startpos(), &limits);
+                assert_eq!(w.hard_ms == u64::MAX, infinite);
+                assert_eq!(w.target_ms == f64::MAX, infinite);
+            }
+        });
     }
 
     /// Whatever the clocks say, no move may take longer than its own clock

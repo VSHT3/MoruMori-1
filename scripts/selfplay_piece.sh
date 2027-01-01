@@ -5,8 +5,9 @@
 #   scripts/selfplay_piece.sh ENGINE BENCH NAME MINUTES OUT [datagen options...]
 #
 # Writes OUT/NAME-<UTC time>.bin and .bin.moves, with `lines` also .bin.starts,
-# OUT/SHA256SUMS and OUT/piece.json. The files are the same kind as those of our own machines, so
-# the options must be the generation's line word for word, `moves` included.
+# .bin.note (build, network, options, seed), OUT/SHA256SUMS and OUT/piece.json.
+# The files are the same kind as those of our own machines, so the options must
+# be the generation's line word for word, `moves` included. REF: the commit built.
 set -euo pipefail
 [ $# -ge 6 ] || { sed -n '2,10p' "$0"; exit 2; }
 engine=$(readlink -f "$1") bench=$2 name=$3 minutes=$4 out=$5
@@ -33,6 +34,9 @@ seconds=$(($(date +%s) - start)) rows=$(($(stat -c %s "$file") / 32))
   { echo "rows and moves do not fit"; exit 1; }
 python3 "$check" "$file"
 rm -rf data # the journal of games, of no use here
+net=$(dirname "$engine")/../../nets/MoruMori-1.nnue
+printf 'build: %s, bench %s\nnetwork: %s\noptions: %s\nmachine: GitHub, %s threads\nrows: %d\n' \
+  "${REF:-not said}" "$bench" "$(sha256sum < "$net" | cut -c1-16)" "$*" "$(nproc)" $rows > "$file.note"
 sha256sum "$file" "$file".* > SHA256SUMS
 printf '{"file": "%s", "rows": %d, "seconds": %d, "threads": %d, "bench": %d, "cpu": "%s", "options": "%s"}\n' \
   "$file" $rows $seconds "$(nproc)" "$bench" "$(sed -n 's/^model name[^:]*: //p' /proc/cpuinfo | head -1)" "$*" | tee piece.json

@@ -7,8 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       name:
-        description: Name of the files, with nodes and generation (gha-n20000-v035d)
+        description: Name of the files, with nodes and generation
         required: true
+        default: gha-n2000-v034m
       ref:
         description: Commit to build, its network in the tree
         required: true
@@ -18,15 +19,15 @@ on:
       line:
         description: The generation's datagen options, word for word, without threads and seed (each piece has its own)
         required: true
-        default: "nodes 20000 sibmen 250 600 1000 sibnodes 10000 siblook 8 leafstart 7 win 600 moves"
+        default: "nodes 2000 sibmen 250 600 1000 sibnodes 1000 siblook 8 leafstart 7 thin 4 500 win 600 moves lines 500 until 20 500"
       pieces:
         description: Number of runners (jobs)
         required: true
         default: "1"
       minutes:
-        description: Minutes of play (a job ends at 355, build and upload included)
+        description: Minutes of play (what a lost runner costs; a job ends at 355, build and upload included)
         required: true
-        default: "10"
+        default: "55"
       at_once:
         description: Runners at the same time, so that matches find places
         required: true
@@ -73,6 +74,7 @@ jobs:
       NAME: ${{ inputs.name }}
       BENCH: ${{ inputs.bench }}
       LINE: ${{ inputs.line }}
+      REF: ${{ inputs.ref }}
       MINUTES: ${{ inputs.minutes }}
       PIECE: ${{ matrix.piece }}
       RUN: ${{ github.run_id }}

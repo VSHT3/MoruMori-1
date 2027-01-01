@@ -2699,6 +2699,7 @@ impl Worker {
         let mut costs = [const { MaybeUninit::<u64>::uninit() }; 64];
         let mut cut_cost = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
+        let mut quiets_seen = 0;
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
         // Quiets after this many moves are left out.
@@ -2738,6 +2739,7 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
+            quiets_seen += quiet as usize;
             if !quiet {
                 seen -= std::mem::take(&mut in_vain);
             }
@@ -2777,7 +2779,8 @@ impl Worker {
             let pt = type_of(pos.piece_on(mv.from()));
 
             // ----- The facts of the move -----
-            let mut own = spare(quiet, depth, seen);
+            let by_place = spare(quiet, depth, seen);
+            let mut own = by_place;
             let hist;
             if quiet {
                 hist = self.quiet_history(pos, mv, at);
@@ -2929,9 +2932,14 @@ impl Worker {
                         }
                     }
                 }
+                // How deep a quiet is looked at goes by its place among the quiets:
+                // behind several captures it may be the first. Whether it is left
+                // out above goes by its place among all.
+                let number = if quiet { quiets_seen } else { seen };
+                spared += spare(quiet, depth, number) - by_place;
                 // Late moves are all about equally unlikely: past the first
                 // dozen the number says little more.
-                spared -= eff_many() * (seen as i32 - 12).clamp(0, 32);
+                spared -= eff_many() * (number as i32 - 12).clamp(0, 32);
                 spared += eff_short() * ((alpha - best_score).clamp(0, 256) - SHORT) / 128;
                 if root {
                     spared += eff_settled() * (self.settled.min(16) - 8) / 8;

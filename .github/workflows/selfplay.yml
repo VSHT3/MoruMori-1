@@ -9,7 +9,7 @@ on:
       name:
         description: Name of the files, with nodes and generation
         required: true
-        default: gha-n2000-v034m
+        default: gha-n2000-v036m
       ref:
         description: Commit to build, its network in the tree
         required: true
@@ -19,7 +19,7 @@ on:
       line:
         description: The generation's datagen options, word for word, without threads and seed (each piece has its own)
         required: true
-        default: "nodes 2000 sibmen 250 600 1000 sibnodes 1000 siblook 8 leafstart 7 thin 4 500 win 600 moves lines 500 until 20 500"
+        default: "nodes 2000 sibmen 250 600 500 sibnodes 1000 siblook 8 leafstart 7 thin 2 500 win 600 moves lines 500 until 20 500"
       pieces:
         description: Number of runners (jobs)
         required: true

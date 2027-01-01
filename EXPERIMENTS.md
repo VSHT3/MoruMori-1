@@ -13993,8 +13993,27 @@ much as ten. ("The same board at 2,000 and at 20,000 nodes", 2026-12-27; no matc
 - The exam: 62,257 games, 9.3 million rows, v034's source, network and settings, only
   the openings differ. Drawn 45% (v034: 33%); trained rows by men 2-7, 8-13, 14-20,
   21-26, 27-32: 7.9, 16.4, 25.7, 27.0, 22.9% (v034: 7.5, 14.4, 22.6, 24.6, 30.9).
+- **More varied since 2027-01-01,** because billions of different rows are wanted. Own
+  lines of v034's engine, as above, began 224,547 games at 64% different places, and
+  3.1% of 10 million trained rows from them were boards seen before, more with every
+  file. Of 12,000 lines 13% repeat with that engine, 3% with today's. Lines are now 12
+  to 20 plies long with a heat of 16 falling to 10 and up to 35 cp worse; of 20,000
+  lines:
+
+  | Heat, most lost, plies | repeat | a move loses, cp (200,000 nodes, 500 moves) |
+  |---|---|---|
+  | 12 to 7, 25, 10 to 17 (before) | 4.2% | 10.4 +/- 1.5 |
+  | 16 to 10, 35, 10 to 17 | 0.8% | 14.8 +/- 2.0 |
+  | 12 to 7, 25, 12 to 20 | 1.9% | 12.1 +/- 1.6 |
+  | **16 to 10, 35, 12 to 20** | **0.3%** | 13.6 +/- 1.5 |
+
+  In two files of an hour (27 million trained rows) 0.42% of the rows from own lines
+  and 0.15% of those after random plies are repeats.
+- `thin N M` came back from `data/v034` with it. Generation v036m: today's search and
+  network, `thin 2 500`, `sibmen 250 600 500`, half the games from own lines, `until 20
+  500`: 55% of the records are trained rows, 52% of them beside the games.
 - Verdict: open. No network has been trained on such games.
-- Code: `data/own-lines`; on v034's source `data/v034-lines`.
+- Code: `data/own-lines`, `data/thin-lines`; on v034's source `data/v034-lines`.
 
 ### A first look before the search of a side position (`datagen ... siblook N`)
 

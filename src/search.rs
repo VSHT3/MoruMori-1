@@ -2435,7 +2435,9 @@ impl Worker {
         }
 
         // The hash move will be tested against the others: a deep enough
-        // score says it is good.
+        // score says it is good. No line grows beyond twice the depth of the
+        // iteration. (Like idea for that: Stockfish, Obsidian, PlentyChess,
+        // Integral, Caissa, Starzix.)
         let test_hash = !root
             && !testing
             && depth >= se_depth() + former_pv as i32
@@ -2484,6 +2486,7 @@ impl Worker {
         let mut at = None;
         if !pv_node && !in_check && !testing {
             // Null move: if passing still beats beta, the position is too good.
+            // (Reckless too does not pass where the hash move will be tested.)
             if depth >= 3
                 && cut_node
                 && !test_hash
@@ -3008,6 +3011,7 @@ impl Worker {
                 self.stack[s].spared = 0;
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
+                    // (Like idea: Stockfish, Obsidian, PlentyChess, Stormphrax.)
                     if !root {
                         new_depth += (score > best_score + again_deeper() + 2 * new_depth) as i32;
                         // The evaluation after the move had promised as much
@@ -3114,6 +3118,7 @@ impl Worker {
 
         // A score far above beta from a shallow search is less certain than
         // its size suggests: pull it towards beta.
+        // (Like idea: Stockfish, PlentyChess, Viridithas, Stormphrax, Integral.)
         if best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
             best_score = (best_score * depth * 128 + beta * beta_weight()) / (depth * 128 + beta_weight());
         }
@@ -3220,6 +3225,8 @@ impl Worker {
         let mut delta = asp_delta();
         let (mut alpha, mut beta) = (-INF, INF);
         if depth >= 4 {
+            // The further from level, the wider by the square of the score.
+            // (Like idea: Stockfish, Obsidian, Reckless, Integral, Coda.)
             delta += guess * guess / asp_score();
             alpha = (guess - delta).max(-INF);
             beta = (guess + delta).min(INF);

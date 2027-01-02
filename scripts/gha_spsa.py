@@ -24,10 +24,10 @@ as if nothing pulled it back, so a step costs only about 0.03 Elo and says
 almost nothing. Replayed in a model with three times the steps they gain at
 least twice as much (EXPERIMENTS.md, "Steps and gains of our tunes").
 
-combine downloads every chain's state, prints per constant where the chains
-ended on average, the spread between chains, and z = mean move / its standard
-error: the spread between independent chains is a direct measure of the
-noise, so |z| < 2 is indistinguishable from it. --write puts the rounded
+combine weights chain endpoints by games played. The endpoint z is the mean
+move divided by its estimated standard error. Clipping alone can pull the
+mean away from a limit, so drift_z compares the sum of all steps before
+clipping with its noise, as in spsa.py. --write puts the rounded weighted
 means into src/params.rs as the new defaults. Only chains of one tune are
 averaged: the same book, engine, constants, starting values, steps, schedule,
 clock, hash and options.
@@ -49,6 +49,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gha_match import BOOK, gh, pin  # noqa: E402
+from put_params import DEFINITION, check_corrections  # noqa: E402
 from spsa import one_book  # noqa: E402
 
 WORKFLOW = "spsa.yml"
@@ -100,16 +101,32 @@ def combine(a):
         sys.exit("a run is named twice")
     chains, benches, books = [], {}, {}
     for run in a.run_ids:
+        info = json.loads(gh("run", "view", str(run), "--json", "displayTitle,conclusion"))
+        plan = re.search(r" (\d+)x(\d+) r ", info["displayTitle"])
+        if not plan:
+            sys.exit(f"run {run}: cannot read the chain plan from {info['displayTitle']}")
+        planned, scheduled = map(int, plan.groups())
+        played = set()
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["gh", "run", "download", str(run), "--pattern", "chain-*", "--dir", tmp], check=True)
             for path in sorted(glob.glob(os.path.join(tmp, "chain-*", "spsa.json"))):
                 state = json.load(open(path))
                 if state["pairs"]:
+                    if state["settings"]["games"] != scheduled:
+                        sys.exit(f"run {run} {Path(path).parent.name}: expected a schedule of {scheduled} games")
+                    played.add(int(Path(path).parent.name.removeprefix("chain-")))
                     chains.append(state)
                     bench = Path(path).with_name("bench.txt")
                     if bench.exists():
                         benches.setdefault(bench.read_text().split()[0], []).append(f"run {run} {bench.parent.name}")
                     books.setdefault(state["settings"]["book"], f"run {run} {os.path.basename(os.path.dirname(path))}")
+        expected = set(range(planned))
+        if played != expected or info["conclusion"] != "success":
+            why = (f"run {run} ({info['conclusion'] or 'still playing'}): {len(played)} of {planned} chains with games; "
+                   f"missing {sorted(expected - played)}, unexpected {sorted(played - expected)}")
+            if a.write:
+                sys.exit(f"not written: {why}")
+            print(f"WARNING: {why}")
     if len(chains) < 2:
         sys.exit(f"{len(chains)} chains with games; need at least two")
     book = one_book(books)
@@ -128,28 +145,39 @@ def combine(a):
                  + "; ".join(f"{nodes} in {where[0]} and {len(where) - 1} more" for nodes, where in benches.items()))
     n = len(chains)
     games = [c["games"] for c in chains]
+    total = sum(games)
+    effective = total ** 2 / sum(g * g for g in games)
     w, l, d = (sum(c[k] for c in chains) for k in ("wins", "losses", "draws"))
     s = chains[0]["settings"]
-    print(f"{n} chains, {sum(games)} games ({min(games)}-{max(games)} per chain, of {s['games']} scheduled), "
+    print(f"{n} chains, {total} games ({min(games)}-{max(games)} per chain, of {s['games']} scheduled), "
           f"+{w} -{l} ={d}; {s['tc']} {'node' if 'NodeTime' in s['fixed'] else 'real'} clock, r_end {s['r_end']}, Hash {s['hash']}, book {book}")
-    short = [g for g in games if 2 * g < sorted(games)[n // 2]]
+    median = sorted(games)[n // 2]
+    short = [g for g in games if 2 * g < median]
     if short:
-        print(f"WARNING: {len(short)} chains broke off early, after {', '.join(map(str, sorted(short)))} games, and count as much as the others")
+        print(f"WARNING: {len(short)} chains broke off early, after {', '.join(map(str, sorted(short)))} games")
+    odd = sum(c["odd"] for c in chains)
+    if odd:
+        print(f"WARNING: {odd} odd endings counted in the tune")
     for nodes, where in benches.items():
         print(f"bench {nodes} in {len(where)} chains; the commit that was tuned must have the same")
     print("steps: the ones the run played, --steps times those in src/params.rs")
-    print(f"\n{'name':<18}{'start':>8}{'mean':>9}{'steps':>7}{'sd':>7}{'z':>6}")
+    print(f"mean, sd and z: endpoints weighted by games ({effective:.1f} effective chains); drift_z: before clipping (* at |drift_z| >= 2.5)")
+    print(f"\n{'name':<18}{'start':>8}{'mean':>9}{'steps':>7}{'sd':>7}{'z':>6}{'drift_z':>9}")
     new = {}
     for name in names:
-        p0 = chains[0]["params"][name]
-        moves = [(c["params"][name]["theta"] - c["params"][name]["start"]) / p0["c_end"] for c in chains]
-        mean = sum(moves) / n
-        sd = math.sqrt(sum((m - mean) ** 2 for m in moves) / (n - 1))
-        z = mean / (sd / math.sqrt(n)) if sd > 0 else 0.0
-        value = min(p0["max"], max(p0["min"], round(p0["start"] + mean * p0["c_end"])))
-        new[name] = value
-        flag = " *" if abs(z) >= 2.5 else ""
-        print(f"{name:<18}{p0['start']:>8}{p0['start'] + mean * p0['c_end']:>9.1f}{mean:>+7.1f}{sd:>7.1f}{z:>+6.1f}{flag}")
+        params = [c["params"][name] for c in chains]
+        p0 = params[0]
+        end = math.fsum(g * p["theta"] for g, p in zip(games, params)) / total
+        mean = (end - p0["start"]) / p0["c_end"]
+        spread = sum(g * ((p["theta"] - end) / p0["c_end"]) ** 2 for g, p in zip(games, params))
+        sd = math.sqrt(spread / total / (1 - 1 / effective))
+        z = mean * math.sqrt(effective) / sd if sd > 0 else 0.0
+        # Drift and its variance already sum over the played points. Count each just once.
+        var = sum(p["var"] for p in params)
+        drift_z = math.fsum(p["drift"] for p in params) / math.sqrt(var) if var > 0 else 0.0
+        new[name] = min(p0["max"], max(p0["min"], round(end)))
+        flag = " *" if abs(drift_z) >= 2.5 else ""
+        print(f"{name:<18}{p0['start']:>8}{end:>9.1f}{mean:>+7.1f}{sd:>7.1f}{z:>+6.1f}{drift_z:>+9.1f}{flag}")
     changed = {k: v for k, v in new.items() if v != chains[0]["params"][k]["start"]}
     print(f"\n{len(changed)} of {len(names)} constants change when rounded:")
     print(" ".join(f"{k}={v}" for k, v in changed.items()))
@@ -160,6 +188,7 @@ def combine(a):
             text, count = re.subn(rf"(\n\s*{k} = )-?\d+,", rf"\g<1>{v},", text)
             if count != 1:
                 sys.exit(f"{k}: found {count} definitions in src/params.rs")
+        check_corrections({k: int(v) for k, v, *_ in DEFINITION.findall(text)})
         path.write_text(text)
         print(f"wrote {len(changed)} defaults into {path}")
 

@@ -50,12 +50,49 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ### 0.3.5 (a draft, not released)
 
-What the next version has so far. Nothing here is out yet, and the whole has not played 0.3.4.
-The networks and the numbers of the search are those of 0.3.4, but for nine numbers of the
-helper threads, and the bench is the same: 968910. With one thread it plays the moves of
-0.3.4, a little faster.
+What the next version has so far. Nothing here is out yet, and the whole has not yet been
+measured against 0.3.4 itself. The networks are those of 0.3.4; the search plays other moves
+with one thread too, and the bench goes from 968910 to 1417921.
 
-**In so far,** three things for more than one thread:
+Against `54e284ae`, which has the steps for several threads below and plays as 0.3.4 with one,
+at 60+0.6 on the real clock, no game lost on time:
+
+| threads | Hash | book | games | wins | losses | draws | Ptnml | Elo | run |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 64 | v7 | 4,000 | 324 | 307 | 3,369 | [0, 191, 1601, 208, 0] | **+1.5 +/- 3.4** | 53124742320 |
+| 1 | 64 | v5 | 2,000 | 380 | 368 | 1,252 | [0, 153, 682, 165, 0] | **+2.1 +/- 6.1** | 53124758681 |
+| 4 | 256 | v7 | 3,950 | 261 | 239 | 3,450 | [0, 152, 1649, 174, 0] | **+1.9 +/- 3.1** | 53195066868 |
+
+None of the three is beyond its margin. It searches 5.2 to 5.7% fewer positions a second,
+which is in these results. In the last of them one machine of 80 was lost with its 25 pairs.
+What came after the measured build (`4abe6138`) concerns only how apps tell the time.
+
+**In so far, for the search with any number of threads:**
+
+- **Thirty numbers of the search moved**, by the last tune and a night of games in which they
+  were dealt by coin: +4.8 +/- 4.4 with four threads, +1.0 +/- 3.4 with one (60+0.6, real
+  clock, book v5). Most of the lost speed comes with them.
+- **How deep a late quiet move is searched goes by its place among the quiet moves.** Until
+  now the captures before it counted too. What is left out altogether still goes by the place
+  among all moves.
+- **The search of captures no longer stores "at least" as "at most".** Where the table said
+  that a position is worth at least so much and no move did better, the same score went back
+  as a ceiling, over better results as well.
+- **Exchanges count uncovered checks and promotions on the way.** After a move that uncovers a
+  check only the king can take back, and a pawn that takes on its last rank becomes a queen.
+  Held against fully legal exchanges over 1.57 million moves, the wrong answers for uncovered
+  checks went from 30.4% to none.
+
+**In so far, for the clock of apps:**
+
+- After `ponderhit`, a search past the hard limit of its clock answers at once; it could take
+  a whole new limit, up to 12.7 seconds at 60+0.6.
+- `go infinite` with clock times beside it thinks until `stop`.
+- An app that tells only the opponent's clock gets our moves at the pace of that clock, its
+  increment with it, and his thinking is no longer taken for a delay of the app.
+- The node clock goes on when each position comes as a bare FEN (`NodeTime`, for tests only).
+
+**In so far, three things for more than one thread:**
 
 - **The threads share what they learn about the network's mistakes** (Damián's side). The
   search notes how far the network's score was off for a kind of position, such as the same

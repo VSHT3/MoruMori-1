@@ -370,8 +370,8 @@ def main():
     ap.add_argument("--tc", default="3+0.03", help="clock, on the node clock unless --node-time 0")
     ap.add_argument("--node-time", type=int, default=4000,
                     help="node clock rate, nodes per millisecond, the same for both sides (0: wall clock)")
-    ap.add_argument("--timemargin", type=int, default=120000,
-                    help="fastchess's per-move grace in ms; the node clock is kept by the engine itself")
+    ap.add_argument("--timemargin", type=int,
+                    help="fastchess's grace in ms (100 on the wall clock, 120000 on the node clock)")
     ap.add_argument("--nodes", type=int, help="fixed nodes per move instead of a clock")
     ap.add_argument("--hash", type=int, default=16)
     ap.add_argument("--option", action="append", default=[], metavar="NAME=VALUE",
@@ -404,6 +404,8 @@ def main():
 
     if args.nodes is not None and args.nodes < 1:
         ap.error("--nodes must be positive")
+    if args.timemargin is None:
+        args.timemargin = 120000 if args.node_time else 100
     args.fixed = dict(kv.split("=", 1) for kv in args.option)
     own = {"Threads", "Hash", "NodeTime", "EvalFile"} & set(args.fixed)
     if own:
@@ -448,6 +450,9 @@ def main():
                     fixed=args.fixed, hash=args.hash, seed=args.seed, names=names, starts=starts,
                     steps={n: steps[n] * args.c_scale for n in names}, games=args.games, pairs=args.pairs,
                     r_end=args.r_end)
+    # Older states always used the node clock's grace, even on the wall clock.
+    if args.nodes is None and args.timemargin != 120000:
+        settings["timemargin"] = args.timemargin
     if state_path.exists():
         state = json.loads(state_path.read_text())
         if state.get("settings") != settings:

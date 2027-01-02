@@ -8,6 +8,7 @@ played twice, with colours reversed. `OPENINGS` picks the set:
 |---|---|
 | `v4` | One fixed file, `books/MoruMori-v4.epd`: one side leads by 40 to 75 cp (30,000-node search), the range where a game tells two builds apart best. The default of `scripts/sprt.sh`. |
 | `v5` | One fixed file, `books/MoruMori-v5.epd`: v4 without the 1,840 openings that a 200,000-node search puts 95 cp or more from level. 6,352 lines, otherwise unchanged. |
+| `v7` | One fixed file, `books/MoruMori-v7.epd`: 6,400 lines of 10 to 20 plies that our own search chose from the start position, in v5's band (one side leads by 40 to 75 cp). No random moves. |
 | `v1` | 4,096 positions after four random plies, the same from every build. The default of the other scripts. |
 | `v2` | Eight plies, filtered by a search. |
 | `v3` | As v2, but one side leads by 90 to 130 cp (10,000-node search), so fewer games end drawn. |
@@ -31,6 +32,7 @@ again?").
 |---|---|
 | v5 | A new question that stands alone: a match between two of our builds, a first factorial, a tune. A match can have at most 6,352 pairs; more would repeat openings and is refused. |
 | v4 | Anything that is added to, or set beside, games already played on v4: more games for a match, a later stage of a factorial, a gain to be compared with an earlier one. Also matches of more than 6,352 pairs (v4 has 8,192). |
+| v7 | Whether something holds in games that begin as sensible players begin them, pieces out and kings safe. Its Elo is not v5's. |
 | v1 | Gauntlets against other engines: their history is on it. |
 
 ```
@@ -48,6 +50,22 @@ scripts/gha_spsa.py dispatch ... --book MoruMori-v5      # a tune; with --flip 0
   10+0.1, about 65 +/- 11 at 60+0.6), and on v5 not at all. `factorial.py
   analyse` takes v4's price off on any book and says so when the games were on
   another. Where that decides whether a change is kept, play it on v4.
+
+### Lines of our own (v7)
+
+```
+target/release/MoruMori-1 lines count 6400 nodes 40000 seed 1 > books/MoruMori-v7.epd
+```
+
+makes the book again byte for byte with the engine of its day (bench 968910),
+whatever the number of threads (about 5 hours of one core). In every position
+all legal moves are searched equally deep and the next one is drawn among those
+within 20 cp of the best, a better one sooner. No line ends in a position
+another passes through, and at most eight share one from ply 8 on. `tries FILE`
+also writes where every try stood at the length drawn for it, with its score,
+before the band is asked. `lines raw` prints lines as `datagen ... lines N`
+begins games with them. `scripts/book_shape.py BOOK ...` counts what the
+positions of a book look like.
 
 For reproducible search tuning on a busy machine, build with `--features
 tune` (see [CONTRIBUTING](../CONTRIBUTING.md)), then run e.g. `scripts/spsa.py --nodes 5000 --seed 17

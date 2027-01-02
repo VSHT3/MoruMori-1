@@ -29,8 +29,8 @@ nodes of all threads and cannot see how they shared the processor. --rate
 says how the new side's node rate is measured: `games` (the default) by
 speed-ratio, `bench` by its own bench, as before 2026-12-24. --variant
 fischerandom plays Chess960, on books/MoruMori-frc-v1.epd. --book names another file of books/ (without
-.epd) at the ref the workflow runs from (--ref), and more pairs than that has lines are refused (on the default
-book of the variant there is a warning); two matches with one --seed on two books of one length play the same
+.epd) at the ref the workflow runs from (--ref). More pairs than the book has lines are refused.
+Two matches with one --seed on two books of one length play the same
 line numbers of each. combine downloads every shard's summary,
 adds the pentanomials and prints Elo, normalised Elo and the SPRT LLR as
 fastchess computes them (model=normalized, alpha = beta = 0.05). stats does
@@ -537,7 +537,8 @@ def pin(ref):
 
 def publish_net(path):
     """Upload a local net to the nets-test prerelease; return its URL."""
-    repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
+    # Not `gh repo view`: it names this folder's repository, whatever GH_REPO says.
+    repo = gh("api", "repos/{owner}/{repo}", "-q", ".full_name")
     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
     base = os.path.basename(path)
     stem, ext = os.path.splitext(base)
@@ -589,11 +590,8 @@ def dispatch(a):
     if ("-frc-" in a.book) != (a.variant == "fischerandom"):
         sys.exit(f"Chess960 needs a -frc- book, standard chess one without: {a.book}")
     book = os.path.join("books", a.book + ".epd")  # as this checkout has it; the run takes that of --ref
-    if os.path.exists(book) and a.shards * a.pairs > (lines := sum(1 for _ in open(book))):
-        over = f"{a.shards * a.pairs} pairs > {lines} lines of {a.book}: openings would repeat"
-        if a.book != BOOKS[a.variant]:
-            sys.exit(over)
-        print(f"warning: {over}", file=sys.stderr)
+    if os.path.exists(book) and a.shards * a.pairs > (lines := sum(1 for line in open(book) if line.strip())):
+        sys.exit(f"{a.shards * a.pairs} pairs > {lines} lines of {a.book}: openings would repeat")
     nets = {}
     for side in ("new", "base"):
         net = getattr(a, f"{side}_net")

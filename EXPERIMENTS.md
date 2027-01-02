@@ -649,6 +649,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What the search evaluates beside what we train on (2026-12-24) |  | measured |
 | Side positions by the men on the board, and games won at 600 (v030c) |  | open |
 | Games that begin at a leaf of our own search (`datagen ... leafstart N`) |  | open |
+| Games that begin with lines of our own (`datagen ... lines N`, `until MEN N`), 2026-12-31 |  | open |
 | A first look before the search of a side position (`datagen ... siblook N`) |  | open |
 | Nodes, rows and results for endings: the labels are not what is missing (2026-12-24) | `experiment/node-shares` | rejected |
 | Level endings with 6 to 16 men: depth more than knowledge, and no rule or label to blame (2026-12-26) | `exp/few-men-idle`, `f_z_idle` | rejected |
@@ -684,6 +685,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Round-robin opening rotation |  | adopted |
 | Does book v4 reward the wrong changes?, 2026-12-24 |  | measured |
 | Do v4's openings far from level tell less again? (book v5, 2026-12-25) |  | adopted |
+| Opening lines our own search chooses (book v7, `MoruMori-1 lines`), 2026-12-31 |  | adopted |
 | SPRT bounds, adjudication, core affinity, book size |  | adopted |
 | Rating-limited Stockfish as a scale (`scripts/strength.sh`) |  | rejected |
 | Clock length of strength matches |  | adopted |
@@ -13264,6 +13266,7 @@ much as ten. ("The same board at 2,000 and at 20,000 nodes", 2026-12-27; no matc
 | A first look before the search of a side position (`datagen ... siblook N`), an eighth of the nodes | 12.0 +/- 0.6% more rows for the same nodes, 13.9 +/- 1.4% for the same CPU time (ARM); label error on side rows +5 +/- 10%; men, scores and spread level, 1.8 points more of them three plies away | open: no net trained on them |
 | Dead draws that our label calls a win: bishops of the wrong shade with rook pawns, two knights, against the bare king (2026-12-27) | 1,638 of 1,639 such games of v031d to v035d drawn, labels +99 and +32 in the median; the only such kinds among 646 exact sets of pieces and 437 wide cells (DataInventor); 0.24% of the rows; counted again over 59.5M rows of v029 to v035d 0.14%, all 86,069 of them from drawn games | adopted: the generator writes 0, the trainer reads 0 in older files and leaves out the form with blocked pawns, so the rows of older files change too and a training under way keeps its `train.py`; reckoned under 0.1 Elo, no match |
 | Games that begin at a leaf of our own search (`datagen ... leafstart N`, `data/leaf-start`) | one in 7 costs nothing (1.00 of the records for the same CPU time); men of the starts spread as real games ask; 357,000 results a day of positions nobody chose | open |
+| Games that begin with lines of our own (`datagen ... lines N`, `until MEN N`) | 8 to 10% of the nodes at v034's settings; 10.8% of 100,000 starts repeat; 45% of the games drawn, before 33% | open |
 | The search that checks an opening, used again for the game's first move | would save 1 of 109 searches of a game without side positions; the second search, with the table filled, gives another score in 98% of 163 games and another move in 13%, so nearly every game would change | not worth it, not built |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against `hl-midA`, two seeds, 2026-12-24) | -12.2 +/- 7.4 and -12.3 +/- 7.3 (25,000 nodes, 4,000 games each), at equal rows, small form | rejected |
 | More nodes, more rows, results or exact tables for the endings (`datagen ... spend`) | ten times the nodes below 15 men costs 3.7 times the time; the best sharing-out by men and score takes 2% off the label error; what a net can learn from the labels hardly changes | rejected by count, no match |
@@ -13964,6 +13967,53 @@ much as ten. ("The same board at 2,000 and at 20,000 nodes", 2026-12-27; no matc
   of one file); how much a network gains by them has not been measured.
 - Verdict: open.
 - Code: `datagen leafstart`, off by default; first on `data/leaf-start`.
+
+### Games that begin with lines of our own (`datagen ... lines N`, `until MEN N`), 2026-12-31
+
+- What and why: every training game began after 8 or 9 random plies. `lines N` begins
+  N in a thousand with a line our own search chose (record "Opening lines our own
+  search chooses"), at 1,000 nodes a position and hotter: 12 cp worse is e times rarer
+  at first, 7 cp from ply 12 on, nothing over 25 cp worse, no band. Of 260 moves of
+  such lines the mean loss by searches of 200,000 nodes was about 10 cp, of the book's
+  taste about 6; more nodes (1,500 to 5,000) made no difference that 260 moves show.
+- Price: 24,000 to 30,000 nodes a line, 8 to 10% of the nodes of v034's settings
+  (thin games, the cheapest we make). Threads share what they found of a position.
+- One line in twenty, by its key alone, is set aside; `exam` plays those only. They
+  cost 50,000 nodes each, 13%, and repeat more: 53,365 games began at 39,547 places,
+  none more than four times.
+- Repeats, drawn without looking at earlier lines: 1.8% of 6,000 starts stood
+  before, 2.7% of 10,000, 5.6% of 30,000, 10.8% of 100,000 (one 242 times); 22% of
+  those with 10 plies, 4% with 17. For a million that points to some 30%
+  [extrapolated]. A thread never begins twice alike, so within a file it is less.
+- `until 20 500` writes no position with fewer than 20 men and plays the game out at
+  500 nodes: a row with 20 men or more costs 0.70 of the nodes. Not half: v034 plays
+  three moves in four with 500 nodes already.
+- **Off, nothing changes:** the same bytes as before from two seeds, on `main` and on
+  v034's own source.
+- The exam: 62,257 games, 9.3 million rows, v034's source, network and settings, only
+  the openings differ. Drawn 45% (v034: 33%); trained rows by men 2-7, 8-13, 14-20,
+  21-26, 27-32: 7.9, 16.4, 25.7, 27.0, 22.9% (v034: 7.5, 14.4, 22.6, 24.6, 30.9).
+- **More varied since 2027-01-01,** because billions of different rows are wanted. Own
+  lines of v034's engine, as above, began 224,547 games at 64% different places, and
+  3.1% of 10 million trained rows from them were boards seen before, more with every
+  file. Of 12,000 lines 13% repeat with that engine, 3% with today's. Lines are now 12
+  to 20 plies long with a heat of 16 falling to 10 and up to 35 cp worse; of 20,000
+  lines:
+
+  | Heat, most lost, plies | repeat | a move loses, cp (200,000 nodes, 500 moves) |
+  |---|---|---|
+  | 12 to 7, 25, 10 to 17 (before) | 4.2% | 10.4 +/- 1.5 |
+  | 16 to 10, 35, 10 to 17 | 0.8% | 14.8 +/- 2.0 |
+  | 12 to 7, 25, 12 to 20 | 1.9% | 12.1 +/- 1.6 |
+  | **16 to 10, 35, 12 to 20** | **0.3%** | 13.6 +/- 1.5 |
+
+  In two files of an hour (27 million trained rows) 0.42% of the rows from own lines
+  and 0.15% of those after random plies are repeats.
+- `thin N M` came back from `data/v034` with it. Generation v036m: today's search and
+  network, `thin 2 500`, `sibmen 250 600 500`, half the games from own lines, `until 20
+  500`: 55% of the records are trained rows, 52% of them beside the games.
+- Verdict: open. No network has been trained on such games.
+- Code: `data/own-lines`, `data/thin-lines`; on v034's source `data/v034-lines`.
 
 ### A first look before the search of a side position (`datagen ... siblook N`)
 
@@ -14939,6 +14989,44 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - **Code:** `books/MoruMori-v5.epd`, `scripts/openings.sh`, `tools/book-v5-now`.
 - **To extend:** the price of speed on v5: `main` at half its node rate against
   itself, as was done for v4.
+
+### Opening lines our own search chooses (book v7, `MoruMori-1 lines`), 2026-12-31
+
+- What and why: at 50,000 nodes 0.3.4 stood 27.7 +/- 6.7 Elo worse against four
+  engines from human opening lines than from v5. All our books begin with random
+  plies. This book has none, and nothing from outside: our own search picks every
+  move from the start position.
+- How a line grows: in each position all legal moves are searched equally deep, a
+  ply deeper each round, those far behind left out, until 40,000 nodes are spent.
+  The next move is drawn among those within 20 cp of the best; 8 cp worse is e
+  times rarer at the first ply, 4 cp from ply 12 on. 10 to 17 plies are drawn for a
+  line, then up to 20 until one side leads by 40 to 75 cp after 30,000 nodes and by
+  less than 95 after 200,000, in the network's own size. (In that size a new search
+  finds 92% of v5's lines under 95, in UCI centipawns 82%.)
+- 28,160 tries made 6,400 lines in 89 minutes of four shared threads; from the
+  second hour half of what passed the band was refused as a double or as the ninth
+  line through one position from ply 8 on. No line ends where another passes.
+- What it looks like, nothing fitted (`scripts/book_shape.py`):
+
+  | | v5 | v7 | 100,000 starts as the generator draws them |
+  |---|---|---|---|
+  | Plies | 8 | 15.5 (10 to 20) | 13.5 |
+  | Minor pieces out, a side | 0.76 | 2.26 | 1.95 |
+  | Centre pawns moved, a side | 0.62 | 1.70 | 1.51 |
+  | Castled kings | 0% | 20.5% | 11.6% |
+  | Pawns, pieces gone | 0.05, 0.01 | 1.23, 0.38 | 1.18, 0.38 |
+  | Black to move | 0% | 40.7% | 49.5% |
+  | Draws, 0.3.4 against itself, 20,000 nodes, 1,500 games | 44.7 +/- 2.5% | 59.5 +/- 2.5% | |
+
+- Different positions of the 6,400 lines after 1, 2, 3, 4, 6, 8 and 10 plies: 5, 36,
+  182, 657, 2,282, 3,999, 5,241. First moves: e4 50%, c4 23%, d4 11%, e3 8%, Nf3 8%.
+- Does it ask what human lines ask? Played the same evening by the main chat
+  against eight engines, for measuring only: 0.3.4 reads +0.8 +/- 4.8 Elo on v7
+  beside human lines. So the weakness shows here too, on lines of our own.
+- Verdict: adopted as the book for new questions. No default has changed, and its
+  Elo is not v5's. Whether tuning and training from such lines cures the weakness is
+  open.
+- Code: `src/lines.rs`, `books/MoruMori-v7.epd`, `OPENINGS=v7`.
 
 ### SPRT bounds, adjudication, core affinity, book size
 

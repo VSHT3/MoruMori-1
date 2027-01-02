@@ -458,7 +458,7 @@ impl GuiCost {
             return;
         }
         let time = match limits.time[stm] {
-            Some(t) if limits.movetime.is_none() && !limits.infinite => t as i64,
+            Some(t) if limits.movetime.is_none() && !limits.infinite && !limits.borrowed => t as i64,
             _ => {
                 self.last = [None, None];
                 return;
@@ -550,9 +550,11 @@ fn gcd(a: i64, b: i64) -> i64 {
 }
 
 /// Told only the opponent's clock, take ours to be the same, the increment with it.
+/// It is his time that runs there, so it says nothing of what the GUI costs us.
 fn share_clock(limits: &mut Limits, stm: usize) {
     if limits.time[stm].is_none() && limits.time[stm ^ 1].is_some() {
         limits.time[stm] = limits.time[stm ^ 1];
+        limits.borrowed = true;
         if limits.inc[stm] == 0 {
             limits.inc[stm] = limits.inc[stm ^ 1];
         }
@@ -972,6 +974,31 @@ mod tests {
             let mut limits = parse_go(&line.split(' ').collect::<Vec<_>>(), 0);
             share_clock(&mut limits, BLACK);
             assert_eq!((limits.time[BLACK], limits.inc[BLACK]), (time, inc), "{line}");
+        }
+    }
+
+    /// The opponent's thinking, seen on the clock we share with him, is no delay of the GUI.
+    #[test]
+    fn a_borrowed_clock_tells_nothing_of_the_gui() {
+        crate::tests::init();
+        let after = |moves: &[&str]| {
+            let mut engine = Engine::new(1, 1);
+            engine.set_position(START_FEN, moves).unwrap();
+            engine.pos
+        };
+        let (first, second) = (after(&["e2e4"]), after(&["e2e4", "e7e5", "g1f3"]));
+        for (told, slow) in [("wtime", false), ("btime", true)] {
+            let mut gui = GuiCost::default();
+            let go = |time: &str| {
+                let mut limits = parse_go(&[told, time], 0);
+                share_clock(&mut limits, BLACK);
+                limits
+            };
+            gui.go(&first, &mut go("60000"));
+            gui.answered(Some((first.parse_move("e7e5").unwrap(), 100)));
+            let mut limits = go("50000");
+            gui.go(&second, &mut limits);
+            assert_eq!(limits.gui_cost > 0, slow, "{told}");
         }
     }
 

@@ -329,6 +329,8 @@ pub struct Limits {
     pub movetime: Option<u64>,
     pub time: [Option<u64>; 2],
     pub inc: [u64; 2],
+    /// Our clock was not told: `time` has the opponent's in its place.
+    pub borrowed: bool,
     pub movestogo: Option<u64>,
     pub infinite: bool,
     /// Think on the opponent's time: no answer and no clock before `Shared::hit`.
